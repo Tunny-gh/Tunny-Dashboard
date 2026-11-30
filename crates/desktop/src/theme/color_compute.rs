@@ -38,6 +38,14 @@ pub fn comparison_color_at(idx: usize) -> [u8; 4] {
     COMPARISON_PALETTE[idx % COMPARISON_PALETTE.len()]
 }
 
+pub fn next_comparison_color(in_use: &[[u8; 4]]) -> [u8; 4] {
+    COMPARISON_PALETTE
+        .iter()
+        .copied()
+        .find(|color| !in_use.contains(color))
+        .unwrap_or_else(|| comparison_color_at(in_use.len()))
+}
+
 /// Computes the alpha value based on whether trial_id is included in selected_indices.
 /// If selected_indices is empty, all points return opaque (255).
 pub fn compute_point_alpha(trial_id: u32, selected_indices: &[u32]) -> u8 {

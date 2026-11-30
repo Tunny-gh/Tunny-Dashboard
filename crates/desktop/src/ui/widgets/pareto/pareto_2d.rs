@@ -14,6 +14,8 @@ use crate::ui::widgets::trial_detail_modal::{
     HIT_THRESHOLD,
 };
 
+use super::comparison::comparison_fronts;
+
 /// 2D Pareto scatter widget (egui_plot based)
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -206,29 +208,32 @@ impl ParetoScatter2D {
             }
         }
 
-        // Axis assignment ComboBox + surrogate front checkbox
-        ui.horizontal(|ui| {
-            ui.label("X Axis:");
-            egui::ComboBox::from_id_salt("x_axis_combo")
-                .selected_text(&self.x_axis)
-                .show_ui(ui, |ui| {
-                    for name in &obj_names {
-                        ui.selectable_value(&mut self.x_axis, name.clone(), name);
-                    }
-                });
-            ui.label("Y Axis:");
-            egui::ComboBox::from_id_salt("y_axis_combo")
-                .selected_text(&self.y_axis)
-                .show_ui(ui, |ui| {
-                    for name in &obj_names {
-                        ui.selectable_value(&mut self.y_axis, name.clone(), name);
-                    }
-                });
-            // Only show the checkbox when the surrogate front is available.
-            if surrogate_front.is_some() {
-                ui.checkbox(&mut self.show_surrogate_front, "Surrogate front");
-            }
-        });
+        let comparison = ui
+            .horizontal_wrapped(|ui| {
+                ui.label("X Axis:");
+                egui::ComboBox::from_id_salt("x_axis_combo")
+                    .selected_text(&self.x_axis)
+                    .show_ui(ui, |ui| {
+                        for name in &obj_names {
+                            ui.selectable_value(&mut self.x_axis, name.clone(), name);
+                        }
+                    });
+                ui.label("Y Axis:");
+                egui::ComboBox::from_id_salt("y_axis_combo")
+                    .selected_text(&self.y_axis)
+                    .show_ui(ui, |ui| {
+                        for name in &obj_names {
+                            ui.selectable_value(&mut self.y_axis, name.clone(), name);
+                        }
+                    });
+                let comparison =
+                    comparison_fronts(ui, app_state, ctx, [&self.x_axis, &self.y_axis]);
+                if comparison.is_none() && surrogate_front.is_some() {
+                    ui.checkbox(&mut self.show_surrogate_front, "Surrogate front");
+                }
+                comparison
+            })
+            .inner;
 
         let x_idx = obj_names
             .iter()
@@ -252,42 +257,55 @@ impl ParetoScatter2D {
         // Column extraction and feasibility determination are decided solely by the
         // identity of df and the axes, so we cache them to avoid rebuilding every frame
         // (M-17). Classification by selection/highlight is applied lightly below.
-        let cache_key = (Arc::as_ptr(&view.df) as usize, x_idx, y_idx);
-        if self.point_cache.as_ref().map(|c| c.key) != Some(cache_key) {
-            self.point_cache = Some(build_point_cache(view, x_col, y_col, cache_key));
-        }
-        let cache = self.point_cache.as_ref().expect("point cache built above");
+        let comparison_points;
+        let (cache, displayed_points) = if let Some(comparison) = &comparison {
+            comparison_points = comparison
+                .base
+                .points
+                .iter()
+                .filter_map(|&(row, pt)| Some((*view.trial_ids.get(row)?, row, pt)))
+                .collect::<Vec<_>>();
+            (None, comparison_points.as_slice())
+        } else {
+            let cache_key = (Arc::as_ptr(&view.df) as usize, x_idx, y_idx);
+            if self.point_cache.as_ref().map(|c| c.key) != Some(cache_key) {
+                self.point_cache = Some(build_point_cache(view, x_col, y_col, cache_key));
+            }
+            let cache = self.point_cache.as_ref().expect("point cache built above");
+            (Some(cache), cache.displayed_points.as_slice())
+        };
 
         // Classify into Pareto front (rank==0) and non-Pareto.
         // When the selection filter is active, unselected points are grouped in gray
         // regardless of Pareto/non-Pareto (keeping hue would be confusing with selected
         // points). The selected set is built as a HashSet only once, avoiding a linear
         // scan per point (M-16).
-        let selected_set: HashSet<u32> = selected.iter().copied().collect();
         let mut pareto_pts: Vec<[f64; 2]> = Vec::new();
         let mut non_pareto_pts: Vec<[f64; 2]> = Vec::new();
         let mut unselected_pts: Vec<[f64; 2]> = Vec::new();
         let mut highlight_pt: Option<[f64; 2]> = None;
-        for &(trial_id, rank, pt) in &cache.feasible {
-            if highlighted == Some(trial_id) {
-                highlight_pt = Some(pt);
-                continue;
+        if let Some(cache) = cache {
+            let selected_set: HashSet<u32> = selected.iter().copied().collect();
+            for &(trial_id, rank, pt) in &cache.feasible {
+                if highlighted == Some(trial_id) {
+                    highlight_pt = Some(pt);
+                } else if point_alpha_in_set(trial_id, &selected_set) != 255 {
+                    unselected_pts.push(pt);
+                } else if rank == 0 {
+                    pareto_pts.push(pt);
+                } else {
+                    non_pareto_pts.push(pt);
+                }
             }
-            if point_alpha_in_set(trial_id, &selected_set) != 255 {
-                // Unselected points go to the gray group regardless of Pareto/non-Pareto
-                unselected_pts.push(pt);
-            } else if rank == 0 {
-                pareto_pts.push(pt);
-            } else {
-                non_pareto_pts.push(pt);
-            }
+        } else {
+            highlight_pt = displayed_points
+                .iter()
+                .find(|(trial_id, _, _)| highlighted == Some(*trial_id))
+                .map(|&(_, _, point)| point);
         }
-        // Infeasible solutions and hit-test candidates are referenced from the cache.
-        let infeasible_pts = &cache.infeasible_pts;
-        let displayed_points = &cache.displayed_points;
 
         // Precompute the surrogate front points (to avoid a borrow conflict inside the closure).
-        let surrogate_pts: Vec<[f64; 2]> = if self.show_surrogate_front {
+        let surrogate_pts: Vec<[f64; 2]> = if comparison.is_none() && self.show_surrogate_front {
             surrogate_front
                 .map(|r| surrogate_front_points(r, &self.x_axis, &self.y_axis))
                 .unwrap_or_default()
@@ -367,23 +385,24 @@ impl ParetoScatter2D {
 
                 // The selection rectangle is overlaid in screen coordinates after the Plot is drawn (see below).
 
-                // Infeasible solutions (backmost layer: grayed out)
-                if !cache.unverified_pts.is_empty() {
-                    plot_ui.points(
-                        egui_plot::Points::new(
-                            "Feasibility unverified",
-                            cache.unverified_pts.clone(),
-                        )
-                        .color(crate::theme::chart_colors::COLOR_UNVERIFIED())
-                        .radius(3.0),
-                    );
-                }
-                if !infeasible_pts.is_empty() {
-                    plot_ui.points(
-                        egui_plot::Points::new("Infeasible", infeasible_pts.clone())
-                            .color(COLOR_INFEASIBLE())
-                            .radius(2.5),
-                    );
+                if let Some(cache) = cache {
+                    if !cache.unverified_pts.is_empty() {
+                        plot_ui.points(
+                            egui_plot::Points::new(
+                                "Feasibility unverified",
+                                cache.unverified_pts.clone(),
+                            )
+                            .color(crate::theme::chart_colors::COLOR_UNVERIFIED())
+                            .radius(3.0),
+                        );
+                    }
+                    if !cache.infeasible_pts.is_empty() {
+                        plot_ui.points(
+                            egui_plot::Points::new("Infeasible", cache.infeasible_pts.clone())
+                                .color(COLOR_INFEASIBLE())
+                                .radius(2.5),
+                        );
+                    }
                 }
                 // Outside the selection filter (gray, background, Pareto/non-Pareto combined)
                 if !unselected_pts.is_empty() {
@@ -408,6 +427,19 @@ impl ParetoScatter2D {
                             .color(COLOR_PARETO())
                             .radius(4.0),
                     );
+                }
+                if let Some(comparison) = &comparison {
+                    for series in comparison
+                        .series()
+                        .filter(|series| !series.points.is_empty())
+                    {
+                        let points = series.points.iter().map(|&(_, pt)| pt).collect::<Vec<_>>();
+                        plot_ui.points(
+                            egui_plot::Points::new(series.name, points)
+                                .color(series.color)
+                                .radius(4.0),
+                        );
+                    }
                 }
                 // Surrogate predicted front (gold diamonds)
                 if !surrogate_pts.is_empty() {

@@ -223,6 +223,27 @@ impl AppState {
         Ok(true)
     }
 
+    pub(crate) fn comparison_candidates(&self) -> impl Iterator<Item = &StudyMeta> {
+        self.all_studies.iter().filter(|study| {
+            self.current_study.as_ref().is_some_and(|base| {
+                study.study_id != base.meta.study_id && base.meta.has_same_objectives(study)
+            })
+        })
+    }
+
+    pub(crate) fn remove_comparison_study(&mut self, index: usize) {
+        if index < self.comparison_studies.len() {
+            self.comparison_studies.remove(index);
+            if index < self.comparison_colors.len() {
+                self.comparison_colors.remove(index);
+            }
+            if index < self.comparison_convergence_histories.len() {
+                self.comparison_convergence_histories.remove(index);
+            }
+            self.convergence_history = None;
+        }
+    }
+
     /// Resets the comparison session.
     /// Call this when `comparison_base_study` doesn't match the current study_id, or
     /// on an explicit reset.

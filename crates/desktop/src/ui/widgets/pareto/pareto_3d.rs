@@ -7,12 +7,15 @@ use crate::theme::chart_colors::{
 use crate::theme::color_compute::point_alpha_in_set;
 use crate::theme::TOOLBAR_BTN_FG;
 use crate::ui::widgets::pareto_2d::classify_rows;
+use crate::ui::widgets::range_math::{expand_degenerate, value_range};
 use crate::ui::widgets::scatter_3d::{
     compute_range_from_col, draw_3d_axes, draw_3d_grid, draw_depth_sorted_points, project_value_3d,
     setup_3d_canvas, show_hover_and_click_detail, show_objective_combo, ArcballCamera, DepthPoint,
     Range3DCache,
 };
 use crate::ui::widgets::trial_detail_modal::{axis_row, push_feasible_row, TrialDetailModal};
+
+use super::comparison::comparison_fronts;
 
 /// The Pareto 3D chart widget
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -84,133 +87,167 @@ impl Pareto3dChart {
             return;
         }
 
-        let ctx = app_state.current_study.as_ref().unwrap();
         let view = &ctx.view;
         let trial_count = view.row_count();
-
-        let input = view.df.provenance();
-        // Unstamped tables have no input identity with which to validate reuse.
-        if input.is_none() {
-            self.range_cache = Range3DCache::default();
-        }
-        let range_cache_key = (
-            input,
-            [self.x_objective, self.y_objective, self.z_objective],
-            trial_count,
-        );
-        let col = |idx: usize| obj_names.get(idx).and_then(|n| view.numeric_column(n));
-        let ranges = self.range_cache.get_or_compute(range_cache_key, || {
-            #[cfg(test)]
-            {
-                self.range_computations += 1;
-            }
-            [
-                compute_range_from_col(col(self.x_objective)),
-                compute_range_from_col(col(self.y_objective)),
-                compute_range_from_col(col(self.z_objective)),
-            ]
-        });
-        let [(x_min, x_max), (y_min, y_max), (z_min, z_max)] = ranges;
-
         let has_constraints = view.feasibility().has_constraints();
 
-        ui.horizontal(|ui| {
-            show_objective_combo(ui, "X:", "pareto3d_x", &mut self.x_objective, obj_names);
-            show_objective_combo(ui, "Y:", "pareto3d_y", &mut self.y_objective, obj_names);
-            show_objective_combo(ui, "Z:", "pareto3d_z", &mut self.z_objective, obj_names);
-            if has_constraints {
-                ui.separator();
-                ui.checkbox(&mut self.show_infeasible, "Show Infeasible");
-                ui.colored_label(
-                    crate::theme::chart_colors::COLOR_UNVERIFIED(),
-                    "Feasibility unverified",
-                );
+        let (axes, comparison) = ui
+            .horizontal_wrapped(|ui| {
+                show_objective_combo(ui, "X:", "pareto3d_x", &mut self.x_objective, obj_names);
+                show_objective_combo(ui, "Y:", "pareto3d_y", &mut self.y_objective, obj_names);
+                show_objective_combo(ui, "Z:", "pareto3d_z", &mut self.z_objective, obj_names);
+                let axes = [self.x_objective, self.y_objective, self.z_objective]
+                    .map(|index| obj_names.get(index).map(String::as_str).unwrap_or_default());
+                let comparison = comparison_fronts(ui, app_state, ctx, axes);
+                if comparison.is_none() && has_constraints {
+                    ui.separator();
+                    ui.checkbox(&mut self.show_infeasible, "Show Infeasible");
+                    ui.colored_label(
+                        crate::theme::chart_colors::COLOR_UNVERIFIED(),
+                        "Feasibility unverified",
+                    );
+                }
+                (axes, comparison)
+            })
+            .inner;
+
+        let [x_name, y_name, z_name] = axes;
+        let [x_col, y_col, z_col] = axes.map(|axis| view.numeric_column(axis));
+
+        let ranges = if let Some(comparison) = &comparison {
+            ui.horizontal_wrapped(|ui| {
+                for series in comparison
+                    .series()
+                    .filter(|series| !series.points.is_empty())
+                {
+                    ui.horizontal(|ui| {
+                        ui.colored_label(series.color, "●");
+                        ui.label(series.name);
+                    });
+                }
+            });
+            std::array::from_fn(|axis| {
+                value_range(
+                    comparison
+                        .series()
+                        .flat_map(|series| series.points.iter().map(move |(_, point)| point[axis])),
+                )
+                .map(|(min, max)| expand_degenerate(min, max))
+                .unwrap_or((-1.0, 1.0))
+            })
+        } else {
+            let input = view.df.provenance();
+            // Unstamped tables have no input identity with which to validate reuse.
+            if input.is_none() {
+                self.range_cache = Range3DCache::default();
             }
-        });
+            let range_cache_key = (
+                input,
+                [self.x_objective, self.y_objective, self.z_objective],
+                trial_count,
+            );
+            self.range_cache.get_or_compute(range_cache_key, || {
+                #[cfg(test)]
+                {
+                    self.range_computations += 1;
+                }
+                [x_col, y_col, z_col].map(compute_range_from_col)
+            })
+        };
 
         let (painter, _rect, project, click_pos, hover_pos) = setup_3d_canvas(ui, &mut self.camera);
 
         draw_3d_grid(&painter, &project);
 
-        let x_name = obj_names.get(self.x_objective).cloned().unwrap_or_default();
-        let y_name = obj_names.get(self.y_objective).cloned().unwrap_or_default();
-        let z_name = obj_names.get(self.z_objective).cloned().unwrap_or_default();
-        draw_3d_axes(
-            &painter,
-            &project,
-            [&x_name, &y_name, &z_name],
-            [(x_min, x_max), (y_min, y_max), (z_min, z_max)],
-        );
+        draw_3d_axes(&painter, &project, axes, ranges);
 
-        // The selected set is built as a HashSet only once, avoiding a linear scan per point (M-16).
-        let selected_set: HashSet<u32> = app_state.selected_indices.iter().copied().collect();
         let highlighted = app_state.highlighted_trial;
-        let x_col = obj_names
-            .get(self.x_objective)
-            .and_then(|n| view.numeric_column(n));
-        let y_col = obj_names
-            .get(self.y_objective)
-            .and_then(|n| view.numeric_column(n));
-        let z_col = obj_names
-            .get(self.z_objective)
-            .and_then(|n| view.numeric_column(n));
         let feas = view.feasibility();
 
-        let mut draw_calls: Vec<DepthPoint> = Vec::with_capacity(trial_count);
-        let mut infeasible_draw_calls: Vec<DepthPoint> = Vec::with_capacity(32);
+        let capacity = comparison.as_ref().map_or(trial_count, |comparison| {
+            comparison.series().map(|series| series.points.len()).sum()
+        });
+        let mut draw_calls = Vec::with_capacity(capacity);
         let mut highlight_call: Option<egui::Pos2> = None;
-        let show_infeasible = self.show_infeasible;
         // For left-click point hit testing (trial_id, row, and screen coordinates of drawn points)
-        let mut candidates: Vec<(u32, usize, egui::Pos2)> = Vec::with_capacity(trial_count);
+        let mut candidates = Vec::with_capacity(
+            comparison
+                .as_ref()
+                .map_or(trial_count, |comparison| comparison.base.points.len()),
+        );
 
-        // Feasibility splitting and rank lookup are shared with 2D (D-6). normalize→project is a shared helper (D-1).
-        for r in classify_rows(view) {
-            let i = r.row;
-            let xv = x_col.and_then(|c| c.get(i)).copied().unwrap_or(0.0);
-            let yv = y_col.and_then(|c| c.get(i)).copied().unwrap_or(0.0);
-            let zv = z_col.and_then(|c| c.get(i)).copied().unwrap_or(0.0);
-            let (screen_pos, depth) = project_value_3d(&project, [xv, yv, zv], ranges);
-            let trial_id = r.trial_id;
-
-            if r.feasible != tdashboard_analysis::dataframe::FeasibilityState::Feasible {
-                if show_infeasible
-                    || r.feasible == tdashboard_analysis::dataframe::FeasibilityState::Unverified
-                {
-                    infeasible_draw_calls.push(DepthPoint {
-                        pos: screen_pos,
+        if let Some(comparison) = &comparison {
+            for (index, series) in comparison.series().enumerate() {
+                for &(row, point) in &series.points {
+                    let (pos, depth) = project_value_3d(&project, point, ranges);
+                    if index == 0 {
+                        if let Some(&trial_id) = view.trial_ids.get(row) {
+                            candidates.push((trial_id, row, pos));
+                            if highlighted == Some(trial_id) {
+                                highlight_call = Some(pos);
+                            }
+                        }
+                    }
+                    draw_calls.push(DepthPoint {
+                        pos,
                         depth,
-                        color: if r.feasible
-                            == tdashboard_analysis::dataframe::FeasibilityState::Unverified
-                        {
-                            crate::theme::chart_colors::COLOR_UNVERIFIED()
-                        } else {
-                            COLOR_INFEASIBLE()
-                        },
-                        radius: 3.0,
+                        color: series.color,
+                        radius: 5.0,
                     });
-                    candidates.push((trial_id, i, screen_pos));
                 }
-                continue;
             }
+        } else {
+            let mut infeasible_draw_calls = Vec::new();
+            let selected_set: HashSet<u32> = app_state.selected_indices.iter().copied().collect();
+            for r in classify_rows(view) {
+                let i = r.row;
+                let xv = x_col.and_then(|c| c.get(i)).copied().unwrap_or(0.0);
+                let yv = y_col.and_then(|c| c.get(i)).copied().unwrap_or(0.0);
+                let zv = z_col.and_then(|c| c.get(i)).copied().unwrap_or(0.0);
+                let (screen_pos, depth) = project_value_3d(&project, [xv, yv, zv], ranges);
+                let trial_id = r.trial_id;
 
-            candidates.push((trial_id, i, screen_pos));
+                if r.feasible != tdashboard_analysis::dataframe::FeasibilityState::Feasible {
+                    if self.show_infeasible
+                        || r.feasible
+                            == tdashboard_analysis::dataframe::FeasibilityState::Unverified
+                    {
+                        infeasible_draw_calls.push(DepthPoint {
+                            pos: screen_pos,
+                            depth,
+                            color: if r.feasible
+                                == tdashboard_analysis::dataframe::FeasibilityState::Unverified
+                            {
+                                crate::theme::chart_colors::COLOR_UNVERIFIED()
+                            } else {
+                                COLOR_INFEASIBLE()
+                            },
+                            radius: 3.0,
+                        });
+                        candidates.push((trial_id, i, screen_pos));
+                    }
+                    continue;
+                }
 
-            if highlighted == Some(trial_id) {
-                highlight_call = Some(screen_pos);
-                continue;
+                candidates.push((trial_id, i, screen_pos));
+
+                if highlighted == Some(trial_id) {
+                    highlight_call = Some(screen_pos);
+                    continue;
+                }
+
+                let alpha = point_alpha_in_set(trial_id, &selected_set);
+                let (color, radius) = determine_point_color_3d(r.rank, alpha);
+                draw_calls.push(DepthPoint {
+                    pos: screen_pos,
+                    depth,
+                    color,
+                    radius,
+                });
             }
-
-            let alpha = point_alpha_in_set(trial_id, &selected_set);
-            let (color, radius) = determine_point_color_3d(r.rank, alpha);
-            draw_calls.push(DepthPoint {
-                pos: screen_pos,
-                depth,
-                color,
-                radius,
-            });
+            draw_depth_sorted_points(&painter, &mut infeasible_draw_calls, None);
         }
 
-        draw_depth_sorted_points(&painter, &mut infeasible_draw_calls, None);
         draw_depth_sorted_points(&painter, &mut draw_calls, None);
 
         if let Some(pos) = highlight_call {
@@ -229,9 +266,9 @@ impl Pareto3dChart {
             |row| {
                 let rank = view.pareto_rank.get(row).copied().unwrap_or(0);
                 let mut rows = vec![
-                    axis_row(&x_name, x_col, row),
-                    axis_row(&y_name, y_col, row),
-                    axis_row(&z_name, z_col, row),
+                    axis_row(x_name, x_col, row),
+                    axis_row(y_name, y_col, row),
+                    axis_row(z_name, z_col, row),
                     ("Pareto Rank".to_string(), rank.to_string()),
                 ];
                 push_feasible_row(&mut rows, feas, row);

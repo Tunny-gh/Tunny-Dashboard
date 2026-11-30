@@ -218,6 +218,23 @@ fn convergence_mixed_constraints_exclude_unverified_and_violations_preserving_tr
 }
 
 #[test]
+fn convergence_matches_reordered_comparison_objectives_by_name() {
+    let mut base = study(1, vec![vec![]; 5], false);
+    base.meta.directions[1] = Direction::Maximize;
+    let mut comparison = study(2, vec![vec![]; 3], false);
+    comparison.meta.directions = base.meta.directions.clone();
+    let mut reordered = comparison.clone();
+    reordered.meta.objective_names.reverse();
+    reordered.meta.directions.reverse();
+
+    let (expected_base, expected_comparison) = poll(&base, &comparison, MoIndicator::Hypervolume);
+    let (actual_base, actual_comparison) = poll(&base, &reordered, MoIndicator::Hypervolume);
+    assert_eq!(actual_base.ref_point, expected_base.ref_point);
+    assert_eq!(actual_base.values, expected_base.values);
+    assert_eq!(actual_comparison.values, expected_comparison.values);
+}
+
+#[test]
 fn convergence_attribute_only_and_all_unverified_have_empty_verified_front() {
     let attribute_only = study(1, vec![vec![]; 3], true);
     let all_unverified = study(2, vec![vec![], vec![-1.0], vec![f64::NAN, 0.0]], true);

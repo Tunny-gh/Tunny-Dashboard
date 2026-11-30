@@ -360,21 +360,15 @@ pub fn show_colormap_selector(
 }
 
 /// Draws the comparison Study selection dropdown.
-/// Only a "Compare (count)" label is placed on the bar; opening it lists the Studies
-/// from the same file as checkboxes. Add/remove actions are pushed in response to
-/// checkbox state changes.
+/// Lists Studies whose objectives and directions match the base Study.
 fn push_comparison_selector(
     ui: &mut egui::Ui,
     app_state: &AppState,
     actions: &mut Vec<ToolbarAction>,
 ) {
-    let base_id = app_state.current_study.as_ref().map(|c| c.meta.study_id);
     let n_comp = app_state.comparison_studies.len();
-    let has_others = app_state
-        .all_studies
-        .iter()
-        .any(|s| base_id != Some(s.study_id));
-    let enabled = app_state.current_study.is_some() && has_others;
+    let mut candidates = app_state.comparison_candidates().peekable();
+    let enabled = candidates.peek().is_some();
 
     let label = if n_comp > 0 {
         format!("Compare ({})", n_comp)
@@ -384,15 +378,12 @@ fn push_comparison_selector(
 
     ui.scope(|ui| {
         apply_combo_visuals(ui.visuals_mut());
-        ui.add_enabled_ui(enabled, |ui| {
+        let dropdown = ui.add_enabled_ui(enabled, |ui| {
             egui::ComboBox::from_id_salt("compare_select_combo")
                 .selected_text(egui::RichText::new(label).color(crate::theme::TOOLBAR_TEXT()))
                 .width(130.0)
                 .show_ui(ui, |ui| {
-                    for s in &app_state.all_studies {
-                        if base_id == Some(s.study_id) {
-                            continue;
-                        }
+                    for s in candidates {
                         let existing_idx = app_state
                             .comparison_studies
                             .iter()
@@ -406,8 +397,14 @@ fn push_comparison_selector(
                             }
                         }
                     }
-                });
+                })
         });
+        if app_state.current_study.is_some() {
+            dropdown
+                .inner
+                .response
+                .on_disabled_hover_text("No other study has matching objectives and directions.");
+        }
     });
 }
 

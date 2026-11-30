@@ -689,19 +689,16 @@ impl TunnyApp {
                     }
                 }
                 ToolbarAction::AddComparisonStudy(meta) => {
-                    // Add another Study from the same file as a comparison target.
-                    // Ignore it if already added, or if it's the base Study itself.
-                    let base_id = self
+                    let eligible = self
                         .app_state
-                        .current_study
-                        .as_ref()
-                        .map(|c| c.meta.study_id);
+                        .comparison_candidates()
+                        .any(|candidate| candidate.study_id == meta.study_id);
                     let already = self
                         .app_state
                         .comparison_studies
                         .iter()
                         .any(|s| s.meta.study_id == meta.study_id);
-                    if base_id != Some(meta.study_id) && !already {
+                    if eligible && !already {
                         self.app_state.comparison_mode = true;
                         // Not forced: adding a comparison target is a fresh
                         // read, so an existing snapshot for it is current.
@@ -709,15 +706,7 @@ impl TunnyApp {
                     }
                 }
                 ToolbarAction::RemoveComparisonStudy(idx) => {
-                    if idx < self.app_state.comparison_studies.len() {
-                        self.app_state.comparison_studies.remove(idx);
-                        if idx < self.app_state.comparison_colors.len() {
-                            self.app_state.comparison_colors.remove(idx);
-                        }
-                        if idx < self.app_state.comparison_convergence_histories.len() {
-                            self.app_state.comparison_convergence_histories.remove(idx);
-                        }
-                    }
+                    self.app_state.remove_comparison_study(idx);
                 }
                 ToolbarAction::SaveSession => {
                     let view = crate::io::session::ViewSettings::capture(&self.app_state);

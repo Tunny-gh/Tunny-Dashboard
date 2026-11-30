@@ -523,9 +523,11 @@ pub(crate) fn prepare(
                         .iter()
                         .map(|&r| {
                             if !t.dataframe.feasibility().is_feasible(r) {
-                                vec![f64::NAN; t.meta.objective_names.len()]
+                                vec![f64::NAN; table.meta.objective_names.len()]
                             } else {
-                                t.meta
+                                // The shared reference and directions use the base Study's order.
+                                table
+                                    .meta
                                     .objective_names
                                     .iter()
                                     .map(|n| {
@@ -533,7 +535,7 @@ pub(crate) fn prepare(
                                             .get_numeric_column(n)
                                             .and_then(|c| c.get(r))
                                             .copied()
-                                            .unwrap_or(0.0)
+                                            .unwrap_or(f64::NAN)
                                     })
                                     .collect()
                             }

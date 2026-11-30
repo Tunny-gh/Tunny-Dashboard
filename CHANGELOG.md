@@ -11,13 +11,23 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ## [Unreleased]
 
+### Added
+
+- **Pareto Scatter 2D** and **Pareto Scatter 3D** overlay Study Pareto fronts
+  using the **Compare** palette when the selected Studies have matching
+  objectives and optimization directions.
+
 ### Changed
 
+- **Compare** lists only Studies with the same objective names and optimization
+  directions as the current Study, regardless of objective order.
 - Selecting a Study in an open Optuna Journal reads its indexed records, reducing
   the wait for trials in large multi-Study files.
 
 ### Fixed
 
+- Windows source builds using Cargo 1.100 place the LightGBM DLL beside the
+  executable so the app starts from `cargo run` and editor tasks.
 - Opening an Optuna Journal now restores Study IDs and trials correctly after a
   Study is deleted and recreated with the same name. Deleted Studies are omitted
   from the Study list. Reloading clears the current view if its Study was deleted.

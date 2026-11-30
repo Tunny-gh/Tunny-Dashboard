@@ -214,13 +214,11 @@ impl TunnyApp {
         for study_id in comparison_study_ids {
             let Some(meta) = self
                 .app_state
-                .all_studies
-                .iter()
+                .comparison_candidates()
                 .find(|s| s.study_id == study_id)
                 .cloned()
             else {
-                // A comparison study that vanished from the storage is simply
-                // dropped from the session rather than reported as an error.
+                // Reload can change which studies are eligible for comparison.
                 continue;
             };
             // force: the shared store still holds this study's pre-reload
