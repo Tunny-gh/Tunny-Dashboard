@@ -83,13 +83,12 @@ pub(super) fn restrict_to_current_study(ids: Vec<u32>, app_state: &AppState) -> 
 }
 
 /// Filters the trial_id list based on a selection filter (PCP brush, etc.).
-/// Returns all items when `selected_indices` is empty (same "empty = all" convention as tables, etc.).
-pub(super) fn filter_ids_by_selection(ids: Vec<u32>, selected_indices: &[u32]) -> Vec<u32> {
-    if selected_indices.is_empty() {
-        return ids;
-    }
-    let set: std::collections::HashSet<u32> = selected_indices.iter().copied().collect();
-    ids.into_iter().filter(|id| set.contains(id)).collect()
+pub(super) fn filter_ids_by_selection(
+    mut ids: Vec<u32>,
+    filter: crate::state::filter::TrialFilter<'_>,
+) -> Vec<u32> {
+    ids.retain(|&id| crate::state::filter::includes_trial(filter, id));
+    ids
 }
 
 /// Returns the slice of `items` for `page` (0-indexed, `per_page` items per page).
@@ -113,12 +112,16 @@ pub(super) fn cluster_sections<'a>(
     trial_ids: &[u32],
     artifact_map: &'a std::collections::HashMap<u32, Vec<ArtifactEntry>>,
     artifact_index: usize,
+    filter: crate::state::filter::TrialFilter<'_>,
 ) -> Vec<(i32, Vec<(u32, &'a ArtifactEntry)>)> {
     let mut by_label: BTreeMap<i32, Vec<(u32, &ArtifactEntry)>> = BTreeMap::new();
     for (idx, &label) in cluster_result.labels.iter().enumerate() {
         let Some(&trial_id) = trial_ids.get(idx) else {
             continue;
         };
+        if !crate::state::filter::includes_trial(filter, trial_id) {
+            continue;
+        }
         let Some(entry) = artifact_map
             .get(&trial_id)
             .and_then(|entries| entries.get(artifact_index))
@@ -159,6 +162,7 @@ pub(super) fn mcdm_ordered<'a>(
     artifact_map: &'a std::collections::HashMap<u32, Vec<ArtifactEntry>>,
     artifact_index: usize,
     top_n: usize,
+    filter: crate::state::filter::TrialFilter<'_>,
 ) -> Vec<McdmArtifactEntry<'a>> {
     let scores = result.primary_scores();
     let ranked = result.ranked_indices();
@@ -168,6 +172,9 @@ pub(super) fn mcdm_ordered<'a>(
         let Some(&trial_id) = trial_ids.get(idx) else {
             continue;
         };
+        if !crate::state::filter::includes_trial(filter, trial_id) {
+            continue;
+        }
         let Some(entry) = artifact_map
             .get(&trial_id)
             .and_then(|entries| entries.get(artifact_index))
@@ -262,9 +269,12 @@ mod tests {
     #[test]
     fn filter_ids_by_selection_empty_returns_all() {
         let ids = vec![2u32, 5, 9];
-        assert_eq!(filter_ids_by_selection(ids.clone(), &[]), ids);
+        assert_eq!(filter_ids_by_selection(ids.clone(), None), ids);
         let ids = vec![2u32, 5, 9, 11];
-        assert_eq!(filter_ids_by_selection(ids, &[5, 11, 99]), vec![5, 11]);
+        assert_eq!(
+            filter_ids_by_selection(ids, Some(&std::collections::HashSet::from([5, 11, 99]))),
+            vec![5, 11]
+        );
     }
 
     #[test]
@@ -285,7 +295,7 @@ mod tests {
             n_clusters: 2,
         };
         let mut m = map_with(&[10, 11, 12, 13]);
-        let sections = cluster_sections(&cr, &trial_ids, &m, 0);
+        let sections = cluster_sections(&cr, &trial_ids, &m, 0, None);
         let labels: Vec<i32> = sections.iter().map(|(l, _)| *l).collect();
         assert_eq!(labels, vec![0, 1, -1]); // unclustered last
                                             // cluster 0 is trials 11, 13
@@ -294,7 +304,7 @@ mod tests {
         for id in [11, 12, 13] {
             m.remove(&id);
         }
-        let sections = cluster_sections(&cr, &trial_ids, &m, 0);
+        let sections = cluster_sections(&cr, &trial_ids, &m, 0, None);
         let total: usize = sections.iter().map(|(_, v)| v.len()).sum();
         assert_eq!(total, 1);
     }
@@ -309,7 +319,7 @@ mod tests {
         let mut m = HashMap::new();
         m.insert(10, vec![entry("a"), entry("b")]); // has index 1
         m.insert(11, vec![entry("c")]); // no index 1 -> excluded
-        let sections = cluster_sections(&cr, &trial_ids, &m, 1);
+        let sections = cluster_sections(&cr, &trial_ids, &m, 1, None);
         let members = &sections[0].1;
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].0, 10);
@@ -326,14 +336,14 @@ mod tests {
             duration_ms: 0.0,
         });
         let m = map_with(&[10, 11, 12]);
-        let ordered = mcdm_ordered(&result, &trial_ids, &m, 0, 2);
+        let ordered = mcdm_ordered(&result, &trial_ids, &m, 0, 2, None);
         assert_eq!(ordered.len(), 2);
         assert_eq!(ordered[0].rank, 1);
         assert_eq!(ordered[0].trial_id, 11); // row index 1 -> trial 11
         assert!((ordered[0].score - 0.9).abs() < 1e-9);
         assert_eq!(ordered[1].trial_id, 12);
         let m = map_with(&[12]); // row index 2 -> only trial 12
-        let ordered = mcdm_ordered(&result, &trial_ids, &m, 0, 10);
+        let ordered = mcdm_ordered(&result, &trial_ids, &m, 0, 10, None);
         assert_eq!(ordered.len(), 1);
         assert_eq!(ordered[0].trial_id, 12);
         assert_eq!(ordered[0].rank, 2); // overall rank is 2nd

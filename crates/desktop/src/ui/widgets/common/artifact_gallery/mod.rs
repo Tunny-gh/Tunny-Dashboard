@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::io::artifacts::ArtifactEntry;
-use crate::state::app_state::AppState;
+use crate::state::{app_state::AppState, filter::TrialSelection};
 use crate::theme::colormap_name::colormap_from_name;
 use crate::theme::ERROR_COLOR;
 use crate::ui::widgets::cluster_scatter::{
@@ -100,10 +100,6 @@ pub struct ArtifactGallery {
     /// frame (used to free them when leaving the page).
     #[serde(skip)]
     displayed_uris: Vec<String>,
-    /// The most recently rendered (view mode, page). When this changes, the previous
-    /// page's textures are freed.
-    #[serde(skip)]
-    displayed_key: Option<(ArtifactViewMode, usize)>,
     // ── Cluster settings (same layout as ClusterTable) ──────────────
     pub k: usize,
     pub target_space: ClusterSpace,
@@ -139,7 +135,6 @@ impl Default for ArtifactGallery {
             cluster_error: None,
             mcdm: McdmControls::default(),
             displayed_uris: Vec::new(),
-            displayed_key: None,
         }
     }
 }
@@ -197,7 +192,12 @@ impl ArtifactGallery {
     }
 
     /// Renders the gallery.
-    pub fn show(&mut self, ui: &mut egui::Ui, app_state: &mut AppState) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        app_state: &AppState,
+        selection: &mut TrialSelection,
+    ) {
         if app_state.current_study.is_none() {
             ui.centered_and_justified(|ui| {
                 ui.label("Open a journal file");
@@ -285,15 +285,30 @@ impl ArtifactGallery {
         let content_w = ui.available_width();
 
         match self.mode {
-            ArtifactViewMode::All => {
-                self.show_all(ui, app_state, content_w, artifact_index, &obj_by_trial)
-            }
-            ArtifactViewMode::Cluster => {
-                self.show_cluster(ui, app_state, content_w, artifact_index, &obj_by_trial)
-            }
-            ArtifactViewMode::Mcdm => {
-                self.show_mcdm(ui, app_state, content_w, artifact_index, &obj_by_trial)
-            }
+            ArtifactViewMode::All => self.show_all(
+                ui,
+                app_state,
+                selection,
+                content_w,
+                artifact_index,
+                &obj_by_trial,
+            ),
+            ArtifactViewMode::Cluster => self.show_cluster(
+                ui,
+                app_state,
+                selection,
+                content_w,
+                artifact_index,
+                &obj_by_trial,
+            ),
+            ArtifactViewMode::Mcdm => self.show_mcdm(
+                ui,
+                app_state,
+                selection,
+                content_w,
+                artifact_index,
+                &obj_by_trial,
+            ),
         }
 
         // Render the trial detail modal opened by a card click (same content as the
@@ -311,20 +326,12 @@ impl ArtifactGallery {
         }
     }
 
-    /// When the page / mode changes, frees the image textures generated for the previous
-    /// page (preventing VRAM accumulation while paging), and records the URIs displayed in
-    /// the current frame.
-    fn refresh_displayed_textures(
-        &mut self,
-        ctx: &egui::Context,
-        key: (ArtifactViewMode, usize),
-        uris: Vec<String>,
-    ) {
-        if self.displayed_key != Some(key) {
-            for uri in self.displayed_uris.drain(..) {
-                ctx.forget_image(&uri);
+    /// Release textures when a page, mode, or group selection makes their cards disappear.
+    fn refresh_displayed_textures(&mut self, ctx: &egui::Context, uris: Vec<String>) {
+        for uri in &self.displayed_uris {
+            if !uris.contains(uri) {
+                ctx.forget_image(uri);
             }
-            self.displayed_key = Some(key);
         }
         self.displayed_uris = uris;
     }
@@ -333,12 +340,13 @@ impl ArtifactGallery {
     /// request).
     fn apply_card_outcome(
         &mut self,
-        app_state: &mut AppState,
+        ui: &egui::Ui,
+        selection: &mut TrialSelection,
         clicked: Option<u32>,
         detail: Option<TrialDetailTarget>,
     ) {
         if let Some(trial_id) = clicked {
-            app_state.set_highlight(trial_id);
+            selection.highlight(ui, trial_id);
         }
         if let Some(target) = detail {
             self.detail_modal.open(target);
@@ -350,7 +358,8 @@ impl ArtifactGallery {
     fn show_all(
         &mut self,
         ui: &mut egui::Ui,
-        app_state: &mut AppState,
+        app_state: &AppState,
+        selection: &mut TrialSelection,
         content_w: f32,
         artifact_index: usize,
         obj_by_trial: &HashMap<u32, String>,
@@ -363,7 +372,7 @@ impl ArtifactGallery {
             artifact_trials_with_index(&app_state.artifact_map, artifact_index),
             app_state,
         );
-        let trials = filter_ids_by_selection(study_trials, &app_state.selected_indices);
+        let trials = filter_ids_by_selection(study_trials, selection.filter());
         let total_pages = trials.len().div_ceil(PAGE_SIZE).max(1);
         if self.page >= total_pages {
             self.page = total_pages - 1;
@@ -385,7 +394,7 @@ impl ArtifactGallery {
             }
             ui.separator();
             ui.label(format!("{} trials with artifacts", trials.len()));
-            if !app_state.selected_indices.is_empty() {
+            if selection.filter().is_some() {
                 ui.separator();
                 ui.label(egui::RichText::new("filtered by selection").small().weak());
             }
@@ -412,20 +421,28 @@ impl ArtifactGallery {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let (h, p) =
-                    render_card_grid(ui, app_state, content_w, thumb, &cards, obj_by_trial);
+                let (h, p) = render_card_grid(
+                    ui,
+                    app_state,
+                    selection.highlighted_trial,
+                    content_w,
+                    thumb,
+                    &cards,
+                    obj_by_trial,
+                );
                 clicked = h;
                 detail = p;
             });
-        self.refresh_displayed_textures(&ctx, (ArtifactViewMode::All, self.page), page_uris);
-        self.apply_card_outcome(app_state, clicked, detail);
+        self.refresh_displayed_textures(&ctx, page_uris);
+        self.apply_card_outcome(ui, selection, clicked, detail);
     }
 
     /// Cluster mode: settings UI + per-cluster sections.
     fn show_cluster(
         &mut self,
         ui: &mut egui::Ui,
-        app_state: &mut AppState,
+        app_state: &AppState,
+        selection: &mut TrialSelection,
         content_w: f32,
         artifact_index: usize,
         obj_by_trial: &HashMap<u32, String>,
@@ -466,8 +483,15 @@ impl ArtifactGallery {
             .as_ref()
             .map(|c| c.view.trial_ids.as_slice())
             .unwrap_or(&[]);
-        let sections = cluster_sections(cr, trial_ids, &app_state.artifact_map, artifact_index);
+        let sections = cluster_sections(
+            cr,
+            trial_ids,
+            &app_state.artifact_map,
+            artifact_index,
+            selection.filter(),
+        );
         if sections.is_empty() {
+            self.refresh_displayed_textures(ui.ctx(), Vec::new());
             ui.centered_and_justified(|ui| {
                 ui.label(egui::RichText::new("No clustered trials have artifacts.").weak());
             });
@@ -553,8 +577,15 @@ impl ArtifactGallery {
                         .id_salt(("artifact_cluster_section", label))
                         .default_open(true)
                         .show(ui, |ui| {
-                            let (h, p) =
-                                render_card_grid(ui, app_state, w, thumb, &cards, obj_by_trial);
+                            let (h, p) = render_card_grid(
+                                ui,
+                                app_state,
+                                selection.highlighted_trial,
+                                w,
+                                thumb,
+                                &cards,
+                                obj_by_trial,
+                            );
                             if h.is_some() {
                                 clicked = h;
                             }
@@ -564,15 +595,16 @@ impl ArtifactGallery {
                         });
                 }
             });
-        self.refresh_displayed_textures(&ctx, (ArtifactViewMode::Cluster, self.page), page_uris);
-        self.apply_card_outcome(app_state, clicked, detail);
+        self.refresh_displayed_textures(&ctx, page_uris);
+        self.apply_card_outcome(ui, selection, clicked, detail);
     }
 
     /// MCDM mode: settings UI + ranking-order display.
     fn show_mcdm(
         &mut self,
         ui: &mut egui::Ui,
-        app_state: &mut AppState,
+        app_state: &AppState,
+        selection: &mut TrialSelection,
         content_w: f32,
         artifact_index: usize,
         obj_by_trial: &HashMap<u32, String>,
@@ -612,8 +644,10 @@ impl ArtifactGallery {
             &app_state.artifact_map,
             artifact_index,
             self.mcdm.top_n.value(),
+            selection.filter(),
         );
         if ordered.is_empty() {
+            self.refresh_displayed_textures(ui.ctx(), Vec::new());
             ui.centered_and_justified(|ui| {
                 ui.label(egui::RichText::new("No ranked trials have artifacts.").weak());
             });
@@ -635,13 +669,20 @@ impl ArtifactGallery {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let (h, p) =
-                    render_card_grid(ui, app_state, content_w, thumb, &cards, obj_by_trial);
+                let (h, p) = render_card_grid(
+                    ui,
+                    app_state,
+                    selection.highlighted_trial,
+                    content_w,
+                    thumb,
+                    &cards,
+                    obj_by_trial,
+                );
                 clicked = h;
                 detail = p;
             });
-        self.refresh_displayed_textures(&ctx, (ArtifactViewMode::Mcdm, 0), page_uris);
-        self.apply_card_outcome(app_state, clicked, detail);
+        self.refresh_displayed_textures(&ctx, page_uris);
+        self.apply_card_outcome(ui, selection, clicked, detail);
     }
 
     /// Clustering settings UI (same feel as ClusterTable's `show_controls`).
@@ -684,7 +725,11 @@ mod tests {
         )
     }
 
-    fn rendered_text(gallery: &mut ArtifactGallery, state: &mut AppState) -> Vec<String> {
+    fn rendered_text(
+        gallery: &mut ArtifactGallery,
+        state: &AppState,
+        selection: &mut TrialSelection,
+    ) -> Vec<String> {
         fn collect(shape: &egui::epaint::Shape, text: &mut Vec<String>) {
             match shape {
                 egui::epaint::Shape::Text(t) => text.push(t.galley.text().to_owned()),
@@ -697,7 +742,9 @@ mod tests {
             }
         }
         let ctx = egui::Context::default();
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| gallery.show(ui, state));
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            gallery.show(ui, state, selection)
+        });
         let mut text = Vec::new();
         for shape in output.shapes {
             collect(&shape.shape, &mut text);
@@ -726,45 +773,48 @@ mod tests {
                 );
             }
             // A selection filter must not narrow the study's selector range.
-            state.selected_indices = vec![1];
+            let mut selection = TrialSelection {
+                selected: Some(std::sync::Arc::new(std::collections::HashSet::from([1]))),
+                ..Default::default()
+            };
             let mut gallery = ArtifactGallery {
                 mode,
                 artifact_index: usize::MAX,
                 ..Default::default()
             };
             state.current_study = Some(study(&[0, 1]));
-            let text = rendered_text(&mut gallery, &mut state);
+            let text = rendered_text(&mut gallery, &state, &mut selection);
             assert_eq!(gallery.artifact_index, 2);
             assert!(text.iter().any(|t| t == "of up to 2"));
             assert!(text.iter().any(|t| t == "Artifact #:"));
 
             // Switching to two entries clamps to 1, the bound displayed by the UI.
             state.current_study = Some(study(&[100, 101]));
-            let text = rendered_text(&mut gallery, &mut state);
+            let text = rendered_text(&mut gallery, &state, &mut selection);
             assert_eq!(gallery.artifact_index, 1);
             assert!(text.iter().any(|t| t == "of up to 1"));
             assert!(!text.iter().any(|t| t == "of up to 2"));
 
             state.current_study = Some(study(&[0, 1]));
-            rendered_text(&mut gallery, &mut state);
+            rendered_text(&mut gallery, &state, &mut selection);
             assert_eq!(gallery.artifact_index, 1); // Valid nonzero selection survives.
             gallery.artifact_index = 0;
             state.current_study = Some(study(&[100, 101]));
-            rendered_text(&mut gallery, &mut state);
+            rendered_text(&mut gallery, &state, &mut selection);
             assert_eq!(gallery.artifact_index, 0); // Valid zero selection survives too.
 
             // Single entry, empty entries, missing map entries, and empty study.
             for ids in [&[200][..], &[300][..], &[400][..], &[][..]] {
                 gallery.artifact_index = 2;
                 state.current_study = Some(study(ids));
-                let text = rendered_text(&mut gallery, &mut state);
+                let text = rendered_text(&mut gallery, &state, &mut selection);
                 assert_eq!(gallery.artifact_index, 0);
                 assert!(!text.iter().any(|t| t == "Artifact #:"));
                 assert!(!text.iter().any(|t| t.starts_with("of up to")));
             }
             state.artifact_map.clear();
             gallery.artifact_index = 2;
-            let text = rendered_text(&mut gallery, &mut state);
+            let text = rendered_text(&mut gallery, &state, &mut selection);
             assert_eq!(gallery.artifact_index, 0);
             assert!(text.iter().any(|t| t.starts_with("No artifacts loaded.")));
         }

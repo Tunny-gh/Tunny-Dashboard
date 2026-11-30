@@ -1,9 +1,10 @@
 //! Scatter plot rendering: precomputed display batches and the egui_plot drawing routine.
 
-use std::collections::{HashMap, HashSet};
+use crate::state::filter::{includes_trial, TrialFilter};
+use std::collections::HashMap;
 
 use crate::theme::chart_colors::{COLOR_MCDM_NONE, COLOR_UNSELECTED_POINT};
-use crate::theme::color_compute::{key_to_color32, point_alpha_in_set, rgba_key};
+use crate::theme::color_compute::{key_to_color32, rgba_key};
 use crate::theme::colormap::ColorMap;
 use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
@@ -89,24 +90,24 @@ pub(super) fn build_display_batches(points: &[ScatterPoint]) -> DisplayBatches {
 pub(super) fn render_scatter_plot(
     ui: &mut egui::Ui,
     batches: &DisplayBatches,
-    infeasible: &[(f64, f64, tdashboard_analysis::dataframe::FeasibilityState)],
+    infeasible: &[super::points::UnfeasiblePoint],
     hit_candidates: &[(u32, usize, [f64; 2])],
     x_label: &str,
     y_label: &str,
     colormap: &ColorMap,
     top_n: usize,
-    selected_indices: &[u32],
+    selected_indices: TrialFilter<'_>,
 ) -> Option<(u32, usize)> {
     // When a selection filter (PCP brush, etc.) is active, points outside the selection
     // are dimmed and drawn together in the back. Scores/colors remain based on the full
     // front; branching here only affects visual emphasis.
     // Only dimming via the selection set (HashSet) is applied to the precomputed batches
     // (M-16).
-    let selected: HashSet<u32> = selected_indices.iter().copied().collect();
+
     let mut dim_pts: Vec<[f64; 2]> = Vec::new();
     let mut none_pts: Vec<[f64; 2]> = Vec::new();
     for &(trial_id, pt) in &batches.none_pts {
-        if point_alpha_in_set(trial_id, &selected) != 255 {
+        if !includes_trial(selected_indices, trial_id) {
             dim_pts.push(pt);
         } else {
             none_pts.push(pt);
@@ -118,7 +119,7 @@ pub(super) fn render_scatter_plot(
     for (color, pts) in &batches.color_batches {
         let mut drawn: Vec<[f64; 2]> = Vec::with_capacity(pts.len());
         for &(trial_id, pt) in pts {
-            if point_alpha_in_set(trial_id, &selected) != 255 {
+            if !includes_trial(selected_indices, trial_id) {
                 dim_pts.push(pt);
             } else {
                 drawn.push(pt);
@@ -138,6 +139,11 @@ pub(super) fn render_scatter_plot(
     };
     // Always draw since visibility can be toggled from the legend
     let has_infeasible = !infeasible.is_empty();
+    dim_pts.extend(
+        infeasible
+            .iter()
+            .filter_map(|&(x, y, _, id)| (!includes_trial(selected_indices, id)).then_some([x, y])),
+    );
 
     let mut clicked_detail: Option<(u32, usize)> = None;
     egui_plot::Plot::new("mcdm_scatter_plot")
@@ -161,8 +167,8 @@ pub(super) fn render_scatter_plot(
                 ] {
                     let pts: Vec<[f64; 2]> = infeasible
                         .iter()
-                        .filter(|p| p.2 == state)
-                        .map(|&(x, y, _)| [x, y])
+                        .filter(|p| p.2 == state && includes_trial(selected_indices, p.3))
+                        .map(|&(x, y, _, _)| [x, y])
                         .collect();
                     if !pts.is_empty() {
                         let color = if state

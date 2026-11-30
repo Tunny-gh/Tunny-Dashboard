@@ -1,3 +1,4 @@
+use crate::state::filter::{includes_trial, TrialFilter};
 use crate::state::results::McdmResult;
 use crate::state::types::StudyView;
 
@@ -9,14 +10,32 @@ pub(super) struct RankingEntry {
 }
 
 /// Generates the top-N ranking entries from a McdmResult.
-pub(super) fn enumerate_ranked(result: &McdmResult, top_n: usize) -> Vec<RankingEntry> {
-    let scores = result.primary_scores();
-    let ranked = result.ranked_indices();
-    let count = top_n.min(ranked.len());
+pub(crate) fn selected_ranks<'a>(
+    ranked: &'a [u32],
+    trial_ids: &'a [u32],
+    filter: TrialFilter<'a>,
+    top_n: usize,
+) -> impl Iterator<Item = (usize, u32)> + 'a {
+    ranked
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(move |&(_, row)| {
+            includes_trial(filter, trial_ids.get(row as usize).copied().unwrap_or(row))
+        })
+        .take(top_n)
+}
 
-    (0..count)
-        .map(|rank| {
-            let trial_idx = ranked[rank] as usize;
+pub(super) fn enumerate_ranked(
+    result: &McdmResult,
+    top_n: usize,
+    view: &StudyView,
+    filter: TrialFilter<'_>,
+) -> Vec<RankingEntry> {
+    let scores = result.primary_scores();
+    selected_ranks(result.ranked_indices(), &view.trial_ids, filter, top_n)
+        .map(|(rank, row)| {
+            let trial_idx = row as usize;
             let score = scores.get(trial_idx).copied().unwrap_or(0.0);
             RankingEntry {
                 rank: rank + 1,
@@ -40,6 +59,7 @@ pub struct RankingRow {
 }
 
 /// Generates the top-N table row data from a McdmResult.
+#[cfg(test)]
 pub fn build_ranking_rows(
     result: &McdmResult,
     view: &StudyView,
@@ -47,9 +67,20 @@ pub fn build_ranking_rows(
     obj_names: &[String],
     top_n: usize,
 ) -> Vec<RankingRow> {
+    ranking_rows(result, view, param_names, obj_names, top_n, None)
+}
+
+pub(super) fn ranking_rows(
+    result: &McdmResult,
+    view: &StudyView,
+    param_names: &[String],
+    obj_names: &[String],
+    top_n: usize,
+    filter: TrialFilter<'_>,
+) -> Vec<RankingRow> {
     let param_cols = view.numeric_columns(param_names);
     let obj_cols = view.numeric_columns(obj_names);
-    enumerate_ranked(result, top_n)
+    enumerate_ranked(result, top_n, view, filter)
         .into_iter()
         .map(|e| {
             let parameters: Vec<f64> = param_cols

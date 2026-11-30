@@ -103,3 +103,5 @@ order:
 | 0029 | [Share CI dependency caches through main](0029-share-ci-dependency-caches-through-main.md) | Proposed | 2026-11-30 |
 | 0030 | [Place plot legends using rendered series](0030-place-plot-legends-using-rendered-series.md) | Accepted | 2026-11-30 |
 | 0031 | [Store canvas groups as flat sets of widget IDs](0031-store-canvas-groups-as-flat-sets.md) | Accepted | 2026-11-30 |
+| 0032 | [Scope trial selection to canvas groups](0032-scope-trial-selection-to-canvas-groups.md) | Accepted | 2026-11-30 |
+| 0033 | [Apply group selection to chart inputs](0033-apply-group-selection-to-chart-inputs.md) | Accepted | 2026-12-01 |

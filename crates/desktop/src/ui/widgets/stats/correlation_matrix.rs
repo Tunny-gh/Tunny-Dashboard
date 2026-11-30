@@ -15,6 +15,7 @@ fn method_label(method: CorrelationMethod) -> &'static str {
 #[derive(PartialEq, Eq)]
 struct CorrCacheKey {
     input: Option<tdashboard_study::AcquiredStamp>,
+    data: usize,
     columns: Vec<String>,
     method: CorrelationMethod,
     include_params: bool,
@@ -103,6 +104,7 @@ impl CorrelationMatrixChart {
 
         let key = CorrCacheKey {
             input: view.df.provenance(),
+            data: std::sync::Arc::as_ptr(&view.df) as usize,
             columns: columns.iter().map(|name| (*name).clone()).collect(),
             method: self.method,
             include_params: self.include_params,

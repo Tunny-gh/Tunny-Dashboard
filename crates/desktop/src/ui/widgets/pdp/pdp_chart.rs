@@ -149,8 +149,7 @@ pub fn r2_quality(r2: f64) -> &'static str {
 /// Extracts observed data ([param, objective], classification) from the view + selected
 /// indices (a testable pure function)
 ///
-/// If `selected_indices` is empty, all trials are targeted.
-/// Only rows whose trial_id is included in `selected_indices` or `pinned` are extracted.
+/// With an active selection, shows selected and pinned trials.
 /// NaN / Inf values are skipped.
 /// Classification follows the same rule as the other scatter plots (pareto_rank == 0 ->
 /// Pareto, is_feasible <= 0.5 -> Infeasible).
@@ -159,7 +158,7 @@ pub fn extract_observed(
     obj_names: &[String],
     param_name: &str,
     obj_idx: usize,
-    selected_indices: &[u32],
+    selected_indices: crate::state::filter::TrialFilter<'_>,
     pinned: &[u32],
 ) -> Vec<([f64; 2], ObservedKind)> {
     let param_col = view.numeric_column(param_name);
@@ -172,14 +171,14 @@ pub fn extract_observed(
     };
     let feas = view.feasibility();
 
-    let use_filter = !selected_indices.is_empty();
-    let selected_set: std::collections::HashSet<u32> = selected_indices.iter().copied().collect();
     let pinned_set: std::collections::HashSet<u32> = pinned.iter().copied().collect();
 
     (0..view.row_count())
         .filter_map(|i| {
             let trial_id = view.trial_ids.get(i).copied().unwrap_or(i as u32);
-            if use_filter && !selected_set.contains(&trial_id) && !pinned_set.contains(&trial_id) {
+            if !crate::state::filter::includes_trial(selected_indices, trial_id)
+                && !pinned_set.contains(&trial_id)
+            {
                 return None;
             }
             let x = params.get(i).copied()?;
@@ -289,7 +288,7 @@ impl PdpChart {
         param_names: &[String],
         obj_names: &[String],
         view: &StudyView,
-        selected_indices: &[u32],
+        selected_indices: crate::state::filter::TrialFilter<'_>,
         pinned: &[u32],
     ) {
         // Parameter selection
@@ -607,14 +606,14 @@ mod tests {
     #[test]
     fn extract_observed_normal() {
         let (view, obj_names) = make_view_xobj(&[1.5], &[2.0]);
-        let pts = extract_observed(&view, &obj_names, "x", 0, &[], &[]);
+        let pts = extract_observed(&view, &obj_names, "x", 0, None, &[]);
         assert_eq!(pts.len(), 1);
         assert_eq!(pts[0].0, [1.5, 2.0]);
         // "y" does not exist in the view -> empty
-        let pts = extract_observed(&view, &obj_names, "y", 0, &[], &[]);
+        let pts = extract_observed(&view, &obj_names, "y", 0, None, &[]);
         assert!(pts.is_empty());
         // obj_idx=5 is out of range -> empty
-        let pts = extract_observed(&view, &obj_names, "x", 5, &[], &[]);
+        let pts = extract_observed(&view, &obj_names, "x", 5, None, &[]);
         assert!(pts.is_empty());
     }
 
@@ -654,18 +653,25 @@ mod tests {
     #[test]
     fn pdp_overlay_uses_filtered_rows_when_selection_exists() {
         let (view, obj_names) = make_view_xobj(&[1.0, 2.0, 3.0], &[2.0, 3.0, 4.0]);
-        let selected = vec![0u32, 1];
-        let pts = extract_observed(&view, &obj_names, "x", 0, &selected, &[]);
+        let selected = std::collections::HashSet::from([0u32, 1]);
+        let pts = extract_observed(&view, &obj_names, "x", 0, Some(&selected), &[]);
         assert_eq!(pts.len(), 2);
         let xs: Vec<f64> = pts.iter().map(|(p, _)| p[0]).collect();
         assert!(xs.contains(&1.0));
         assert!(xs.contains(&2.0));
         assert!(!xs.contains(&3.0));
         let (view, obj_names) = make_view_xobj(&[1.0, 2.0], &[2.0, 3.0]);
-        let pts = extract_observed(&view, &obj_names, "x", 0, &[], &[]);
+        let pts = extract_observed(&view, &obj_names, "x", 0, None, &[]);
         assert_eq!(pts.len(), 2, "all rows returned when no selection");
         let (view, obj_names) = make_view_xobj(&[1.0, 2.0, 3.0], &[2.0, 3.0, 4.0]);
-        let pts = extract_observed(&view, &obj_names, "x", 0, &[0], &[2]);
+        let pts = extract_observed(
+            &view,
+            &obj_names,
+            "x",
+            0,
+            Some(&std::collections::HashSet::from([0])),
+            &[2],
+        );
         let xs: Vec<f64> = pts.iter().map(|(p, _)| p[0]).collect();
         assert!(xs.contains(&1.0), "selected row must be visible");
         assert!(xs.contains(&3.0), "pinned row must remain visible");

@@ -56,7 +56,7 @@ pub struct McdmScatterChart {
     #[serde(skip)]
     display_batches: Option<DisplayBatches>,
     #[serde(skip)]
-    infeasible_cache: Option<Vec<(f64, f64, tdashboard_analysis::dataframe::FeasibilityState)>>,
+    infeasible_cache: Option<Vec<points::UnfeasiblePoint>>,
     /// Candidates for point-click hit testing (trial_id, row index, coordinates).
     /// Updated with the same key as `display_rows_cache`.
     #[serde(skip)]
@@ -143,7 +143,7 @@ impl McdmScatterChart {
         colormap: &ColorMap,
         colormap_name: &ColormapName,
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
-        selected_indices: &[u32],
+        selected_indices: crate::state::filter::TrialFilter<'_>,
     ) {
         if !self.controls.show_controls(ui, obj_names, "mcdm_scatter") {
             return;
@@ -299,7 +299,7 @@ impl McdmScatterChart {
         ui.separator();
         // While a selection filter is active, clarify that scores are computed over the
         // full Pareto front.
-        if !selected_indices.is_empty() {
+        if selected_indices.is_some() {
             ui.label(
                 egui::RichText::new(
                     "Highlighting selection. Scores are computed over the full Pareto front.",

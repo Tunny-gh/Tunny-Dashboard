@@ -44,6 +44,7 @@ pub enum ToolbarAction {
 pub fn show_toolbar(
     ui: &mut egui::Ui,
     app_state: &AppState,
+    selected_trials: crate::state::filter::TrialFilter<'_>,
     is_loading: bool,
     load_error: Option<&str>,
 ) -> Vec<ToolbarAction> {
@@ -274,7 +275,7 @@ pub fn show_toolbar(
                     (
                         "CSV: Selected Only",
                         ExportTarget::SelectedOnly,
-                        "Export only the currently selected trials",
+                        "Export selected trials from the selected group or widget",
                     ),
                     (
                         "CSV: Pareto Only",
@@ -282,7 +283,10 @@ pub fn show_toolbar(
                         "Export only the Pareto-optimal trials",
                     ),
                 ] {
-                    if menu_item(ui, label, has_study, hover).clicked() {
+                    let enabled = has_study
+                        && (target != ExportTarget::SelectedOnly
+                            || selected_trials.is_some_and(|ids| !ids.is_empty()));
+                    if menu_item(ui, label, enabled, hover).clicked() {
                         actions.push(ToolbarAction::ExportCsv(target));
                         ui.close();
                     }

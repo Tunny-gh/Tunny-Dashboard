@@ -39,6 +39,7 @@ fn card_columns(content_w: f32, thumb: f32) -> usize {
 pub(super) fn render_card_grid(
     ui: &mut egui::Ui,
     app_state: &AppState,
+    highlighted_trial: Option<u32>,
     content_w: f32,
     thumb: f32,
     cards: &[(u32, String, &ArtifactEntry)],
@@ -64,7 +65,7 @@ pub(super) fn render_card_grid(
                 let obj_text = obj_by_trial.get(trial_id).map(String::as_str).unwrap_or("");
                 let click = show_artifact_card(
                     ui,
-                    app_state,
+                    highlighted_trial,
                     *trial_id,
                     trial_number,
                     entry,
@@ -123,7 +124,7 @@ pub(super) fn image_uri(entry: &ArtifactEntry) -> Option<String> {
 #[allow(clippy::too_many_arguments)]
 fn show_artifact_card(
     ui: &mut egui::Ui,
-    app_state: &AppState,
+    highlighted_trial: Option<u32>,
     trial_id: u32,
     trial_number: u32,
     entry: &ArtifactEntry,
@@ -132,7 +133,7 @@ fn show_artifact_card(
     thumb: f32,
 ) -> CardClick {
     let mut click = CardClick::default();
-    let is_highlighted = app_state.highlighted_trial == Some(trial_id);
+    let is_highlighted = highlighted_trial == Some(trial_id);
     let stroke = if is_highlighted {
         egui::Stroke::new(2.0, COLOR_LINK())
     } else {

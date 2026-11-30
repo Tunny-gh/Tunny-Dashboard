@@ -1,5 +1,6 @@
-use super::require_study;
+use super::{filtered_view, require_study};
 use crate::state::app_state::AppState;
+use crate::state::filter::TrialFilter;
 use crate::state::layout_state::ChartId;
 use crate::state::types::Direction;
 use crate::ui::widget_states::WidgetStates;
@@ -8,14 +9,19 @@ use tdashboard_io::csv::{CsvField, CsvWriter};
 /// Recomputes the histogram with the current column selection / bin settings and turns
 /// it into CSV. Applies the same fallback as when the widget renders (objective ->
 /// parameter's first numeric column).
-pub(super) fn build_histogram_csv(app_state: &AppState, widgets: &WidgetStates) -> Option<String> {
+pub(super) fn build_histogram_csv(
+    app_state: &AppState,
+    widgets: &WidgetStates,
+    filter: TrialFilter<'_>,
+) -> Option<String> {
     let study = require_study(app_state)?;
+    let view = filtered_view(&study.view, filter);
     let obj_names = &study.meta.objective_names;
     let param_names = &study.meta.param_names;
     let candidates: Vec<&String> = obj_names
         .iter()
         .chain(param_names.iter())
-        .filter(|n| study.view.numeric_column(n).is_some())
+        .filter(|n| view.numeric_column(n).is_some())
         .collect();
     let selected = widgets.histogram.selected_col.as_str();
     let col = if candidates.iter().any(|c| c.as_str() == selected) {
@@ -23,7 +29,7 @@ pub(super) fn build_histogram_csv(app_state: &AppState, widgets: &WidgetStates) 
     } else {
         candidates.first()?.as_str()
     };
-    let values = study.view.numeric_column(col)?;
+    let values = view.numeric_column(col)?;
     let rule = widgets
         .histogram
         .rule
@@ -43,9 +49,16 @@ pub(super) fn build_histogram_csv(app_state: &AppState, widgets: &WidgetStates) 
 }
 
 /// Uses the same fallback, groups, scale, and statistics as the renderer.
-pub(super) fn build_box_plot_csv(app_state: &AppState, widgets: &WidgetStates) -> Option<String> {
+pub(super) fn build_box_plot_csv(
+    app_state: &AppState,
+    widgets: &WidgetStates,
+    filter: TrialFilter<'_>,
+) -> Option<String> {
     let study = require_study(app_state)?;
-    let prepared = widgets.box_plot.selection.prepare(&study.view);
+    let prepared = widgets
+        .box_plot
+        .selection
+        .prepare(&filtered_view(&study.view, filter));
     let value = prepared.selection.value.as_ref()?.label();
     let group_by = prepared
         .selection
@@ -103,9 +116,13 @@ pub(super) fn build_box_plot_csv(app_state: &AppState, widgets: &WidgetStates) -
 pub(super) fn build_violin_plot_csv(
     app_state: &AppState,
     widgets: &WidgetStates,
+    filter: TrialFilter<'_>,
 ) -> Option<String> {
     let study = require_study(app_state)?;
-    let prepared = widgets.violin_plot.selection.prepare(&study.view);
+    let prepared = widgets
+        .violin_plot
+        .selection
+        .prepare(&filtered_view(&study.view, filter));
     let value_name = prepared.selection.value.as_ref()?.label();
     let group_by = prepared
         .selection
@@ -150,6 +167,7 @@ pub(super) fn build_violin_plot_csv(
 pub(super) fn build_correlation_matrix_csv(
     app_state: &AppState,
     widgets: &WidgetStates,
+    filter: TrialFilter<'_>,
 ) -> Option<String> {
     let study = require_study(app_state)?;
     if !widgets.correlation_matrix.include_params && !widgets.correlation_matrix.include_objectives
@@ -163,12 +181,11 @@ pub(super) fn build_correlation_matrix_csv(
     if widgets.correlation_matrix.include_objectives {
         names.extend(study.meta.objective_names.iter());
     }
+    let view = filtered_view(&study.view, filter);
     let columns: Vec<(String, Vec<f64>)> = names
         .into_iter()
         .filter_map(|name| {
-            study
-                .view
-                .numeric_column(name)
+            view.numeric_column(name)
                 .map(|c| (name.clone(), c.to_vec()))
         })
         .collect();
@@ -198,14 +215,18 @@ pub(super) fn build_correlation_matrix_csv(
     Some(w.finish())
 }
 
-/// Outputs the EDF (empirical distribution function) point list for all trials (doesn't
-/// apply the display-only log filter, no thinning).
-pub(super) fn build_edf_csv(app_state: &AppState, widgets: &WidgetStates) -> Option<String> {
+/// Outputs EDF points using the current trial selection and log-axis eligibility.
+pub(super) fn build_edf_csv(
+    app_state: &AppState,
+    widgets: &WidgetStates,
+    filter: TrialFilter<'_>,
+) -> Option<String> {
     let study = app_state.current_study.as_ref()?;
     let obj_idx = widgets.edf_plot.obj_idx;
     let obj_name = study.meta.objective_names.get(obj_idx)?;
-    let values: Vec<f64> = study.view.numeric_column(obj_name)?.to_vec();
-    let points = crate::ui::widgets::edf_plot::build_edf_points(&values, false);
+    let view = filtered_view(&study.view, filter);
+    let values = view.numeric_column(obj_name)?;
+    let points = crate::ui::widgets::edf_plot::build_edf_points(values, widgets.edf_plot.log_x);
     if points.is_empty() {
         return None;
     }

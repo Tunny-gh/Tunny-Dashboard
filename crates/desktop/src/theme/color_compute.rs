@@ -46,25 +46,15 @@ pub fn next_comparison_color(in_use: &[[u8; 4]]) -> [u8; 4] {
         .unwrap_or_else(|| comparison_color_at(in_use.len()))
 }
 
-/// Computes the alpha value based on whether trial_id is included in selected_indices.
-/// If selected_indices is empty, all points return opaque (255).
-pub fn compute_point_alpha(trial_id: u32, selected_indices: &[u32]) -> u8 {
-    if selected_indices.is_empty() || selected_indices.contains(&trial_id) {
-        255
+pub(crate) fn trial_point_color(
+    filter: crate::state::filter::TrialFilter<'_>,
+    trial_id: u32,
+    color: egui::Color32,
+) -> egui::Color32 {
+    if crate::state::filter::includes_trial(filter, trial_id) {
+        color
     } else {
-        50
-    }
-}
-
-/// `HashSet` version of `compute_point_alpha` (M-16).
-/// Used when the caller builds the selection set into a `HashSet<u32>` once at the start of the
-/// frame, replacing the per-point `contains()` linear scan (O(n*s)) with an O(n) set lookup.
-/// If `selected` is empty, all points return opaque (255) (same behavior as `compute_point_alpha`).
-pub fn point_alpha_in_set(trial_id: u32, selected: &std::collections::HashSet<u32>) -> u8 {
-    if selected.is_empty() || selected.contains(&trial_id) {
-        255
-    } else {
-        50
+        crate::theme::chart_colors::COLOR_UNSELECTED_POINT()
     }
 }
 
@@ -152,24 +142,6 @@ mod tests {
         let opaque = egui::Color32::from_rgb(12, 34, 56);
         assert_eq!(rgba_key(opaque), [12, 34, 56, 255]);
         assert_eq!(key_to_color32(rgba_key(opaque)), opaque);
-    }
-
-    #[test]
-    fn compute_point_alpha_empty_selected_returns_opaque() {
-        assert_eq!(compute_point_alpha(0, &[]), 255);
-        assert_eq!(compute_point_alpha(99, &[]), 255);
-        assert_eq!(compute_point_alpha(5, &[1, 5, 10]), 255);
-        assert_eq!(compute_point_alpha(3, &[1, 5, 10]), 50);
-    }
-
-    #[test]
-    fn point_alpha_in_set_matches_slice_version() {
-        use std::collections::HashSet;
-        let empty: HashSet<u32> = HashSet::new();
-        assert_eq!(point_alpha_in_set(0, &empty), 255);
-        let sel: HashSet<u32> = [1u32, 5, 10].into_iter().collect();
-        assert_eq!(point_alpha_in_set(5, &sel), 255);
-        assert_eq!(point_alpha_in_set(3, &sel), 50);
     }
 
     #[test]

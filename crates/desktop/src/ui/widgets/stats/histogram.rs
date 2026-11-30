@@ -72,7 +72,13 @@ impl HistFit {
 }
 
 /// (acquired input, col, rule_disc, manual_bins)
-type HistCacheKey = (Option<tdashboard_study::AcquiredStamp>, String, u8, usize);
+type HistCacheKey = (
+    Option<tdashboard_study::AcquiredStamp>,
+    usize,
+    String,
+    u8,
+    usize,
+);
 
 /// The full set of cached computation results. Since mean/median involve sorting,
 /// they're cached alongside the histogram to avoid recomputing every frame.
@@ -191,6 +197,7 @@ impl HistogramChart {
 
         let key: HistCacheKey = (
             view.df.provenance(),
+            std::sync::Arc::as_ptr(&view.df) as usize,
             self.selected_col.clone(),
             self.rule.disc(),
             self.manual_bins,
@@ -472,6 +479,31 @@ mod tests {
             fit: HistFit::Normal,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn equal_sized_group_selections_refresh_statistics() {
+        let mut manager = manager();
+        let ticket = manager.begin(LoadKind::Initial).unwrap();
+        let study = replace(&mut manager, ticket, [10.0, 20.0, 30.0]);
+        let first = study.filter_trials(
+            &[study.trial_ids[0], study.trial_ids[1]]
+                .into_iter()
+                .collect(),
+        );
+        let second = study.filter_trials(
+            &[study.trial_ids[1], study.trial_ids[2]]
+                .into_iter()
+                .collect(),
+        );
+        let mut chart = configured_chart();
+
+        render(&mut chart, &first);
+        assert_eq!(chart.cache.as_ref().unwrap().1.mean, 15.0);
+        render(&mut chart, &second);
+        assert_eq!(chart.cache.as_ref().unwrap().1.mean, 25.0);
+        render(&mut chart, &study);
+        assert_eq!(chart.cache.as_ref().unwrap().1.mean, 20.0);
     }
 
     #[test]

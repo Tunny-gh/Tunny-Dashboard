@@ -73,6 +73,7 @@ mod tests {
             y,
             w,
             h,
+            trial_selection: Default::default(),
         }
     }
 

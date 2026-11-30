@@ -47,6 +47,7 @@ type DrawTargetsKey = (
     usize,
     usize,
     std::collections::HashMap<String, Option<(f32, f32)>>,
+    Option<std::sync::Arc<std::collections::HashSet<u32>>>,
 );
 
 /// Parallel coordinates plot widget.
@@ -84,7 +85,7 @@ pub struct ParallelCoordsChart {
     polyline_indices_cache_key: Option<usize>, // trial_count
     // TASK-2242: pending selection from completed brush drag
     #[serde(skip)]
-    pub pending_selection: Option<Vec<u32>>,
+    pub pending_selection: Option<crate::state::filter::TrialSelectionChange>,
     /// Whether to show infeasible solutions (only meaningful for a Study with constraints).
     pub show_infeasible: bool,
     /// Axis name used to color the lines (falls back to the last axis = last
@@ -144,6 +145,7 @@ impl ParallelCoordsChart {
         param_names: &[String],
         obj_names: &[String],
         cmap: &crate::theme::colormap::ColorMap,
+        selection: &crate::state::filter::TrialSelection,
     ) {
         let trial_count = view.row_count();
         if trial_count == 0 {
@@ -293,7 +295,12 @@ impl ParallelCoordsChart {
 
         // Gray out lines outside the selection if any brush is active.
         // Updated in real time since `brush_ranges` changes while dragging.
-        let has_active_brush = self.brush_ranges.values().any(|range| range.is_some());
+        let group_selection = selection
+            .selected
+            .as_ref()
+            .filter(|_| self.brush_drag.is_none());
+        let has_active_brush =
+            group_selection.is_some() || self.brush_ranges.values().any(|range| range.is_some());
 
         // Downsample the trials to draw: drawing everything is expensive, so
         // cap it at MAX_PCP_POLYLINES. Recomputed only when trial_count changes.
@@ -311,21 +318,32 @@ impl ParallelCoordsChart {
         // expensive, so we reuse the cache unless the df identity,
         // trial_count, or brush ranges change (M-14).
         let draw_targets_key_matches = self.draw_targets_cache.is_some()
-            && self.draw_targets_key.as_ref().is_some_and(|(p, tc, br)| {
-                *p == df_ptr && *tc == trial_count && br == &self.brush_ranges
-            });
+            && self
+                .draw_targets_key
+                .as_ref()
+                .is_some_and(|(p, tc, br, ids)| {
+                    *p == df_ptr
+                        && *tc == trial_count
+                        && br == &self.brush_ranges
+                        && ids.as_ref() == group_selection
+                });
         if !draw_targets_key_matches {
             let targets: Vec<(usize, bool)> = if has_active_brush {
                 let downsampled_set: std::collections::HashSet<usize> =
                     downsampled.iter().map(|&i| i as usize).collect();
                 (0..trial_count)
                     .filter_map(|t_idx| {
-                        let passes = trial_passes_brushes(
-                            t_idx,
-                            &self.brush_ranges,
-                            &cols,
-                            col_ranges,
-                            &all_names,
+                        let passes = group_selection.map_or_else(
+                            || {
+                                trial_passes_brushes(
+                                    t_idx,
+                                    &self.brush_ranges,
+                                    &cols,
+                                    col_ranges,
+                                    &all_names,
+                                )
+                            },
+                            |ids| view.trial_ids.get(t_idx).is_some_and(|id| ids.contains(id)),
                         );
                         (downsampled_set.contains(&t_idx) || passes).then_some((t_idx, passes))
                     })
@@ -334,7 +352,12 @@ impl ParallelCoordsChart {
                 downsampled.iter().map(|&i| (i as usize, true)).collect()
             };
             self.draw_targets_cache = Some(targets);
-            self.draw_targets_key = Some((df_ptr, trial_count, self.brush_ranges.clone()));
+            self.draw_targets_key = Some((
+                df_ptr,
+                trial_count,
+                self.brush_ranges.clone(),
+                group_selection.cloned(),
+            ));
         }
         let draw_targets = self.draw_targets_cache.as_ref().unwrap();
 
@@ -562,7 +585,8 @@ impl ParallelCoordsChart {
                         col_ranges,
                         &all_names,
                     );
-                    self.pending_selection = Some(new_sel);
+                    self.pending_selection =
+                        Some(crate::state::filter::TrialSelectionChange::Select(new_sel));
                 }
             }
         }
@@ -599,7 +623,7 @@ impl ParallelCoordsChart {
         if response.secondary_clicked() || response.double_clicked() {
             self.brush_ranges.clear();
             self.brush_drag = None;
-            self.pending_selection = Some(vec![]); // empty = no selection filter
+            self.pending_selection = Some(crate::state::filter::TrialSelectionChange::Clear);
         }
     }
 }

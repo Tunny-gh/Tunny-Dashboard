@@ -200,6 +200,7 @@ impl McdmScatterChart3D {
         colormap: &ColorMap,
         colormap_name: &ColormapName,
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
+        filter: crate::state::filter::TrialFilter<'_>,
     ) {
         if !self.controls.show_controls(ui, obj_names, "mcdm_scatter3d") {
             return;
@@ -319,7 +320,11 @@ impl McdmScatterChart3D {
                     inf_pts.push(DepthPoint {
                         pos,
                         depth,
-                        color: COLOR_INFEASIBLE(),
+                        color: crate::theme::color_compute::trial_point_color(
+                            filter,
+                            trial_id,
+                            COLOR_INFEASIBLE(),
+                        ),
                         radius: 3.0,
                     });
                 }
@@ -335,7 +340,7 @@ impl McdmScatterChart3D {
                 pts.push(DepthPoint {
                     pos,
                     depth,
-                    color,
+                    color: crate::theme::color_compute::trial_point_color(filter, trial_id, color),
                     radius: 3.5,
                 });
             }
@@ -510,6 +515,7 @@ pub(crate) mod tests {
                     &cmap,
                     &ColormapName::Viridis,
                     &HashMap::new(),
+                    None,
                 );
             });
             let cache = chart.cache.as_ref().unwrap();
@@ -557,6 +563,7 @@ pub(crate) mod tests {
                     &cmap,
                     &ColormapName::Viridis,
                     &HashMap::new(),
+                    None,
                 );
             });
             assert_eq!(chart.cache.as_ref().unwrap().clip_pts.as_ptr(), pointer);

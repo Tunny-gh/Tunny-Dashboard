@@ -132,7 +132,7 @@ pub(crate) fn assert_accepted_score_refresh(
                 &cmap,
                 &crate::state::types::ColormapName::Viridis,
                 &HashMap::new(),
-                &[],
+                None,
             );
         });
         let mut points = chart.display_batches.as_ref().unwrap().points();
@@ -185,7 +185,7 @@ pub(crate) fn assert_accepted_score_refresh(
                 &cmap,
                 &crate::state::types::ColormapName::Viridis,
                 &HashMap::new(),
-                &[],
+                None,
             );
         });
         assert_eq!(chart.hit_candidates.as_ref().unwrap().as_ptr(), pointer);

@@ -165,7 +165,7 @@ fn make_view_2p(p1: &[f64], p2: &[f64], obj: &[f64]) -> StudyView {
 #[test]
 fn extract_observed_3d_returns_all_rows_without_selection() {
     let view = make_view_2p_ranked(&[1.0, 2.0], &[10.0, 20.0], &[0.5, 1.5], vec![0, 1]);
-    let pts = extract_observed_3d(&view, "p1", "p2", "obj0", &[], &[]);
+    let pts = extract_observed_3d(&view, "p1", "p2", "obj0", None, &[]);
     assert_eq!(pts.len(), 2);
     assert_eq!(pts[0].0, 0);
     assert_eq!(pts[0].1, [1.0, 10.0, 0.5]);
@@ -178,7 +178,14 @@ fn extract_observed_3d_returns_all_rows_without_selection() {
 #[test]
 fn extract_observed_3d_filters_by_selection_and_pinned() {
     let view = make_view_2p(&[1.0, 2.0, 3.0], &[10.0, 20.0, 30.0], &[0.1, 0.2, 0.3]);
-    let pts = extract_observed_3d(&view, "p1", "p2", "obj0", &[0], &[2]);
+    let pts = extract_observed_3d(
+        &view,
+        "p1",
+        "p2",
+        "obj0",
+        Some(&std::collections::HashSet::from([0])),
+        &[2],
+    );
     let p1s: Vec<f64> = pts.iter().map(|(_, p, _)| p[0]).collect();
     assert!(p1s.contains(&1.0), "selected row must be visible");
     assert!(p1s.contains(&3.0), "pinned row must remain visible");
@@ -191,14 +198,14 @@ fn extract_observed_3d_filters_by_selection_and_pinned() {
 #[test]
 fn extract_observed_3d_missing_column_returns_empty() {
     let view = make_view_2p(&[1.0], &[10.0], &[0.5]);
-    assert!(extract_observed_3d(&view, "nope", "p2", "obj0", &[], &[]).is_empty());
-    assert!(extract_observed_3d(&view, "p1", "p2", "nope", &[], &[]).is_empty());
+    assert!(extract_observed_3d(&view, "nope", "p2", "obj0", None, &[]).is_empty());
+    assert!(extract_observed_3d(&view, "p1", "p2", "nope", None, &[]).is_empty());
 }
 
 #[test]
 fn extract_observed_3d_skips_non_finite_rows() {
     let view = make_view_2p(&[1.0, f64::NAN], &[10.0, 20.0], &[0.5, 1.5]);
-    let pts = extract_observed_3d(&view, "p1", "p2", "obj0", &[], &[]);
+    let pts = extract_observed_3d(&view, "p1", "p2", "obj0", None, &[]);
     assert_eq!(pts.len(), 1);
     assert_eq!(pts[0].0, 0);
     assert_eq!(pts[0].1, [1.0, 10.0, 0.5]);

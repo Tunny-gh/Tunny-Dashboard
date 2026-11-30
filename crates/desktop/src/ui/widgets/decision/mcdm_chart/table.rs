@@ -3,7 +3,7 @@ use crate::state::types::StudyView;
 use crate::theme::chart_colors::COLOR_EMPTY_STATE;
 
 use super::controls::McdmControls;
-use super::ranking::build_ranking_rows;
+use super::ranking::ranking_rows;
 
 /// UI state for the MCDM ranking table.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -25,9 +25,9 @@ impl McdmTable {
         ui: &mut egui::Ui,
         result: Option<&McdmResult>,
         view: &StudyView,
-        param_names: &[String],
         obj_names: &[String],
         pinned: &[u32],
+        filter: crate::state::filter::TrialFilter<'_>,
     ) -> Option<u32> {
         if !self.controls.show_controls(ui, obj_names, "mcdm_table") {
             return None;
@@ -45,13 +45,15 @@ impl McdmTable {
         };
 
         use egui_extras::{Column, TableBuilder};
+        let param_names = view.param_names();
 
-        let rows = build_ranking_rows(
+        let rows = ranking_rows(
             result,
             view,
             param_names,
             obj_names,
             self.controls.top_n.value(),
+            filter,
         );
         if rows.is_empty() {
             ui.colored_label(COLOR_EMPTY_STATE(), "No results to display");

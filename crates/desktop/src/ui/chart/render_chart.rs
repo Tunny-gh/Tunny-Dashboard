@@ -1,5 +1,5 @@
 use crate::state::app_state::{AppState, Direction};
-use crate::state::layout_state::ChartId;
+use crate::state::{filter::TrialSelection, layout_state::ChartId};
 use crate::theme::colormap_name::colormap_from_name;
 use crate::ui::widget_states::WidgetStates;
 
@@ -8,9 +8,10 @@ pub(crate) fn render_chart(
     app_state: &mut AppState,
     widgets: &mut WidgetStates,
     chart_id: &ChartId,
+    selection: &mut TrialSelection,
 ) {
     if matches!(chart_id, ChartId::ArtifactAnimation) {
-        widgets.artifact_animation.show(ui, app_state);
+        widgets.artifact_animation.show(ui, app_state, selection);
         return;
     }
     if app_state.current_study.is_none() {
@@ -26,19 +27,26 @@ pub(crate) fn render_chart(
             ref surrogate_opt,
             ..
         } = *widgets;
-        pareto_2d.show(ui, app_state, surrogate_opt.multi_result.as_ref());
+        pareto_2d.show(
+            ui,
+            app_state,
+            selection,
+            surrogate_opt.multi_result.as_ref(),
+        );
         return;
     }
     if matches!(chart_id, ChartId::ParetoScatter3D) {
-        widgets.pareto_3d.show(ui, app_state);
+        widgets.pareto_3d.show(ui, app_state, selection);
         return;
     }
     if matches!(chart_id, ChartId::ClusterScatter3D) {
-        widgets.cluster_scatter_3d.show(ui, app_state);
+        widgets
+            .cluster_scatter_3d
+            .show(ui, app_state, selection.filter());
         return;
     }
     if matches!(chart_id, ChartId::ArtifactGallery) {
-        widgets.artifact_gallery.show(ui, app_state);
+        widgets.artifact_gallery.show(ui, app_state, selection);
         return;
     }
 
@@ -47,6 +55,24 @@ pub(crate) fn render_chart(
     let param_names = &ctx.meta.param_names;
     let directions = &ctx.meta.directions;
     let cmap = colormap_from_name(&app_state.selected_colormap);
+
+    let filtered_view = if matches!(
+        chart_id,
+        ChartId::ScatterMatrix
+            | ChartId::Histogram
+            | ChartId::BoxPlot
+            | ChartId::ViolinPlot
+            | ChartId::CorrelationMatrix
+            | ChartId::EdfPlot
+    ) {
+        crate::state::filter::FilteredStudyView::resolve(
+            &mut widgets.filtered_view,
+            &ctx.view,
+            selection,
+        )
+    } else {
+        &ctx.view
+    };
 
     match chart_id {
         ChartId::ParetoScatter2D
@@ -121,6 +147,11 @@ pub(crate) fn render_chart(
                             Some(OptHistoryComparison {
                                 name: study.meta.name.clone(),
                                 color: rgba_to_color32(color),
+                                trial_numbers: (0..values.len())
+                                    .map(|row| {
+                                        study.view.df.get_trial_number(row).unwrap_or(row as u32)
+                                    })
+                                    .collect(),
                                 values,
                                 is_minimize,
                             })
@@ -137,6 +168,7 @@ pub(crate) fn render_chart(
                 &base_name,
                 comparisons,
                 &app_state.artifact_map,
+                selection,
             );
         }
         ChartId::ConvergenceIndicators => {
@@ -261,7 +293,7 @@ pub(crate) fn render_chart(
                 param_names,
                 obj_names,
                 &ctx.view,
-                &app_state.selected_indices,
+                selection.filter(),
                 &app_state.pinned_trials,
             );
         }
@@ -272,7 +304,7 @@ pub(crate) fn render_chart(
                 obj_names,
                 cmap,
                 &ctx.view,
-                &app_state.selected_indices,
+                selection.filter(),
                 &app_state.pinned_trials,
                 &app_state.artifact_map,
             );
@@ -280,15 +312,15 @@ pub(crate) fn render_chart(
         ChartId::ParallelCoordinates => {
             widgets
                 .parallel_coords
-                .show(ui, &ctx.view, param_names, obj_names, &cmap);
+                .show(ui, &ctx.view, param_names, obj_names, &cmap, selection);
             if let Some(sel) = widgets.parallel_coords.pending_selection.take() {
-                app_state.selected_indices = sel;
+                selection.replace(ui, sel);
             }
         }
         ChartId::ScatterMatrix => {
             widgets
                 .scatter_matrix
-                .show(ui, &ctx.view, param_names, obj_names, &cmap);
+                .show(ui, filtered_view, param_names, obj_names, &cmap);
         }
         ChartId::SensitivityHeatmap => {
             let key = (
@@ -310,7 +342,7 @@ pub(crate) fn render_chart(
                 obj_names,
                 &cmap,
                 &app_state.artifact_map,
-                &app_state.selected_indices,
+                selection.filter(),
             );
         }
         ChartId::McdmRankChart => {
@@ -320,6 +352,7 @@ pub(crate) fn render_chart(
                 &ctx.view,
                 obj_names,
                 key.ok().and_then(|key| app_state.mcdm_cache.get(&key)),
+                selection.filter(),
             );
         }
         ChartId::McdmScatterChart => {
@@ -333,7 +366,7 @@ pub(crate) fn render_chart(
                 &cmap,
                 &app_state.selected_colormap,
                 &app_state.artifact_map,
-                &app_state.selected_indices,
+                selection.filter(),
             );
         }
         ChartId::McdmScatterChart3D => {
@@ -347,17 +380,13 @@ pub(crate) fn render_chart(
                 &cmap,
                 &app_state.selected_colormap,
                 &app_state.artifact_map,
+                selection.filter(),
             );
         }
         ChartId::SliceChart => {
-            widgets.slice_chart.show(
-                ui,
-                &ctx.view,
-                param_names,
-                obj_names,
-                directions,
-                &app_state.artifact_map,
-            );
+            widgets
+                .slice_chart
+                .show(ui, ctx, &app_state.artifact_map, selection.filter());
         }
         ChartId::ObservedContour => {
             // The numeric filter on axis candidates is done on the widget side (the
@@ -371,6 +400,7 @@ pub(crate) fn render_chart(
                 &ctx.view,
                 &app_state.artifact_map,
                 ctx.view.feasibility().has_constraints(),
+                selection,
             );
         }
         ChartId::SurrogateOpt => {
@@ -466,18 +496,18 @@ pub(crate) fn render_chart(
         ChartId::Histogram => {
             widgets
                 .histogram
-                .show(ui, &ctx.view, param_names, obj_names);
+                .show(ui, filtered_view, param_names, obj_names);
         }
         ChartId::BoxPlot => {
-            widgets.box_plot.show(ui, &ctx.view);
+            widgets.box_plot.show(ui, filtered_view);
         }
         ChartId::ViolinPlot => {
-            widgets.violin_plot.show(ui, &ctx.view);
+            widgets.violin_plot.show(ui, filtered_view);
         }
         ChartId::CorrelationMatrix => {
             widgets
                 .correlation_matrix
-                .show(ui, &ctx.view, param_names, obj_names);
+                .show(ui, filtered_view, param_names, obj_names);
         }
         ChartId::RadarComparison => {
             widgets.radar_comparison.show(
@@ -500,17 +530,21 @@ pub(crate) fn render_chart(
             );
         }
         ChartId::PcaBiplot => {
-            let study_name = ctx.meta.name.clone();
             widgets
                 .pca_biplot
-                .show(ui, &ctx.view, obj_names, &cmap, &study_name);
+                .show(ui, &ctx.view, obj_names, &cmap, selection);
         }
         ChartId::SomMap => {
-            widgets
-                .som_map
-                .show(ui, &ctx.view, param_names, obj_names, &ctx.meta.name, &cmap);
+            widgets.som_map.show(
+                ui,
+                &ctx.view,
+                param_names,
+                obj_names,
+                &cmap,
+                selection.filter(),
+            );
             if let Some(sel) = widgets.som_map.pending_selection.take() {
-                app_state.selected_indices = sel;
+                selection.replace(ui, sel);
             }
         }
         ChartId::Dendrogram => {
@@ -548,10 +582,14 @@ pub(crate) fn render_chart(
             );
         }
         ChartId::IntermediateValues => {
-            widgets.intermediate_values.show(ui, ctx.view.extras());
+            widgets
+                .intermediate_values
+                .show(ui, ctx.view.extras(), selection);
         }
         ChartId::Timeline => {
-            widgets.timeline.show(ui, ctx.view.extras());
+            widgets
+                .timeline
+                .show(ui, ctx.view.extras(), selection.filter());
         }
         ChartId::EdfPlot => {
             use crate::theme::color_compute::{comparison_color_at, rgba_to_color32};
@@ -614,7 +652,12 @@ pub(crate) fn render_chart(
                     .collect(),
                 None => Vec::new(),
             });
-            edf_plot.show(ui, &ctx.view, obj_names, &base_name, comparisons);
+            let comparisons = if selection.filter().is_some() {
+                &[]
+            } else {
+                comparisons
+            };
+            edf_plot.show(ui, filtered_view, obj_names, &base_name, comparisons);
         }
         ChartId::RankPlot2D => {
             widgets.rank_plot_2d.show(
@@ -625,6 +668,7 @@ pub(crate) fn render_chart(
                 directions,
                 &cmap,
                 &app_state.artifact_map,
+                selection,
             );
         }
         ChartId::RankPlot3D => {
@@ -636,6 +680,7 @@ pub(crate) fn render_chart(
                 directions,
                 &cmap,
                 &app_state.artifact_map,
+                selection.filter(),
             );
         }
     }

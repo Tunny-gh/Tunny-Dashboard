@@ -132,7 +132,7 @@ impl Probe {
                 .fixed_pos(egui::pos2(i as f32 * (self.size.x + 10.0), 0.0))
                 .fixed_size(self.size)
                 .resizable(false)
-                .show(ui.ctx(), |ui| w.show(ui, &self.app));
+                .show(ui.ctx(), |ui| w.show(ui, &self.app, &Default::default()));
         }
     }
     fn ui(&mut self, ui: &mut egui::Ui) {

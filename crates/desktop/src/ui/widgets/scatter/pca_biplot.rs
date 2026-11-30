@@ -85,7 +85,11 @@ struct PcaBiplotCache {
     pca_key: (Option<tdashboard_study::AcquiredStamp>, u8),
     result: PcaResult,
     /// Key for the draw artifacts: (colormap fingerprint, coloring objective).
-    draw_key: (u64, Option<String>),
+    draw_key: (
+        u64,
+        Option<String>,
+        Option<std::sync::Arc<std::collections::HashSet<u32>>>,
+    ),
     draw: PcaDraw,
 }
 
@@ -125,7 +129,7 @@ impl PcaBiplotChart {
         view: &StudyView,
         obj_names: &[String],
         cmap: &ColorMap,
-        _study_name: &str,
+        selection: &crate::state::filter::TrialSelection,
     ) {
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("pca_biplot_space")
@@ -162,6 +166,7 @@ impl PcaBiplotChart {
         let draw_key = (
             super::rank_plot::cmap_fingerprint(cmap),
             self.color_objective.clone(),
+            selection.selected.clone(),
         );
 
         // The PCA computation is only recomputed when pca_key changes. Draw
@@ -176,7 +181,13 @@ impl PcaBiplotChart {
                 self.space.to_core(),
             )
             .map(|result| {
-                let draw = compute_pca_draw(&result, &self.color_objective, view, cmap);
+                let draw = compute_pca_draw(
+                    &result,
+                    &self.color_objective,
+                    view,
+                    cmap,
+                    selection.filter(),
+                );
                 PcaBiplotCache {
                     pca_key,
                     result,
@@ -186,7 +197,13 @@ impl PcaBiplotChart {
             });
         } else if self.cache.as_ref().is_some_and(|c| c.draw_key != draw_key) {
             if let Some(c) = self.cache.as_mut() {
-                c.draw = compute_pca_draw(&c.result, &self.color_objective, view, cmap);
+                c.draw = compute_pca_draw(
+                    &c.result,
+                    &self.color_objective,
+                    view,
+                    cmap,
+                    selection.filter(),
+                );
                 c.draw_key = draw_key;
             }
         }
@@ -261,6 +278,7 @@ fn compute_pca_draw(
     color_objective: &Option<String>,
     view: &StudyView,
     cmap: &ColorMap,
+    filter: crate::state::filter::TrialFilter<'_>,
 ) -> PcaDraw {
     let color_col = color_objective
         .as_deref()
@@ -288,7 +306,15 @@ fn compute_pca_draw(
             }
             None => COLOR_SCATTER_DOT(),
         };
-        let key = rgba_key(color);
+        let trial_id = result
+            .row_indices
+            .get(i)
+            .and_then(|&row| view.trial_ids.get(row))
+            .copied()
+            .unwrap_or(i as u32);
+        let key = rgba_key(crate::theme::color_compute::trial_point_color(
+            filter, trial_id, color,
+        ));
         color_groups.entry(key).or_default().push([x, y]);
     }
 
@@ -392,7 +418,7 @@ mod tests {
         };
         assert_eq!(result.row_indices, vec![1, 3]);
         let cmap = ColorMap::turbo();
-        let draw = compute_pca_draw(&result, &Some("obj".to_string()), &view, &cmap);
+        let draw = compute_pca_draw(&result, &Some("obj".to_string()), &view, &cmap, None);
         for (projection, fraction) in [(0, 1.0 / 3.0), (1, 1.0)] {
             let key = rgba_key(cmap.interpolate(fraction));
             assert_eq!(

@@ -12,7 +12,7 @@ pub(super) fn build_cluster_csv(
     widgets: &WidgetStates,
 ) -> Option<String> {
     let cr = cluster_result_for_chart(chart_id, app_state, widgets)?;
-    build_cluster_csv_from_result(cr, app_state)
+    build_cluster_csv_from_result(cr, app_state, None, true)
 }
 
 /// Builds CSV by taking a cluster result directly (chart-ID-independent). Used by
@@ -20,6 +20,8 @@ pub(super) fn build_cluster_csv(
 pub(super) fn build_cluster_csv_from_result(
     cr: &ClusterResult,
     app_state: &AppState,
+    filter: crate::state::filter::TrialFilter<'_>,
+    show_unclustered: bool,
 ) -> Option<String> {
     let study = app_state.current_study.as_ref()?;
     let n = study.trial_count();
@@ -36,8 +38,13 @@ pub(super) fn build_cluster_csv_from_result(
     header.extend(obj_names.iter().map(String::as_str));
     header.push("cluster_id");
     w.header(header);
-    for i in 0..n {
+    for (i, &label) in cr.labels.iter().enumerate() {
         let trial_id = study.view.trial_ids.get(i).copied().unwrap_or(i as u32);
+        if !crate::state::filter::includes_trial(filter, trial_id)
+            || (!show_unclustered && label < 0)
+        {
+            continue;
+        }
         let trial_number = study.view.df.get_trial_number(i).unwrap_or(i as u32);
         let mut fields = vec![
             CsvField::UInt(trial_id as u64),
@@ -47,7 +54,6 @@ pub(super) fn build_cluster_csv_from_result(
             let v = col.and_then(|c| c.get(i)).copied().unwrap_or(f64::NAN);
             fields.push(CsvField::Num(v));
         }
-        let label = cr.labels.get(i).copied().unwrap_or(-1);
         fields.push(CsvField::Int(label as i64));
         w.row(fields);
     }

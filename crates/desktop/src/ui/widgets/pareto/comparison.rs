@@ -161,9 +161,11 @@ mod tests {
                     },
                     |ui| {
                         if three_d {
-                            widgets.pareto_3d.show(ui, &mut state);
+                            widgets.pareto_3d.show(ui, &mut state, &Default::default());
                         } else {
-                            widgets.pareto_2d.show(ui, &mut state, None);
+                            widgets
+                                .pareto_2d
+                                .show(ui, &mut state, &mut Default::default(), None);
                         }
                     },
                 );

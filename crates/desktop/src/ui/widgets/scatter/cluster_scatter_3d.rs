@@ -82,7 +82,12 @@ impl ClusterScatter3D {
         )
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, app_state: &mut AppState) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        app_state: &mut AppState,
+        filter: crate::state::filter::TrialFilter<'_>,
+    ) {
         let Some(ctx) = &app_state.current_study else {
             ui.centered_and_justified(|ui| {
                 ui.label("Select a study");
@@ -226,13 +231,17 @@ impl ClusterScatter3D {
                     infeasible_pts.push(DepthPoint {
                         pos,
                         depth,
-                        color: if feas.state(i)
-                            == tdashboard_analysis::dataframe::FeasibilityState::Unverified
-                        {
-                            crate::theme::chart_colors::COLOR_UNVERIFIED()
-                        } else {
-                            COLOR_INFEASIBLE()
-                        },
+                        color: crate::theme::color_compute::trial_point_color(
+                            filter,
+                            trial_id,
+                            if feas.state(i)
+                                == tdashboard_analysis::dataframe::FeasibilityState::Unverified
+                            {
+                                crate::theme::chart_colors::COLOR_UNVERIFIED()
+                            } else {
+                                COLOR_INFEASIBLE()
+                            },
+                        ),
                         radius: 3.0,
                     });
                     candidates.push((trial_id, i, pos));
@@ -249,14 +258,22 @@ impl ClusterScatter3D {
                 other_pts.push(DepthPoint {
                     pos,
                     depth,
-                    color: COLOR_NON_PARETO_DIM(),
+                    color: crate::theme::color_compute::trial_point_color(
+                        filter,
+                        trial_id,
+                        COLOR_NON_PARETO_DIM(),
+                    ),
                     radius: 2.5,
                 });
             } else {
                 feasible_pts.push(DepthPoint {
                     pos,
                     depth,
-                    color: cluster_color(label),
+                    color: crate::theme::color_compute::trial_point_color(
+                        filter,
+                        trial_id,
+                        cluster_color(label),
+                    ),
                     radius: 3.5,
                 });
             }
@@ -377,7 +394,7 @@ mod tests {
     #[test]
     fn displayed_input_ranges_follow_provenance() {
         crate::ui::widgets::scatter_3d::range_input_tests::check(|widgets, ui, app| {
-            widgets.cluster_scatter_3d.show(ui, app);
+            widgets.cluster_scatter_3d.show(ui, app, None);
             widgets.cluster_scatter_3d.range_computations
         });
     }

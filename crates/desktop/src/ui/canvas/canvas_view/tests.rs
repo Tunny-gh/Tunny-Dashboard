@@ -44,10 +44,15 @@ fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
 }
 
 fn canvas_frames() -> impl FnMut(&mut LayoutState, Vec<Event>) -> egui::FullOutput {
+    canvas_frames_with(AppState::new(), HashMap::new())
+}
+
+fn canvas_frames_with(
+    mut app: AppState,
+    mut item_widgets: HashMap<u64, WidgetStates>,
+) -> impl FnMut(&mut LayoutState, Vec<Event>) -> egui::FullOutput {
     let ctx = egui::Context::default();
-    let mut app = AppState::new();
     let mut widgets = WidgetStates::default();
-    let mut item_widgets = HashMap::new();
     let (tx, _rx) = mpsc::sync_channel(1);
     move |layout, events: Vec<Event>| {
         let modifiers = events
@@ -69,6 +74,97 @@ fn canvas_frames() -> impl FnMut(&mut LayoutState, Vec<Event>) -> egui::FullOutp
             |ui| show_canvas_view(ui, &mut app, layout, &mut widgets, &mut item_widgets, &tx),
         )
     }
+}
+
+#[test]
+fn brushing_filters_only_tables_in_the_same_canvas_group() {
+    use crate::state::app_state::{Direction, StudyContext, StudyMeta, TrialRow};
+    use crate::state::layout_state::ChartId;
+
+    let mut layout = LayoutState::default();
+    let canvas = &mut layout.canvas;
+    let chart = canvas.add(
+        PanelItem::Chart(ChartId::ParallelCoordinates),
+        30.0,
+        40.0,
+        350.0,
+        220.0,
+    );
+    let linked_table = canvas.add(PanelItem::TrialTable, 30.0, 310.0, 310.0, 200.0);
+    let other_table = canvas.add(PanelItem::TrialTable, 420.0, 40.0, 310.0, 200.0);
+    let other_peer = canvas.add(
+        PanelItem::Chart(ChartId::ParallelCoordinates),
+        420.0,
+        265.0,
+        310.0,
+        140.0,
+    );
+    let standalone = canvas.add(PanelItem::TrialTable, 420.0, 430.0, 310.0, 200.0);
+    canvas.select_item(other_table);
+    canvas.toggle_item_selection(other_peer);
+    canvas.group_selection();
+    canvas.select_item(chart);
+    canvas.toggle_item_selection(linked_table);
+    canvas.group_selection();
+
+    let meta = StudyMeta {
+        study_id: 0,
+        name: "Brushing fixture".into(),
+        directions: vec![Direction::Minimize],
+        completed_trials: 2,
+        param_names: vec!["x".into()],
+        objective_names: vec!["y".into()],
+        param_bounds: Default::default(),
+    };
+    let trials = [(20, 104), (35, 109)]
+        .into_iter()
+        .map(|(trial_id, trial_number)| TrialRow {
+            trial_id,
+            trial_number,
+            params: HashMap::from([("x".into(), f64::from(trial_id))]),
+            objectives: vec![f64::from(trial_id)],
+            pareto_rank: 0,
+            cluster_id: None,
+        })
+        .collect();
+    let mut app = AppState::new();
+    app.current_study = Some(StudyContext::from_rows_for_test(meta, trials));
+    let mut brushing_widget = WidgetStates::default();
+    brushing_widget.parallel_coords.pending_selection =
+        Some(crate::state::filter::TrialSelectionChange::Select(vec![20]));
+    let mut frame = canvas_frames_with(app, HashMap::from([(chart, brushing_widget)]));
+    frame(&mut layout, vec![]);
+    let output = frame(&mut layout, vec![]);
+    let count = |label| {
+        output.shapes.iter().filter(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == label)
+        }).count()
+    };
+    assert_eq!(count("104"), 3);
+    assert_eq!(count("109"), 2);
+
+    let canvas = &mut layout.canvas;
+    canvas.toggle_item_selection(linked_table);
+    canvas.remove_selection_from_group();
+    assert!(canvas
+        .trial_selection(linked_table)
+        .unwrap()
+        .filter()
+        .is_none());
+    assert!(canvas
+        .trial_selection(other_table)
+        .unwrap()
+        .filter()
+        .is_none());
+    assert!(canvas
+        .trial_selection(standalone)
+        .unwrap()
+        .filter()
+        .is_none());
+    assert_eq!(
+        canvas.trial_selection(chart).unwrap().filter().unwrap(),
+        &std::collections::HashSet::from([20])
+    );
 }
 
 fn assert_selection_gradient(output: &egui::FullOutput, rect: egui::Rect, color: egui::Color32) {

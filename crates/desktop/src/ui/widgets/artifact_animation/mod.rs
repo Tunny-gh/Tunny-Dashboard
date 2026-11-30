@@ -127,6 +127,7 @@ struct Runtime {
     images: Option<cache::Client>,
     image_size: [u32; 2],
     sequence: Vec<usize>,
+    eligible_frames: Option<(Arc<std::collections::HashSet<u32>>, Vec<usize>)>,
     selection_key: Option<(usize, usize)>,
     loading_index: usize,
     ready: Option<ReadyFrame>,
@@ -211,7 +212,12 @@ impl ArtifactAnimation {
         if self.runtime.selection_key == Some(key) {
             return;
         }
-        let sequence = export::selected_frames(count, self.skip);
+        let mut sequence = export::selected_frames(count, self.skip);
+        if let Some((_, eligible)) = &self.runtime.eligible_frames {
+            for index in &mut sequence {
+                *index = eligible[*index];
+            }
+        }
         let position = sequence
             .binary_search(&self.runtime.cursor)
             .unwrap_or_else(|insertion| insertion.saturating_sub(1));
@@ -232,7 +238,12 @@ impl ArtifactAnimation {
         self.runtime.next_tick = None;
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, app: &AppState) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        app: &AppState,
+        selection: &crate::state::filter::TrialSelection,
+    ) {
         if self.runtime.exporting {
             if let Some(images) = &mut self.runtime.images {
                 images.suspend();
@@ -408,23 +419,56 @@ impl ArtifactAnimation {
             ui.label("No readable PNG/JPEG artifacts at this Artifact # in the current Study.");
             return;
         }
-        self.skip = self.skip.min(data.frames.len().saturating_sub(1));
+        if self.runtime.eligible_frames.as_ref().map(|(ids, _)| ids) != selection.selected.as_ref()
+        {
+            self.runtime.eligible_frames = selection.selected.as_ref().map(|ids| {
+                let eligible = data
+                    .frames
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, frame)| {
+                        let trial_id = data.study.view.trial_ids.get(frame.row)?;
+                        ids.contains(trial_id).then_some(index)
+                    })
+                    .collect();
+                (ids.clone(), eligible)
+            });
+            self.runtime.selection_key = None;
+        }
+        let count = self
+            .runtime
+            .eligible_frames
+            .as_ref()
+            .map_or(data.frames.len(), |(_, eligible)| eligible.len());
+        if count == 0 {
+            self.runtime.playing = false;
+            self.runtime.next_tick = None;
+            self.runtime.ready = None;
+            self.runtime.prefix = None;
+            self.runtime.loading = self.runtime.cancelled_prefix();
+            if let Some(images) = &mut self.runtime.images {
+                images.suspend();
+            }
+            ui.label("No readable PNG/JPEG artifacts for the selected trials.");
+            return;
+        }
+        self.skip = self.skip.min(count.saturating_sub(1));
         ui.horizontal(|ui| {
             ui.label("Frame skip:");
             ui.add(
-                egui::DragValue::new(&mut self.skip).range(0..=data.frames.len().saturating_sub(1)),
+                egui::DragValue::new(&mut self.skip).range(0..=count.saturating_sub(1)),
             )
             .on_hover_text(
                 "Skip this many eligible images between frames in both playback and GIF export.",
             );
-            let count = export::selected_count(data.frames.len(), self.skip);
+            let count = export::selected_count(count, self.skip);
             ui.label(format!(
                 "{} selected frames · {:.2} s per pass",
                 count,
                 count as f64 * self.display_duration_ms as f64 / 1000.0
             ));
         });
-        self.sync_sampling(data.frames.len());
+        self.sync_sampling(count);
         let mut position = self
             .runtime
             .sequence

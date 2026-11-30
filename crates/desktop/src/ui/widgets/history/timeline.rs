@@ -85,7 +85,12 @@ struct TimelineCache {
 }
 
 impl TimelineChart {
-    pub fn show(&mut self, ui: &mut egui::Ui, extras: Option<&StudyExtras>) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        extras: Option<&StudyExtras>,
+        filter: crate::state::filter::TrialFilter<'_>,
+    ) {
         let Some(extras) = extras.filter(|e| e.has_datetimes()) else {
             self.cache = None;
             empty_state(ui, "No datetime information in this study");
@@ -148,7 +153,9 @@ impl TimelineChart {
                 .map(|(i, b)| {
                     let is_hovered = hovered == Some(i);
                     let base = state_color(b.state);
-                    let color = if hovered.is_some() && !is_hovered {
+                    let color = if !crate::state::filter::includes_trial(filter, b.trial_id)
+                        || (filter.is_none() && hovered.is_some() && !is_hovered)
+                    {
                         dim(base)
                     } else {
                         base

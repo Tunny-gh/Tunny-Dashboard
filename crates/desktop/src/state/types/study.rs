@@ -321,6 +321,20 @@ impl UserAttributeDisplayColumn<'_> {
 }
 
 impl StudyView {
+    pub(crate) fn filter_trials(&self, selected: &std::collections::HashSet<u32>) -> Self {
+        let mask: Vec<_> = self
+            .trial_ids
+            .iter()
+            .map(|id| selected.contains(id))
+            .collect();
+        let ranks = mask
+            .iter()
+            .zip(self.pareto_rank.iter())
+            .filter_map(|(&keep, &rank)| keep.then_some(rank))
+            .collect();
+        Self::new(Arc::new(self.df.filter_rows(&mask)), ranks)
+    }
+
     /// Builds a StudyView from an `Arc<DataFrame>` and Pareto ranks.
     /// If the length of pareto_rank doesn't match row_count, pads with 0.
     pub fn new(df: Arc<DataFrame>, pareto_rank: Vec<u32>) -> Self {

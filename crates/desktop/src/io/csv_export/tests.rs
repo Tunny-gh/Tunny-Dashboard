@@ -94,7 +94,7 @@ fn rank_variants_route_export_all_rows_and_serialize_independently() {
         ),
     ] {
         assert!(has_csv_data(&id, &state, &widgets));
-        let csv = build_chart_csv(&id, &state, &widgets).unwrap();
+        let csv = build_chart_csv(&id, &state, &widgets, &Default::default()).unwrap();
         let lines: Vec<_> = csv.lines().collect();
         assert_eq!(lines[0], header);
         assert_eq!(lines[1..], rows);
@@ -112,12 +112,14 @@ fn rank_variants_route_export_all_rows_and_serialize_independently() {
         "rank_plot_3d.csv"
     );
     state.current_study.as_mut().unwrap().meta.directions[0] = Direction::Maximize;
-    assert!(build_chart_csv(&ChartId::RankPlot3D, &state, &widgets)
-        .unwrap()
-        .contains("10,1,2,3,1,1"));
+    assert!(
+        build_chart_csv(&ChartId::RankPlot3D, &state, &widgets, &Default::default())
+            .unwrap()
+            .contains("10,1,2,3,1,1")
+    );
     widgets.rank_plot_3d.z_param_idx = 0;
     assert!(!has_csv_data(&ChartId::RankPlot3D, &state, &widgets));
-    assert!(build_chart_csv(&ChartId::RankPlot3D, &state, &widgets).is_none());
+    assert!(build_chart_csv(&ChartId::RankPlot3D, &state, &widgets, &Default::default()).is_none());
     widgets.rank_plot_3d.z_param_idx = 2;
     widgets.rank_plot_3d.x_param_idx = 2;
     widgets.rank_plot_3d.z_param_idx = 0;
@@ -126,9 +128,11 @@ fn rank_variants_route_export_all_rows_and_serialize_independently() {
     assert_eq!(restored.rank_plot_3d.x_param_idx, 2);
     assert_eq!(restored.rank_plot_3d.z_param_idx, 0);
     assert_eq!(restored.rank_plot_2d.x_param_idx, 0);
-    assert!(build_chart_csv(&ChartId::RankPlot3D, &state, &restored)
-        .unwrap()
-        .starts_with("trial_id,z,y,x,f,rank_percentile"));
+    assert!(
+        build_chart_csv(&ChartId::RankPlot3D, &state, &restored, &Default::default())
+            .unwrap()
+            .starts_with("trial_id,z,y,x,f,rank_percentile")
+    );
 }
 
 #[test]
@@ -155,12 +159,24 @@ fn opt_history_csv_minimize_tracks_cumulative_min() {
     state.current_study = Some(study);
     let widgets = WidgetStates::default();
 
-    let csv = build_optimization_history_csv(&state, &widgets).unwrap();
+    let csv = build_optimization_history_csv(&state, &widgets, None).unwrap();
     let lines: Vec<&str> = csv.lines().collect();
-    assert_eq!(lines[0], "trial_index,objective_value,best_value");
+    assert_eq!(lines[0], "trial_number,objective_value,best_value");
     assert_eq!(lines[1], "0,3,3");
     assert_eq!(lines[2], "1,1,1");
     assert_eq!(lines[3], "2,2,1");
+
+    let filter = std::collections::HashSet::from([0, 2]);
+    let selected_csv = build_optimization_history_csv(&state, &widgets, Some(&filter)).unwrap();
+    assert_eq!(
+        selected_csv.lines().collect::<Vec<_>>(),
+        [
+            "trial_number,objective_value,best_value,selected",
+            "0,3,3,true",
+            "1,1,,false",
+            "2,2,2,true",
+        ]
+    );
 }
 
 #[test]
@@ -175,7 +191,7 @@ fn opt_history_csv_nan_objective_becomes_empty_field() {
     state.current_study = Some(study);
     let widgets = WidgetStates::default();
 
-    let csv = build_optimization_history_csv(&state, &widgets).unwrap();
+    let csv = build_optimization_history_csv(&state, &widgets, None).unwrap();
     let lines: Vec<&str> = csv.lines().collect();
     // NaN objective and the still-infinite running best both serialize as empty fields.
     assert_eq!(lines[1], "0,,");
@@ -185,7 +201,7 @@ fn opt_history_csv_nan_objective_becomes_empty_field() {
 fn opt_history_csv_returns_none_when_no_study() {
     let state = AppState::default();
     let widgets = WidgetStates::default();
-    assert!(build_optimization_history_csv(&state, &widgets).is_none());
+    assert!(build_optimization_history_csv(&state, &widgets, None).is_none());
 }
 
 #[test]
@@ -284,7 +300,13 @@ fn all_importance_csv_exports_successful_finite_scores_only_and_preserves_indivi
         .importance
         .errors
         .insert((0, 2, false), "failed".into());
-    let csv = build_chart_csv(&ChartId::ImportanceChart, &state, &widgets).unwrap();
+    let csv = build_chart_csv(
+        &ChartId::ImportanceChart,
+        &state,
+        &widgets,
+        &Default::default(),
+    )
+    .unwrap();
     assert_eq!(
         csv.lines().next(),
         Some("objective,variable,importance_score,method")
@@ -296,11 +318,23 @@ fn all_importance_csv_exports_successful_finite_scores_only_and_preserves_indivi
     assert!(!csv.contains("NaN"));
     assert!(!csv.contains("failed"));
     widgets.importance.objective_index = 1;
-    let csv = build_chart_csv(&ChartId::ImportanceChart, &state, &widgets).unwrap();
+    let csv = build_chart_csv(
+        &ChartId::ImportanceChart,
+        &state,
+        &widgets,
+        &Default::default(),
+    )
+    .unwrap();
     assert_eq!(csv.lines().next(), Some("variable,importance_score,method"));
     assert!(csv.contains("cat,Unsupported (categorical),Spearman"));
     widgets.importance.computing = true;
-    assert!(build_chart_csv(&ChartId::ImportanceChart, &state, &widgets).is_none());
+    assert!(build_chart_csv(
+        &ChartId::ImportanceChart,
+        &state,
+        &widgets,
+        &Default::default()
+    )
+    .is_none());
 }
 
 #[test]
@@ -416,7 +450,7 @@ fn sensitivity_csv_returns_none_when_no_result() {
 #[test]
 fn trial_based_csv_returns_none_when_no_study() {
     let state = AppState::default();
-    assert!(build_trial_based_csv(&state).is_none());
+    assert!(build_trial_based_csv(&state, None).is_none());
 }
 
 #[test]
@@ -614,7 +648,7 @@ fn negative_mcdm_settings_cannot_export_a_cached_uniform_ranking() {
             assert!(mcdm_result_for_chart(&chart, &state, &widgets).is_none());
         }
         assert!(!has_trial_table_csv(&state, &widgets));
-        assert!(build_trial_table_csv(&state, &widgets).is_none());
+        assert!(build_trial_table_csv(&state, &widgets, None).is_none());
     }
 }
 
@@ -628,7 +662,7 @@ fn mcdm_rank_csv_has_correct_header_and_method_topsis() {
     ]);
     state.current_study = Some(study);
     let result = make_topsis_mcdm(2);
-    let csv = build_mcdm_rank_csv(&result, &state).unwrap();
+    let csv = build_mcdm_rank_csv(&result, &state, None, usize::MAX).unwrap();
     let lines: Vec<&str> = csv.lines().collect();
     assert_eq!(lines[0], "trial_id,rank,score,method");
     assert!(lines[1].ends_with(",TOPSIS"), "method column: {}", lines[1]);
@@ -642,7 +676,7 @@ fn mcdm_rank_csv_has_correct_header_and_method_topsis() {
         "trial_id,rank,primary_score"
     );
     assert_eq!(
-        build_mcdm_table_csv(&result, &state)
+        build_mcdm_table_csv(&result, &state, None, usize::MAX)
             .unwrap()
             .lines()
             .next()
@@ -656,8 +690,8 @@ fn mcdm_rank_csv_returns_none_when_no_study() {
     let state = AppState::default();
     let result = make_topsis_mcdm(1);
     // None when there's no current_study
-    assert!(build_mcdm_rank_csv(&result, &state).is_none());
-    assert!(build_mcdm_table_csv(&result, &state).is_none());
+    assert!(build_mcdm_rank_csv(&result, &state, None, usize::MAX).is_none());
+    assert!(build_mcdm_table_csv(&result, &state, None, usize::MAX).is_none());
 }
 
 #[test]
@@ -676,7 +710,7 @@ fn mcdm_table_csv_vikor_header() {
         compromise_indices: vec![0],
         duration_ms: 1.0,
     });
-    let csv = build_mcdm_table_csv(&result, &state).unwrap();
+    let csv = build_mcdm_table_csv(&result, &state, None, usize::MAX).unwrap();
     assert_eq!(
         csv.lines().next().unwrap(),
         "trial_id,rank,s_value,r_value,q_value"
@@ -744,7 +778,13 @@ fn build_surrogate_opt_csv_prefers_multi_result() {
         predicted_constraints: vec![],
         feasibility_probability: None,
     });
-    let csv = build_chart_csv(&ChartId::SurrogateOpt, &state, &widgets).unwrap();
+    let csv = build_chart_csv(
+        &ChartId::SurrogateOpt,
+        &state,
+        &widgets,
+        &Default::default(),
+    )
+    .unwrap();
     // The multi-objective CSV's header includes the objective names
     let header = csv.lines().next().unwrap();
     assert_eq!(header, "f0,f1,x,y");
@@ -765,7 +805,7 @@ fn violin_plot_csv_writes_group_value_density_rows() {
     // The default selection falls back to the first objective ("f").
     let widgets = WidgetStates::default();
 
-    let csv = build_violin_plot_csv(&state, &widgets).unwrap();
+    let csv = build_violin_plot_csv(&state, &widgets, None).unwrap();
     let lines: Vec<&str> = csv.lines().collect();
     assert_eq!(
         lines[0],
@@ -787,7 +827,7 @@ fn violin_plot_csv_writes_group_value_density_rows() {
 fn violin_plot_csv_returns_none_when_no_study() {
     let state = AppState::default();
     let widgets = WidgetStates::default();
-    assert!(build_violin_plot_csv(&state, &widgets).is_none());
+    assert!(build_violin_plot_csv(&state, &widgets, None).is_none());
 }
 
 /// Builds a Study with one numeric parameter (`x`) and one categorical parameter
@@ -898,18 +938,24 @@ fn all_trials_csv_follows_user_attribute_toggle_without_changing_chart_csv() {
     };
     let mut widgets = WidgetStates::default();
 
-    let csv = build_trial_table_csv(&state, &widgets).unwrap();
+    let csv = build_trial_table_csv(&state, &widgets, None).unwrap();
     assert!(csv.starts_with("trial_id,trial_number,shared,objective,User attr: mixed,User attr: note,User attr: shared,pareto_rank,cluster_id\n"));
     assert!(csv.contains("1,0,10,20,1.5,\"a,b\n\"\"quoted\"\"\",30,0,"));
     assert!(csv.contains("2,1,11,21,text,,,0,"));
 
     widgets.trial_table.show_user_attrs = false;
     widgets.trial_table.expand_user_attr_lists = true;
-    let hidden = build_trial_table_csv(&state, &widgets).unwrap();
-    assert_eq!(hidden, build_trial_based_csv(&state).unwrap());
+    let hidden = build_trial_table_csv(&state, &widgets, None).unwrap();
+    assert_eq!(hidden, build_trial_based_csv(&state, None).unwrap());
     assert!(!hidden.contains("User attr:"));
     widgets.trial_table.show_user_attrs = true;
-    let chart_csv = build_chart_csv(&ChartId::ParallelCoordinates, &state, &widgets).unwrap();
+    let chart_csv = build_chart_csv(
+        &ChartId::ParallelCoordinates,
+        &state,
+        &widgets,
+        &Default::default(),
+    )
+    .unwrap();
     assert_eq!(chart_csv, hidden);
 }
 
@@ -969,9 +1015,9 @@ fn all_trials_csv_distinguishes_json_null_missing_and_literal_text() {
         ..AppState::default()
     };
     let mut widgets = WidgetStates::default();
-    assert_eq!(build_trial_table_csv(&state, &widgets).unwrap(), csv);
+    assert_eq!(build_trial_table_csv(&state, &widgets, None).unwrap(), csv);
     widgets.trial_table.expand_user_attr_lists = true;
-    let expanded = build_trial_table_csv(&state, &widgets).unwrap();
+    let expanded = build_trial_table_csv(&state, &widgets, None).unwrap();
     assert!(expanded.starts_with(concat!(
         "trial_id,trial_number,User attr: array,User attr: array[0],User attr: array[1],",
         "User attr: flag,User attr: literal,User attr: nullish,User attr: object,pareto_rank,cluster_id\n"
@@ -992,7 +1038,7 @@ fn violin_plot_csv_category_mode_writes_one_group_per_level() {
     widgets.violin_plot.selection.group_by = Some("cat".to_string());
     widgets.violin_plot.selection.value = Some(DistributionValue::Parameter("x".to_string()));
 
-    let csv = build_violin_plot_csv(&state, &widgets).unwrap();
+    let csv = build_violin_plot_csv(&state, &widgets, None).unwrap();
     let lines: Vec<&str> = csv.lines().collect();
     assert_eq!(
         lines[0],
@@ -1072,7 +1118,7 @@ fn distribution_csv_matches_prepared_chart_groups_scale_and_sparse_eligibility()
     let (curves, _) = prepared.violins();
     assert_eq!(boxes.len(), 3);
     assert_eq!(curves.len(), 1);
-    let box_csv = build_box_plot_csv(&state, &widgets).unwrap();
+    let box_csv = build_box_plot_csv(&state, &widgets, None).unwrap();
     assert_eq!(box_csv.lines().count(), 4);
     for (label, s) in &boxes {
         let mut expected = CsvWriter::new();
@@ -1095,7 +1141,7 @@ fn distribution_csv_matches_prepared_chart_groups_scale_and_sparse_eligibility()
         ]);
         assert!(box_csv.contains(&expected.finish()));
     }
-    let violin_csv = build_violin_plot_csv(&state, &widgets).unwrap();
+    let violin_csv = build_violin_plot_csv(&state, &widgets, None).unwrap();
     assert_eq!(violin_csv.lines().count(), 1 + GRID_POINTS);
     for (label, curve) in &curves {
         for (&grid, &density) in curve.grid.iter().zip(&curve.density) {
@@ -1115,7 +1161,7 @@ fn distribution_csv_matches_prepared_chart_groups_scale_and_sparse_eligibility()
     assert_eq!(curves[0].1.data_max, 1.0 / 6.0);
     widgets.violin_plot.selection.group_by = Some("missing".into());
     widgets.violin_plot.selection.value = Some(DistributionValue::Objective("stale".into()));
-    let fallback_csv = build_violin_plot_csv(&state, &widgets).unwrap();
+    let fallback_csv = build_violin_plot_csv(&state, &widgets, None).unwrap();
     assert!(fallback_csv
         .lines()
         .nth(1)
@@ -1137,14 +1183,14 @@ fn constant_distribution_csv_exports_box_only() {
     let mut widgets = WidgetStates::default();
     widgets.box_plot.selection.normalize = true;
     widgets.violin_plot.selection.normalize = true;
-    let csv = build_box_plot_csv(&state, &widgets).unwrap();
+    let csv = build_box_plot_csv(&state, &widgets, None).unwrap();
     assert_eq!(csv.lines().count(), 2);
     assert!(csv
         .lines()
         .nth(1)
         .unwrap()
         .ends_with("f,Value: Objective: f,2,0,0,0,0,0,0,0,0,0"));
-    assert!(build_violin_plot_csv(&state, &widgets).is_none());
+    assert!(build_violin_plot_csv(&state, &widgets, None).is_none());
 }
 
 #[test]
@@ -1178,12 +1224,12 @@ fn decimal_constant_raw_violin_csv_omits_constant_group_but_exports_nonconstant_
     };
     let mut widgets = WidgetStates::default();
     assert!(!widgets.violin_plot.selection.normalize);
-    assert!(build_violin_plot_csv(&state, &widgets).is_none());
+    assert!(build_violin_plot_csv(&state, &widgets, None).is_none());
     widgets.violin_plot.selection.group_by = Some("cat".into());
     widgets.box_plot.selection.group_by = Some("cat".into());
-    assert!(build_violin_plot_csv(&state, &widgets).is_none());
+    assert!(build_violin_plot_csv(&state, &widgets, None).is_none());
     assert_eq!(
-        build_box_plot_csv(&state, &widgets)
+        build_box_plot_csv(&state, &widgets, None)
             .unwrap()
             .lines()
             .count(),
@@ -1207,7 +1253,7 @@ fn decimal_constant_raw_violin_csv_omits_constant_group_but_exports_nonconstant_
         )),
         vec![],
     );
-    let csv = build_violin_plot_csv(&state, &widgets).unwrap();
+    let csv = build_violin_plot_csv(&state, &widgets, None).unwrap();
     assert_eq!(csv.lines().count(), 1 + GRID_POINTS);
     assert!(csv
         .lines()
@@ -1215,7 +1261,7 @@ fn decimal_constant_raw_violin_csv_omits_constant_group_but_exports_nonconstant_
         .all(|line| line.starts_with("Parameter: x,Parameter: cat,raw,varying,")));
     assert!(!csv.contains("constant"));
     assert_eq!(
-        build_box_plot_csv(&state, &widgets)
+        build_box_plot_csv(&state, &widgets, None)
             .unwrap()
             .lines()
             .count(),
@@ -1260,8 +1306,8 @@ fn distribution_csv_preserves_identity_when_formula_guards_collide() {
     widgets.box_plot.selection.group_by = Some("cat".into());
     widgets.violin_plot.selection.group_by = Some("cat".into());
     for csv in [
-        build_box_plot_csv(&state, &widgets).unwrap(),
-        build_violin_plot_csv(&state, &widgets).unwrap(),
+        build_box_plot_csv(&state, &widgets, None).unwrap(),
+        build_violin_plot_csv(&state, &widgets, None).unwrap(),
     ] {
         for identity in ["Category: \"=1\"", "Category: \"'=1\""] {
             let mut expected = CsvWriter::new();

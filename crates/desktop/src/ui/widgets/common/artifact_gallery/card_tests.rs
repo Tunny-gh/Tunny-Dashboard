@@ -139,7 +139,7 @@ fn journal_cards_display_local_numbers_and_keep_global_links_after_study_switch(
         let ctx = egui::Context::default();
         let mut action = (None, None);
         let mut draw = |ui: &mut egui::Ui| {
-            action = render_card_grid(ui, &app, 900.0, 140.0, &cards, &HashMap::new());
+            action = render_card_grid(ui, &app, None, 900.0, 140.0, &cards, &HashMap::new());
         };
         frame(&ctx, vec![], &mut draw);
         let labels = frame(&ctx, vec![], &mut draw);
@@ -154,7 +154,7 @@ fn journal_cards_display_local_numbers_and_keep_global_links_after_study_switch(
         assert_eq!(action.0, Some(ids[1]));
         // The image occupies the 140 px immediately above the title.
         click(&ctx, title.center() - egui::vec2(0.0, 70.0), |ui| {
-            action = render_card_grid(ui, &app, 900.0, 140.0, &cards, &HashMap::new());
+            action = render_card_grid(ui, &app, None, 900.0, 140.0, &cards, &HashMap::new());
         });
         let target = action.1.unwrap();
         assert_eq!((target.trial_id, target.row_index), (ids[1], 1));
@@ -172,14 +172,21 @@ fn journal_cards_display_local_numbers_and_keep_global_links_after_study_switch(
         label_rect(&labels, "Trial 2");
         let mut table = crate::ui::widgets::common::trial_table::TrialTable::default();
         let table_ctx = egui::Context::default();
-        app.selected_indices = vec![ids[1]];
-        frame(&table_ctx, vec![], |ui| table.show(ui, &mut app));
-        let labels = frame(&table_ctx, vec![], |ui| table.show(ui, &mut app));
+        let mut selection = TrialSelection {
+            selected: Some(std::sync::Arc::new(std::collections::HashSet::from([
+                ids[1]
+            ]))),
+            ..Default::default()
+        };
+        frame(&table_ctx, vec![], |ui| {
+            table.show(ui, &mut app, &mut selection)
+        });
+        let labels = frame(&table_ctx, vec![], |ui| {
+            table.show(ui, &mut app, &mut selection)
+        });
         label_rect(&labels, "Trial Number");
         label_rect(&labels, "2");
-        app.set_highlight(ids[1]);
         app.toggle_pinned_trial(ids[1]).unwrap();
-        assert_eq!(app.highlighted_trial, Some(ids[1]));
         assert!(app.pinned_trials.contains(&ids[1]));
         app.toggle_pinned_trial(ids[1]).unwrap();
     }
@@ -200,16 +207,18 @@ fn cluster_render_keeps_numbers_through_filtering_and_global_click_and_pin_targe
         }),
     );
     let ctx = egui::Context::default();
-    let mut draw = |ui: &mut egui::Ui| table.show(ui, &mut app, &ColorMap::viridis());
+    let mut selection = TrialSelection::default();
+    let mut draw =
+        |ui: &mut egui::Ui| table.show(ui, &mut app, &ColorMap::viridis(), &mut selection);
     frame(&ctx, vec![], &mut draw);
     let labels = frame(&ctx, vec![], &mut draw);
     label_rect(&labels, "Trial Number");
     let number = labels.iter().rev().find(|(text, _)| text == "2").unwrap().1;
     let pin = label_rect(&labels, "·");
     click(&ctx, number.center(), &mut draw);
-    assert_eq!(app.highlighted_trial, Some(5));
+    assert_eq!(selection.highlighted_trial, Some(5));
     click(&ctx, pin.center(), |ui| {
-        table.show(ui, &mut app, &ColorMap::viridis())
+        table.show(ui, &mut app, &ColorMap::viridis(), &mut selection)
     });
     assert_eq!(app.pinned_trials, vec![5]);
 }
@@ -248,9 +257,10 @@ fn trial_table_header_is_trial_number_in_every_mode() {
         TrialTableMode::Mcdm,
     ] {
         table.mode = mode;
+        let mut selection = TrialSelection::default();
         let ctx = egui::Context::default();
-        frame(&ctx, vec![], |ui| table.show(ui, &mut app));
-        let labels = frame(&ctx, vec![], |ui| table.show(ui, &mut app));
+        frame(&ctx, vec![], |ui| table.show(ui, &mut app, &mut selection));
+        let labels = frame(&ctx, vec![], |ui| table.show(ui, &mut app, &mut selection));
         let header = label_rect(&labels, "Trial Number");
         assert!(
             header.width() <= 110.0,
@@ -288,6 +298,7 @@ fn card_and_anchor_missing_number_use_original_row_not_global_id() {
         render_card_grid(
             ui,
             &app,
+            None,
             900.0,
             140.0,
             &[(5, String::new(), &entry)],
@@ -296,3 +307,4 @@ fn card_and_anchor_missing_number_use_original_row_not_global_id() {
     });
     label_rect(&labels, "Trial 1");
 }
+use crate::state::filter::TrialSelection;

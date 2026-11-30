@@ -161,6 +161,7 @@ impl RankPlot3D {
         directions: &[Direction],
         cmap: &ColorMap,
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
+        filter: crate::state::filter::TrialFilter<'_>,
     ) {
         self.clamp(param_names.len(), obj_names.len());
         if param_names.len() < 3 {
@@ -218,7 +219,11 @@ impl RankPlot3D {
             points.push(DepthPoint {
                 pos,
                 depth,
-                color: point.color,
+                color: crate::theme::color_compute::trial_point_color(
+                    filter,
+                    point.trial_id,
+                    point.color,
+                ),
                 radius: 3.0,
             });
             candidates.push((point.trial_id, point.row, pos));
@@ -425,6 +430,7 @@ mod tests {
                         &study.meta.directions,
                         &cmap,
                         &artifacts,
+                        None,
                     );
                 },
             );
@@ -507,6 +513,7 @@ mod tests {
                         state,
                         widgets,
                         &crate::state::layout_state::ChartId::RankPlot3D,
+                        &mut Default::default(),
                     )
                 },
             )
@@ -601,6 +608,7 @@ mod tests {
                         &study.meta.directions,
                         &cmap,
                         &artifacts,
+                        None,
                     )
                 },
             )
@@ -686,6 +694,7 @@ mod tests {
             &crate::state::layout_state::ChartId::RankPlot3D,
             &state,
             &crate::ui::widget_states::WidgetStates::default(),
+            &Default::default(),
         )
         .unwrap();
         assert_eq!(csv.lines().count(), count + 1);

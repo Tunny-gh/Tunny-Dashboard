@@ -102,7 +102,7 @@ fn resident_cache_hit_starts_next_prefix_before_sleeping_until_deadline() {
     // Setup only: warm every selected image while paused, so no image worker will supply
     // an incidental repaint during the transition being tested.
     loop {
-        let _ = ctx.run_ui(input(), |ui| widget.show(ui, &app));
+        let _ = ctx.run_ui(input(), |ui| widget.show(ui, &app, &Default::default()));
         if widget.runtime.ready.is_some() {
             let data = widget.runtime.data.as_ref().unwrap();
             let k = widget.runtime.key.as_ref().unwrap();
@@ -139,7 +139,7 @@ fn resident_cache_hit_starts_next_prefix_before_sleeping_until_deadline() {
     let boundary = Instant::now() - Duration::from_millis(1);
     let deadline = boundary + Duration::from_millis(1000);
     widget.runtime.next_tick = Some(boundary);
-    let mut output = ctx.run_ui(input(), |ui| widget.show(ui, &app));
+    let mut output = ctx.run_ui(input(), |ui| widget.show(ui, &app, &Default::default()));
     assert_eq!(widget.runtime.sequence, vec![0, 2, 4, 5]);
     assert_eq!(widget.runtime.ready.as_ref().unwrap().index, 2);
     assert_eq!(widget.runtime.next_tick, Some(deadline));
@@ -157,7 +157,7 @@ fn resident_cache_hit_starts_next_prefix_before_sleeping_until_deadline() {
         } else {
             let _ = rx.recv_timeout(delay);
         }
-        output = ctx.run_ui(input(), |ui| widget.show(ui, &app));
+        output = ctx.run_ui(input(), |ui| widget.show(ui, &app, &Default::default()));
         assert!(
             Instant::now() < deadline,
             "Next prefix must be prepared during the current dwell"
@@ -166,7 +166,7 @@ fn resident_cache_hit_starts_next_prefix_before_sleeping_until_deadline() {
     std::thread::sleep(
         deadline.saturating_duration_since(Instant::now()) + Duration::from_millis(1),
     );
-    let _ = ctx.run_ui(input(), |ui| widget.show(ui, &app));
+    let _ = ctx.run_ui(input(), |ui| widget.show(ui, &app, &Default::default()));
     assert_eq!(widget.runtime.ready.as_ref().unwrap().index, 4);
     assert_eq!(
         widget.runtime.ready.as_ref().unwrap().prefix.number,
@@ -270,7 +270,9 @@ fn common_sampling_changes_retarget_workers_and_preserve_full_observations() {
     fn wait(ctx: &egui::Context, w: &mut ArtifactAnimation, app: &AppState) {
         let started = Instant::now();
         loop {
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| w.show(ui, app));
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                w.show(ui, app, &Default::default())
+            });
             if w.runtime
                 .ready
                 .as_ref()
@@ -305,7 +307,9 @@ fn common_sampling_changes_retarget_workers_and_preserve_full_observations() {
     }));
     w.runtime.loading_index = 4;
     w.skip = 2;
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| w.show(ui, &app));
+    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        w.show(ui, &app, &Default::default())
+    });
     assert_eq!(w.runtime.sequence, vec![0, 3, 5]);
     assert_eq!(w.runtime.cursor, 0);
     assert!(w.runtime.ready.as_ref().is_none_or(|r| r.index == 0));
@@ -408,7 +412,9 @@ fn repeated_source_changes_queue_only_latest_mapping_and_reject_old_completion()
     ));
     for _ in 0..10 {
         app.source_generation += 1;
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| widget.show(ui, &app));
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            widget.show(ui, &app, &Default::default())
+        });
         assert!(widget.runtime.data.is_none() && widget.runtime.mapping_needed);
         assert!(widget
             .runtime
@@ -421,7 +427,9 @@ fn repeated_source_changes_queue_only_latest_mapping_and_reject_old_completion()
     tx.send(()).unwrap();
     let start = Instant::now();
     while widget.runtime.data.is_none() {
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| widget.show(ui, &app));
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            widget.show(ui, &app, &Default::default())
+        });
         assert!(start.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -457,7 +465,9 @@ fn rapid_seek_and_reload_discard_obsolete_image_and_prefix_results() {
     fn wait(ctx: &egui::Context, widget: &mut ArtifactAnimation, app: &AppState) {
         let start = Instant::now();
         loop {
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| widget.show(ui, app));
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                widget.show(ui, app, &Default::default())
+            });
             if widget
                 .runtime
                 .ready
@@ -473,7 +483,9 @@ fn rapid_seek_and_reload_discard_obsolete_image_and_prefix_results() {
     wait(&ctx, &mut widget, &app);
     for position in [23, 1, 22, 2, 21, 3, 20, 4] {
         widget.runtime.cursor = position;
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| widget.show(ui, &app));
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            widget.show(ui, &app, &Default::default())
+        });
     }
     wait(&ctx, &mut widget, &app);
     let ready = widget.runtime.ready.as_ref().unwrap();
@@ -1042,7 +1054,9 @@ fn source_snapshot_and_same_path_rescan_reset_cursor_cache_and_owned_texture() {
     fn wait(context: &egui::Context, widget: &mut ArtifactAnimation, app: &AppState) {
         let start = Instant::now();
         loop {
-            let _ = context.run_ui(egui::RawInput::default(), |ui| widget.show(ui, app));
+            let _ = context.run_ui(egui::RawInput::default(), |ui| {
+                widget.show(ui, app, &Default::default())
+            });
             if widget.runtime.ready.is_some() {
                 break;
             }
@@ -1084,7 +1098,9 @@ fn source_snapshot_and_same_path_rescan_reset_cursor_cache_and_owned_texture() {
     assert_eq!(widget.runtime.ready.as_ref().unwrap().prefix.number, 9);
     assert_eq!(widget.runtime.data.as_ref().unwrap().frames.len(), 1);
     app.study_streaming = true;
-    let _ = context.run_ui(egui::RawInput::default(), |ui| widget.show(ui, &app));
+    let _ = context.run_ui(egui::RawInput::default(), |ui| {
+        widget.show(ui, &app, &Default::default())
+    });
     assert!(widget.runtime.data.is_none() && widget.runtime.ready.is_none());
     app.study_streaming = false;
     wait(&context, &mut widget, &app);
@@ -1093,7 +1109,9 @@ fn source_snapshot_and_same_path_rescan_reset_cursor_cache_and_owned_texture() {
     widget.runtime.playing = true;
     let mut delay = Duration::ZERO;
     for _ in 0..6 {
-        let output = context.run_ui(egui::RawInput::default(), |ui| widget.show(ui, &app));
+        let output = context.run_ui(egui::RawInput::default(), |ui| {
+            widget.show(ui, &app, &Default::default())
+        });
         delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -1102,7 +1120,9 @@ fn source_snapshot_and_same_path_rescan_reset_cursor_cache_and_owned_texture() {
         "Ready slow playback must not poll at 50 Hz: {delay:?}"
     );
     widget.runtime.next_tick = Some(Instant::now() - Duration::from_millis(1));
-    let stopped = context.run_ui(egui::RawInput::default(), |ui| widget.show(ui, &app));
+    let stopped = context.run_ui(egui::RawInput::default(), |ui| {
+        widget.show(ui, &app, &Default::default())
+    });
     assert!(!widget.runtime.playing);
     assert_eq!(
         stopped.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
@@ -1113,7 +1133,9 @@ fn source_snapshot_and_same_path_rescan_reset_cursor_cache_and_owned_texture() {
     let old_key = widget.runtime.key.as_ref().unwrap();
     let old_scope = (old_key.0, old_key.1, old_key.2);
     let old_size = widget.runtime.image_size;
-    let _ = context.run_ui(egui::RawInput::default(), |ui| widget.show(ui, &app));
+    let _ = context.run_ui(egui::RawInput::default(), |ui| {
+        widget.show(ui, &app, &Default::default())
+    });
     assert!(widget.runtime.ready.is_none() && widget.runtime.cache.0.is_empty());
     assert!(cache::shared(&context)
         .lock()

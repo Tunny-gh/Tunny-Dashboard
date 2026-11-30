@@ -30,6 +30,16 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Changed
 
+- Trial brushing, highlighting, and parameter filters are shared by widgets in
+  the same canvas group. Ungrouped widgets keep their own selection. Select a
+  group or widget on the canvas to set its filters or export its selected trials.
+- Optimization History, Timeline, and Intermediate Values dim trials outside the
+  group selection. History computes Best Value and Moving Average from selected
+  trials and shows their original trial numbers. Trial Table and Artifact
+  Gallery follow the selection in every mode. Distribution and correlation
+  charts, Scatter Matrix, EDF, and Observed Contour use selected observations.
+  More scatter plots highlight the selection, and Artifact Animation filters its
+  playback and GIF frames to selected trials.
 - Canvas widgets have rounded corners on their frames and title bars.
 - Pan the canvas by dragging empty space with the right or middle mouse button.
 - Scroll over the canvas background to zoom around the pointer.

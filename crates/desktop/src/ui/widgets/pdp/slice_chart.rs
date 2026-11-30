@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::io::artifacts::ArtifactEntry;
-use crate::state::types::{Direction, StudyView};
+use crate::state::types::{Direction, StudyContext, StudyView};
 use crate::theme::chart_colors::{COLOR_NON_PARETO, COLOR_PARETO};
 use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
@@ -31,12 +31,14 @@ impl SliceChart {
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
-        view: &StudyView,
-        param_names: &[String],
-        obj_names: &[String],
-        directions: &[Direction],
+        study: &StudyContext,
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
+        filter: crate::state::filter::TrialFilter<'_>,
     ) {
+        let view = &study.view;
+        let param_names = &study.meta.param_names;
+        let obj_names = &study.meta.objective_names;
+        let directions = &study.meta.directions;
         if view.row_count() == 0 {
             ui.centered_and_justified(|ui| {
                 ui.label(egui::RichText::new("No trial data.").weak());
@@ -94,8 +96,9 @@ impl SliceChart {
 
         let is_single = directions.len() == 1;
         let minimize = is_single && matches!(directions.first(), Some(Direction::Minimize));
-        let (highlighted_pts, normal_pts) =
-            compute_plot_points(view, param_name, obj_names, obj_idx, is_single, minimize);
+        let (highlighted_pts, normal_pts, dimmed) = plot_points(
+            view, param_name, obj_names, obj_idx, is_single, minimize, filter,
+        );
 
         let (highlight_label, normal_label) = if is_single {
             ("Best", "Trials")
@@ -128,6 +131,14 @@ impl SliceChart {
             apply_wheel_zoom(plot_ui);
             // Detects the target of a point click/hover.
             (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, &hit_candidates);
+            if !dimmed.is_empty() {
+                let pts: egui_plot::PlotPoints = dimmed.into_iter().map(apply_log).collect();
+                plot_ui.points(
+                    egui_plot::Points::new("Unselected Trials", pts)
+                        .color(crate::theme::chart_colors::COLOR_UNSELECTED_POINT())
+                        .radius(1.5),
+                );
+            }
             if !normal_pts.is_empty() {
                 let pts: egui_plot::PlotPoints = normal_pts.into_iter().map(apply_log).collect();
                 plot_ui.points(
@@ -220,7 +231,8 @@ fn compute_hit_candidates(
 ///   the rest into the 2nd
 /// - Returns empty when `param_name` doesn't exist in the view, or `obj_idx` is out of range
 /// - Skips NaN/Inf values
-pub fn compute_plot_points(
+#[cfg(test)]
+fn compute_plot_points(
     view: &StudyView,
     param_name: &str,
     obj_names: &[String],
@@ -228,17 +240,39 @@ pub fn compute_plot_points(
     single_objective: bool,
     minimize: bool,
 ) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
+    let (highlighted, normal, _) = plot_points(
+        view,
+        param_name,
+        obj_names,
+        obj_idx,
+        single_objective,
+        minimize,
+        None,
+    );
+    (highlighted, normal)
+}
+
+type SlicePointSeries = (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 2]>);
+
+fn plot_points(
+    view: &StudyView,
+    param_name: &str,
+    obj_names: &[String],
+    obj_idx: usize,
+    single_objective: bool,
+    minimize: bool,
+    filter: crate::state::filter::TrialFilter<'_>,
+) -> SlicePointSeries {
     let param_col = view.numeric_column(param_name);
     let obj_col = obj_names
         .get(obj_idx)
         .and_then(|name| view.numeric_column(name));
-
     let (Some(params), Some(objs)) = (param_col, obj_col) else {
-        return (vec![], vec![]);
+        return (vec![], vec![], vec![]);
     };
 
     // Collect valid points (skipping NaN/Inf)
-    let valid: Vec<(f64, f64, u32)> = (0..view.row_count())
+    let valid: Vec<(usize, f64, f64, u32)> = (0..view.row_count())
         .filter_map(|i| {
             let x = params.get(i).copied()?;
             let y = objs.get(i).copied()?;
@@ -246,40 +280,34 @@ pub fn compute_plot_points(
                 return None;
             }
             let rank = view.pareto_rank.get(i).copied().unwrap_or(0);
-            Some((x, y, rank))
+            Some((i, x, y, rank))
         })
         .collect();
 
-    if single_objective {
-        let y_range = value_range(valid.iter().map(|(_, y, _)| *y));
-        let best_y = if minimize {
+    let best = if single_objective {
+        let y_range = value_range(valid.iter().map(|(_, _, y, _)| *y));
+        if minimize {
             y_range.map(|(mn, _)| mn).unwrap_or(f64::INFINITY)
         } else {
             y_range.map(|(_, mx)| mx).unwrap_or(f64::NEG_INFINITY)
-        };
-
-        let mut highlighted: Vec<[f64; 2]> = Vec::new();
-        let mut normal: Vec<[f64; 2]> = Vec::new();
-        for (x, y, _) in &valid {
-            if *y == best_y {
-                highlighted.push([*x, *y]);
-            } else {
-                normal.push([*x, *y]);
-            }
         }
-        (highlighted, normal)
     } else {
-        let mut pareto_pts: Vec<[f64; 2]> = Vec::new();
-        let mut non_pareto_pts: Vec<[f64; 2]> = Vec::new();
-        for (x, y, rank) in &valid {
-            if *rank == 0 {
-                pareto_pts.push([*x, *y]);
-            } else {
-                non_pareto_pts.push([*x, *y]);
-            }
+        f64::NAN
+    };
+    let mut highlighted = Vec::new();
+    let mut normal = Vec::new();
+    let mut dimmed = Vec::new();
+    for (row, x, y, rank) in valid {
+        let trial_id = view.trial_ids.get(row).copied().unwrap_or(row as u32);
+        if !crate::state::filter::includes_trial(filter, trial_id) {
+            dimmed.push([x, y]);
+        } else if (single_objective && y == best) || (!single_objective && rank == 0) {
+            highlighted.push([x, y]);
+        } else {
+            normal.push([x, y]);
         }
-        (pareto_pts, non_pareto_pts)
     }
+    (highlighted, normal, dimmed)
 }
 
 #[cfg(test)]

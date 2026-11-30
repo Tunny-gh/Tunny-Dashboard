@@ -24,9 +24,6 @@ pub struct AppState {
     pub current_study: Option<StudyContext>,
     /// The current snapshot is incomplete until the final streaming chunk arrives.
     pub study_streaming: bool,
-    pub selected_indices: Vec<u32>,
-    pub filter_ranges: HashMap<String, (f64, f64)>,
-    pub highlighted_trial: Option<u32>,
     /// Result cache for sensitivity analysis (single objective). Key is (method id,
     /// objective idx, feasible_only).
     pub importance_cache: ResultSelections<(u8, usize, bool), SensitivityResult>,
@@ -161,9 +158,6 @@ impl AppState {
             journal_path: None,
             current_study: None,
             study_streaming: false,
-            selected_indices: Vec::new(),
-            filter_ranges: HashMap::new(),
-            highlighted_trial: None,
             importance_cache: Default::default(),
             sobol_cache: Default::default(),
             sensitivity_heatmap_cache: Default::default(),
@@ -198,11 +192,6 @@ impl AppState {
             gh_opt_run: None,
             gh_compute_prefs: GhComputePrefs::default(),
         }
-    }
-
-    /// Sets the currently highlighted Trial
-    pub fn set_highlight(&mut self, trial_id: u32) {
-        self.highlighted_trial = Some(trial_id);
     }
 
     /// Toggles the pin state of `trial_id`.
@@ -290,12 +279,9 @@ impl AppState {
         };
     }
 
-    /// Resets Brushing & Linking state and analysis results on Study switch
+    /// Resets analysis results on Study switch
     pub fn clear(&mut self) {
         self.study_streaming = false;
-        self.selected_indices.clear();
-        self.filter_ranges.clear();
-        self.highlighted_trial = None;
         self.clear_analysis_results();
         // The reference point depends on the objective's scale, so reset it on Study switch.
         self.hv_ref_point_override = None;
@@ -330,23 +316,6 @@ impl AppState {
 }
 
 // ============================================================
-// TASK-2232: selection + pinned visibility helper
-// ============================================================
-
-/// Returns the union of `selected_indices` and `pinned_trials`, without duplicates.
-/// Preserves the original `selected_indices` order, appending pinned-only elements at the end.
-pub fn merge_selected_with_pinned(selected: &[u32], pinned: &[u32]) -> Vec<u32> {
-    let mut seen: std::collections::HashSet<u32> = selected.iter().copied().collect();
-    let mut result: Vec<u32> = selected.to_vec();
-    for &pin in pinned {
-        if seen.insert(pin) {
-            result.push(pin);
-        }
-    }
-    result
-}
-
-// ============================================================
 // TASK-2228: PinError
 // ============================================================
 
@@ -374,9 +343,6 @@ mod tests {
         let state = AppState::new();
         assert!(state.all_studies.is_empty());
         assert!(state.current_study.is_none());
-        assert!(state.selected_indices.is_empty());
-        assert!(state.filter_ranges.is_empty());
-        assert!(state.highlighted_trial.is_none());
         assert!(state.importance_cache.is_empty());
         assert!(state.cluster_cache.is_empty());
         assert_eq!(state.selected_colormap, ColormapName::Viridis);
@@ -401,9 +367,6 @@ mod tests {
                 mimetype: "image/png".into(),
             }],
         );
-        state.selected_indices = vec![0, 1, 2];
-        state.filter_ranges.insert("x".to_string(), (0.0, 1.0));
-        state.highlighted_trial = Some(5);
         state.importance_cache.select(
             (0u8, 0, false),
             crate::state::analysis_job::fixture_result(SensitivityResult {
@@ -421,9 +384,6 @@ mod tests {
 
         state.clear();
 
-        assert!(state.selected_indices.is_empty());
-        assert!(state.filter_ranges.is_empty());
-        assert!(state.highlighted_trial.is_none());
         assert!(state.importance_cache.is_empty());
         assert_eq!(state.all_studies.len(), 1);
         assert_eq!(state.artifact_map.len(), 1);
@@ -436,15 +396,6 @@ mod tests {
         assert_eq!(state.comparison_colors.len(), 1);
         assert_eq!(state.pinned_trials, vec![3, 8]);
         assert_eq!(state.comparison_base_study, Some(1));
-    }
-
-    // ── TASK-2232: visibility helper tests ───────────────────────────
-
-    #[test]
-    fn merge_selected_with_pinned_preserves_union() {
-        let result = merge_selected_with_pinned(&[1, 2, 3], &[3, 4, 5]);
-        // From 1,2,3, add 4,5. 3 is not duplicated
-        assert_eq!(result, vec![1, 2, 3, 4, 5]);
     }
 
     // ── TASK-2231: pin toggle tests ───────────────────────────────
@@ -506,9 +457,6 @@ mod tests {
             objective_names: vec!["y".to_string()],
             param_bounds: Default::default(),
         });
-        state.selected_indices = vec![1, 2];
-        state.filter_ranges.insert("x".to_string(), (0.0, 1.0));
-        state.highlighted_trial = Some(2);
         state.pinned_trials = vec![3, 8];
         state.hv_ref_point_override = Some(vec![10.0, 20.0]);
         state.artifacts_dir = Some(std::path::PathBuf::from("/tmp/artifacts"));
@@ -538,9 +486,6 @@ mod tests {
         assert!(state.journal_path.is_none());
         assert!(state.all_studies.is_empty());
         assert!(state.current_study.is_none());
-        assert!(state.selected_indices.is_empty());
-        assert!(state.filter_ranges.is_empty());
-        assert!(state.highlighted_trial.is_none());
         assert!(state.hv_ref_point_override.is_none());
         assert!(state.artifacts_dir.is_none());
         assert!(state.best_trial_history.is_none());

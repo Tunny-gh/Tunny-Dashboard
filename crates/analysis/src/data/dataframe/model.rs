@@ -953,7 +953,7 @@ impl DataFrame {
     }
 
     /// Return a new `DataFrame` keeping only the rows for which `mask[i]` is `true`.
-    fn filter_rows(&self, mask: &[bool]) -> DataFrame {
+    pub fn filter_rows(&self, mask: &[bool]) -> DataFrame {
         let trial_ids: Vec<u32> = self
             .trial_ids
             .iter()
