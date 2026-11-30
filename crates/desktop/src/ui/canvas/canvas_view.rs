@@ -29,7 +29,7 @@ const MIN_W: f32 = 160.0;
 const MIN_H: f32 = 120.0;
 /// Side length of the resize handle
 const RESIZE_HANDLE: f32 = 14.0;
-const ITEM_CORNER_RADIUS: f32 = 4.0;
+const ITEM_CORNER_RADIUS: u8 = 10;
 const GROUP_PADDING: f32 = 6.0;
 const GROUP_TITLE_HEIGHT: f32 = 18.0;
 const SELECTION_FADE_WIDTH: f32 = 8.0;
@@ -208,15 +208,8 @@ pub fn show_canvas_view(
 
                 // Allocate the frame area (Area's size / response region = brings to front on click, occludes background panning)
                 ui.allocate_rect(item_rect, egui::Sense::click());
-                // Background / border
                 ui.painter()
                     .rect_filled(item_rect, ITEM_CORNER_RADIUS, crate::theme::CENTRAL_BG());
-                ui.painter().rect_stroke(
-                    item_rect,
-                    ITEM_CORNER_RADIUS,
-                    egui::Stroke::new(1.0, crate::theme::BORDER_COLOR()),
-                    egui::StrokeKind::Inside,
-                );
 
                 // Child UI constrained to item_rect (same new_child approach used by grid to constrain size)
                 let mut content_ui = ui.new_child(
@@ -240,6 +233,12 @@ pub fn show_canvas_view(
                     item.content.label(),
                     item.content.subtitle(),
                     csv_available,
+                );
+                ui.painter().rect_stroke(
+                    item_rect,
+                    ITEM_CORNER_RADIUS,
+                    egui::Stroke::new(1.0, crate::theme::BORDER_COLOR()),
+                    egui::StrokeKind::Inside,
                 );
                 if bar.clicked_by(egui::PointerButton::Primary) && shift {
                     actions.push(CanvasAction::ToggleSelection(item.id));
@@ -318,7 +317,7 @@ pub fn show_canvas_view(
                 } else {
                     crate::theme::chart_colors::COLOR_GRID_STROKE()
                 };
-                let br = item_rect.max;
+                let br = item_rect.max - egui::Vec2::splat(2.0);
                 for i in 0..3 {
                     let off = 3.0 + i as f32 * 4.0;
                     ui.painter().line_segment(
@@ -335,7 +334,7 @@ pub fn show_canvas_view(
                     painter.set_clip_rect(viewport);
                     painter.add(egui::Shape::mesh(selection_gradient(
                         item_rect,
-                        ITEM_CORNER_RADIUS,
+                        f32::from(ITEM_CORNER_RADIUS),
                         SELECTION_FADE_WIDTH / zoom,
                         accent,
                     )));
@@ -839,15 +838,20 @@ fn show_canvas_item_toolbar(
     let bar_rect =
         egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), bar_h));
 
-    // Allocate the bar area (positions body below the bar) and draw the background/border.
     ui.allocate_rect(bar_rect, egui::Sense::hover());
-    ui.painter()
-        .rect_filled(bar_rect, 0.0, crate::theme::CELL_TOOLBAR_BG());
-    ui.painter().rect_stroke(
+    ui.painter().rect_filled(
         bar_rect,
-        0.0,
+        egui::CornerRadius {
+            nw: ITEM_CORNER_RADIUS,
+            ne: ITEM_CORNER_RADIUS,
+            ..egui::CornerRadius::ZERO
+        },
+        crate::theme::CELL_TOOLBAR_BG(),
+    );
+    ui.painter().hline(
+        bar_rect.x_range(),
+        bar_rect.bottom() - 0.5,
         egui::Stroke::new(1.0, crate::theme::BORDER_COLOR()),
-        egui::StrokeKind::Inside,
     );
 
     // Move via dragging the bar (registered before the buttons → button clicks take priority).
