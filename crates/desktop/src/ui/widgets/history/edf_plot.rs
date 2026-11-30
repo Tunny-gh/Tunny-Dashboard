@@ -1,5 +1,6 @@
 use crate::state::types::StudyView;
 use crate::theme::chart_colors::COLOR_OPT_TRIAL;
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use crate::ui::widgets::trial_detail_modal::{hit_test_nearest, HIT_THRESHOLD};
 
@@ -146,7 +147,6 @@ impl EdfPlotChart {
 
         let mut plot = egui_plot::Plot::new("edf_plot")
             .unified_nav()
-            .legend(egui_plot::Legend::default())
             .x_axis_label(obj_name)
             .y_axis_label("Cumulative Probability")
             .include_y(0.0)
@@ -158,7 +158,7 @@ impl EdfPlotChart {
         // Nearest hovered point (legend name, original value, cumulative fraction).
         let mut hovered: Option<(String, f64, f64)> = None;
 
-        plot.show(ui, |plot_ui| {
+        plot.show_with_auto_legend(ui, |plot_ui| {
             apply_wheel_zoom(plot_ui);
 
             if let Some(pos) = plot_ui.response().hover_pos() {

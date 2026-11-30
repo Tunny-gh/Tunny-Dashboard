@@ -22,6 +22,7 @@ use crate::theme::chart_colors::{
     COLOR_BAR_ACCENT, COLOR_BAR_NEGATIVE, COLOR_FIT_HIGH, COLOR_HIGHLIGHT_PT, COLOR_OPT_RUNNING,
     COLOR_OPT_TRIAL, COLOR_SCATTER_DOT,
 };
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 
 /// The base model kinds always compared (display / fit order). Since GP-MOE is
@@ -263,8 +264,7 @@ fn render_overlay_plot(ui: &mut egui::Ui, result: &SurrogateCompareUiResult) {
         .unified_nav()
         .x_axis_label(&result.param_name)
         .y_axis_label(&result.objective_name)
-        .legend(egui_plot::Legend::default())
-        .show(ui, |plot_ui| {
+        .show_with_auto_legend(ui, |plot_ui| {
             apply_wheel_zoom(plot_ui);
             plot_ui.points(
                 egui_plot::Points::new("Observed", observed_pts)

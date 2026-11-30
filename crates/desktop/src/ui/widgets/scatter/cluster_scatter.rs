@@ -8,6 +8,7 @@ use crate::theme::color_compute::compute_point_alpha;
 use crate::theme::colormap::ColorMap;
 use crate::theme::ERROR_COLOR;
 use crate::ui::widgets::common::cluster_controls::ClusterControls;
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use crate::ui::widgets::trial_detail_modal::{
     hit_test_nearest, TrialDetailModal, TrialDetailTarget, HIT_THRESHOLD,
@@ -234,8 +235,7 @@ impl ClusterScatter {
             .unified_nav()
             .x_axis_label(x_label)
             .y_axis_label(y_label)
-            .legend(egui_plot::Legend::default())
-            .show(ui, |plot_ui| {
+            .show_with_auto_legend(ui, |plot_ui| {
                 apply_wheel_zoom(plot_ui);
                 // Detect the target for opening the detail modal via point click.
                 let resp = plot_ui.response();

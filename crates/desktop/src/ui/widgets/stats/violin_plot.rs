@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::state::types::StudyView;
 use crate::theme::chart_colors::{COLOR_BAR_ACCENT, COLOR_BAR_PRIMARY};
 use crate::ui::widgets::common::axis_labels::{draw_plot_x_labels, plot_x_label_band};
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use crate::ui::widgets::distribution::{DistributionCache, DistributionSelection, ViolinData};
 use tdashboard_analysis::statistics::ViolinCurve;
@@ -72,7 +73,6 @@ impl ViolinPlotChart {
         let plot_height = (avail.y - plan.height).max(MIN_PLOT_HEIGHT);
         let resp = egui_plot::Plot::new("violin_plot_plot")
             .unified_nav()
-            .legend(egui_plot::Legend::default())
             .show_axes([false, true])
             .height(plot_height)
             .y_axis_label(
@@ -83,7 +83,7 @@ impl ViolinPlotChart {
                     .unwrap_or_default(),
             )
             .x_axis_label(self.selection.group_by.as_deref().unwrap_or(""))
-            .show(ui, |plot_ui| {
+            .show_with_auto_legend(ui, |plot_ui| {
                 apply_wheel_zoom(plot_ui);
                 plot_ui.add(ViolinItem::new(
                     curves,

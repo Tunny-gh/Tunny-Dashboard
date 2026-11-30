@@ -3,6 +3,7 @@
 
 use crate::state::messages::SurrogateMultiOptUiResult;
 use crate::ui::widget_states::SurrogateOptState;
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 
 use super::ObservedData;
@@ -258,8 +259,7 @@ fn render_front_scatter_2d(
         .height(220.0)
         .x_axis_label(&x_label)
         .y_axis_label(&y_label)
-        .legend(egui_plot::Legend::default())
-        .show(ui, |plot_ui| {
+        .show_with_auto_legend(ui, |plot_ui| {
             apply_wheel_zoom(plot_ui);
             // Draw observed points in the background (in order: infeasible -> dominated -> observed front).
             if !obs_unverified.is_empty() {

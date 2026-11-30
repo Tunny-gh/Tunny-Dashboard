@@ -8,6 +8,7 @@ use crate::theme::chart_colors::{
     COLOR_UNSELECTED_POINT,
 };
 use crate::theme::color_compute::point_alpha_in_set;
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use crate::ui::widgets::trial_detail_modal::{
     axis_row, hit_test_nearest, push_feasible_row, TrialDetailModal, TrialDetailTarget,
@@ -329,10 +330,9 @@ impl ParetoScatter2D {
         let shift_down = ui.input(|i| i.modifiers.shift);
 
         let plot_response = egui_plot::Plot::new("pareto_2d_plot")
-            .legend(egui_plot::Legend::default())
             .unified_nav()
             .allow_boxed_zoom(!shift_down)
-            .show(ui, |plot_ui| {
+            .show_with_auto_legend(ui, |plot_ui| {
                 apply_wheel_zoom(plot_ui);
                 // Brush interaction detection.
                 // The rectangle is kept in screen coordinates. Since egui_plot's crosshair

@@ -23,6 +23,8 @@ and `Security` as needed — omit headings that have nothing under them.
   directions as the current Study, regardless of objective order.
 - Selecting a Study in an open Optuna Journal reads its indexed records, reducing
   the wait for trials in large multi-Study files.
+- Interactive 2D chart legends choose the corner with the fewest overlaps with
+  visible data. Their position adapts when users zoom, pan, or hide series.
 
 ### Fixed
 

@@ -7,6 +7,7 @@ use crate::ui::widget_states::{
     SurrogateMultiOptimizeComputeRequest, SurrogateMultiSuggestComputeRequest, SurrogateOptState,
     SurrogateOptimizeComputeRequest, SurrogateSuggestComputeRequest,
 };
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use tdashboard_analysis::surrogate_opt::{AcquisitionKind, SurrogateModelKind};
 
@@ -475,8 +476,7 @@ fn render_history_plot(ui: &mut egui::Ui, history: &[f64], result: &SurrogateOpt
         .height(200.0)
         .x_axis_label("Trial")
         .y_axis_label(&result.objective_name)
-        .legend(egui_plot::Legend::default())
-        .show(ui, |plot_ui| {
+        .show_with_auto_legend(ui, |plot_ui| {
             apply_wheel_zoom(plot_ui);
             plot_ui.points(scatter);
             plot_ui.line(best_line);

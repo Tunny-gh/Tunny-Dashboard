@@ -5,6 +5,7 @@ use tdashboard_analysis::statistics::{compute_histogram, BinRule};
 use tdashboard_analysis::surrogate_opt::RobustnessResult;
 
 use crate::theme::chart_colors::{COLOR_BAR_ACCENT, COLOR_BAR_NEGATIVE, COLOR_BAR_PRIMARY};
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 
 /// A cached analysis result plus the histogram bar geometry
@@ -76,11 +77,10 @@ pub(super) fn render_result(
 
     egui_plot::Plot::new("robustness_histogram")
         .unified_nav()
-        .legend(egui_plot::Legend::default())
         .x_axis_label("Output")
         .y_axis_label("Count")
         .height(plot_height)
-        .show(ui, |plot_ui| {
+        .show_with_auto_legend(ui, |plot_ui| {
             apply_wheel_zoom(plot_ui);
             plot_ui.bar_chart(chart);
             plot_ui.vline(
