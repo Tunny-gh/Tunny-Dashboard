@@ -1,0 +1,479 @@
+use std::collections::BTreeSet;
+
+use super::*;
+use egui::{pos2, vec2, Event, Modifiers, PointerButton, Pos2};
+
+fn pointer_button(button: PointerButton, pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn press_g(modifiers: Modifiers) -> Event {
+    press_key(
+        egui::Key::G,
+        Modifiers::CTRL | Modifiers::COMMAND | modifiers,
+    )
+}
+
+fn press_key(key: egui::Key, modifiers: Modifiers) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn text_position(output: &egui::FullOutput, label: &str) -> Pos2 {
+    output
+        .shapes
+        .iter()
+        .rev()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.text() == label => {
+                Some(text.pos + text.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("Missing text {label}"))
+}
+
+fn canvas_frames() -> impl FnMut(&mut LayoutState, Vec<Event>) -> egui::FullOutput {
+    let ctx = egui::Context::default();
+    let mut app = AppState::new();
+    let mut widgets = WidgetStates::default();
+    let mut item_widgets = HashMap::new();
+    let (tx, _rx) = mpsc::sync_channel(1);
+    move |layout, events: Vec<Event>| {
+        let modifiers = events
+            .iter()
+            .find_map(|event| match event {
+                Event::PointerButton { modifiers, .. } | Event::Key { modifiers, .. } => {
+                    Some(*modifiers)
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(800.0, 650.0))),
+                modifiers,
+                events,
+                ..Default::default()
+            },
+            |ui| show_canvas_view(ui, &mut app, layout, &mut widgets, &mut item_widgets, &tx),
+        )
+    }
+}
+
+fn assert_selection_gradient(output: &egui::FullOutput, rect: egui::Rect, color: egui::Color32) {
+    assert!(output.shapes.iter().any(|clipped| {
+        if let egui::Shape::Mesh(mesh) = &clipped.shape {
+            mesh.vertices
+                .iter()
+                .any(|vertex| vertex.color == color && rect.expand(0.01).contains(vertex.pos))
+                && mesh.vertices.iter().any(|vertex| {
+                    vertex.color == egui::Color32::TRANSPARENT
+                        && vertex.pos.x < rect.left()
+                        && clipped.clip_rect.contains(vertex.pos)
+                })
+        } else {
+            false
+        }
+    }));
+}
+
+#[test]
+fn canvas_wheel_zooms_around_the_pointer_on_the_background() {
+    let mut frame = canvas_frames();
+    let mut layout = LayoutState::default();
+    layout.canvas.pan_x = 40.0;
+    layout.canvas.pan_y = 35.0;
+    layout.canvas.zoom = 0.75;
+    let pointer = pos2(410.0, 315.0);
+    let world_at_pointer = |layout: &LayoutState| {
+        (pointer - vec2(layout.canvas.pan_x, layout.canvas.pan_y)).to_vec2() / layout.canvas.zoom
+    };
+    let wheel = |y, modifiers| Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, y),
+        phase: egui::TouchPhase::Move,
+        modifiers,
+    };
+    frame(&mut layout, vec![]);
+    frame(&mut layout, vec![Event::PointerMoved(pointer)]);
+    let anchor = world_at_pointer(&layout);
+    for (amount, modifiers) in [
+        (6.0, Modifiers::NONE),
+        (-6.0, Modifiers::NONE),
+        (6.0, Modifiers::CTRL | Modifiers::COMMAND),
+    ] {
+        let before = layout.canvas.zoom;
+        frame(&mut layout, vec![wheel(amount, modifiers)]);
+        assert!((layout.canvas.zoom - before) * amount > 0.0);
+        assert!((world_at_pointer(&layout) - anchor).length() < 0.01);
+    }
+
+    layout.canvas.add(
+        PanelItem::TrialTable,
+        anchor.x - 90.0,
+        anchor.y - 75.0,
+        180.0,
+        150.0,
+    );
+    frame(&mut layout, vec![]);
+    frame(&mut layout, vec![]);
+    let zoom = layout.canvas.zoom;
+    frame(&mut layout, vec![wheel(6.0, Modifiers::NONE)]);
+    assert_eq!(layout.canvas.zoom, zoom);
+}
+
+#[test]
+fn canvas_groups_marquee_selection_via_shortcut_and_context_menu() {
+    let mut frame = canvas_frames();
+    let mut layout = LayoutState::default();
+    layout.canvas.pan_x = 40.0;
+    layout.canvas.pan_y = 35.0;
+    layout.canvas.zoom = 0.75;
+    let first = layout
+        .canvas
+        .add(PanelItem::TrialTable, 100.0, 80.0, 200.0, 170.0);
+    let second = layout
+        .canvas
+        .add(PanelItem::TrialTable, 380.0, 100.0, 200.0, 170.0);
+    let third = layout
+        .canvas
+        .add(PanelItem::TrialTable, 720.0, 100.0, 200.0, 170.0);
+
+    let primary = PointerButton::Primary;
+    let secondary = PointerButton::Secondary;
+    let start = pos2(85.0, 80.0);
+    let end = pos2(350.0, 180.0);
+    frame(&mut layout, vec![]);
+    frame(&mut layout, vec![pointer_button(primary, start, true)]);
+    frame(&mut layout, vec![Event::PointerMoved(end)]);
+    frame(&mut layout, vec![pointer_button(primary, end, false)]);
+    assert!(layout.canvas.is_selected(first));
+    assert!(layout.canvas.is_selected(second));
+    assert!(!layout.canvas.is_selected(third));
+    assert_eq!((layout.canvas.pan_x, layout.canvas.pan_y), (40.0, 35.0));
+    // Widget areas fade in when first rendered.
+    for _ in 0..12 {
+        frame(&mut layout, vec![]);
+    }
+    let output = frame(&mut layout, vec![]);
+    let first_rect = egui::Rect::from_min_size(pos2(115.0, 95.0), vec2(150.0, 127.5));
+    assert_selection_gradient(&output, first_rect, crate::theme::ACCENT_BLUE());
+
+    frame(&mut layout, vec![press_g(Modifiers::SHIFT)]);
+    assert!(layout.canvas.groups().is_empty());
+    frame(&mut layout, vec![press_g(Modifiers::NONE)]);
+    assert_eq!(
+        layout.canvas.groups()[0].members,
+        BTreeSet::from([first, second])
+    );
+
+    let bar = pos2(140.0, 104.0);
+    let moved_bar = bar + vec2(30.0, 15.0);
+    frame(&mut layout, vec![pointer_button(primary, bar, true)]);
+    frame(&mut layout, vec![Event::PointerMoved(moved_bar)]);
+    frame(&mut layout, vec![pointer_button(primary, moved_bar, false)]);
+    assert_eq!(
+        (layout.canvas.items[0].x, layout.canvas.items[0].y),
+        (140.0, 100.0)
+    );
+    assert_eq!(
+        (layout.canvas.items[1].x, layout.canvas.items[1].y),
+        (380.0, 100.0)
+    );
+
+    let gap = pos2(310.0, 165.0);
+    let group_delta = vec2(30.0, 15.0);
+    let moved_gap = gap + group_delta;
+    let output = frame(&mut layout, vec![pointer_button(primary, gap, true)]);
+    assert!(output.shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Rect(rect)
+            if rect.rect.contains(gap) && (1..255).contains(&rect.fill.a()) && rect.fill.r() > rect.fill.b())
+    }));
+    frame(&mut layout, vec![Event::PointerMoved(moved_gap)]);
+    frame(&mut layout, vec![pointer_button(primary, moved_gap, false)]);
+    assert_eq!(
+        (layout.canvas.items[0].x, layout.canvas.items[0].y),
+        (180.0, 120.0)
+    );
+    assert_eq!(
+        (layout.canvas.items[1].x, layout.canvas.items[1].y),
+        (420.0, 120.0)
+    );
+    assert_eq!(
+        (layout.canvas.items[2].x, layout.canvas.items[2].y),
+        (720.0, 100.0)
+    );
+
+    let background = pos2(500.0, 295.0);
+    frame(&mut layout, vec![pointer_button(primary, background, true)]);
+    frame(
+        &mut layout,
+        vec![pointer_button(primary, background, false)],
+    );
+    assert!(!layout.canvas.is_selected(first));
+    frame(&mut layout, vec![pointer_button(primary, moved_gap, true)]);
+    frame(&mut layout, vec![pointer_button(primary, moved_gap, false)]);
+    assert!(layout.canvas.is_selected(first));
+    assert!(layout.canvas.is_selected(second));
+    frame(&mut layout, vec![press_g(Modifiers::SHIFT)]);
+    assert!(layout.canvas.groups().is_empty());
+
+    let moved_bar = moved_bar + group_delta;
+    frame(
+        &mut layout,
+        vec![pointer_button(secondary, moved_bar, true)],
+    );
+    frame(
+        &mut layout,
+        vec![pointer_button(secondary, moved_bar, false)],
+    );
+    let menu = frame(&mut layout, vec![]);
+    let group = text_position(&menu, "Group Widgets");
+    frame(&mut layout, vec![pointer_button(primary, group, true)]);
+    frame(&mut layout, vec![pointer_button(primary, group, false)]);
+    assert_eq!(
+        layout.canvas.groups()[0].members,
+        BTreeSet::from([first, second])
+    );
+
+    let output = frame(&mut layout, vec![]);
+    let title = text_position(&output, "Group 1");
+    assert!(title.x < moved_gap.x && title.y < moved_bar.y);
+    frame(&mut layout, vec![pointer_button(secondary, title, true)]);
+    frame(&mut layout, vec![pointer_button(secondary, title, false)]);
+    let menu = frame(&mut layout, vec![]);
+    let rename = text_position(&menu, "Rename Group…");
+    frame(&mut layout, vec![pointer_button(primary, rename, true)]);
+    frame(&mut layout, vec![pointer_button(primary, rename, false)]);
+    frame(&mut layout, vec![]);
+    frame(&mut layout, vec![Event::Text("Study Comparison".into())]);
+    frame(
+        &mut layout,
+        vec![press_key(egui::Key::Enter, Modifiers::NONE)],
+    );
+    assert_eq!(
+        layout.canvas.group_for(first).unwrap().name,
+        "Study Comparison"
+    );
+    let output = frame(&mut layout, vec![]);
+    let title = text_position(&output, "Study Comparison");
+    assert!(title.x < moved_gap.x && title.y < moved_bar.y);
+
+    layout.canvas.set_group_color(first, Some([142, 94, 68]));
+    frame(&mut layout, vec![Event::PointerMoved(moved_gap)]);
+    frame(
+        &mut layout,
+        vec![pointer_button(secondary, moved_gap, true)],
+    );
+    frame(
+        &mut layout,
+        vec![pointer_button(secondary, moved_gap, false)],
+    );
+    let menu = frame(&mut layout, vec![]);
+    let color_menu = text_position(&menu, "Background Color");
+    frame(&mut layout, vec![Event::PointerMoved(color_menu)]);
+    let picker = frame(&mut layout, vec![]);
+    let red = text_position(&picker, "R ");
+    frame(&mut layout, vec![pointer_button(primary, red, true)]);
+    frame(&mut layout, vec![pointer_button(primary, red, false)]);
+    frame(&mut layout, vec![Event::Text("80".into())]);
+    frame(
+        &mut layout,
+        vec![press_key(egui::Key::Enter, Modifiers::NONE)],
+    );
+    assert_eq!(
+        layout.canvas.group_for(first).unwrap().color,
+        Some([80, 94, 68])
+    );
+    frame(
+        &mut layout,
+        vec![press_key(egui::Key::Escape, Modifiers::NONE)],
+    );
+
+    let output = frame(&mut layout, vec![]);
+    let group_rect = output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect)
+                if rect.rect.contains(moved_gap)
+                    && (1..255).contains(&rect.fill.a())
+                    && rect.fill.g() > rect.fill.r() =>
+            {
+                Some(rect.rect)
+            }
+            _ => None,
+        })
+        .expect("The tint uses the group's chosen color");
+    let pastel_color = egui::Color32::from_rgb(80, 94, 68).lerp_to_gamma(egui::Color32::WHITE, 0.4);
+    assert_selection_gradient(&output, group_rect, pastel_color);
+
+    frame(&mut layout, vec![Event::PointerMoved(moved_gap)]);
+    frame(
+        &mut layout,
+        vec![pointer_button(secondary, moved_gap, true)],
+    );
+    frame(
+        &mut layout,
+        vec![pointer_button(secondary, moved_gap, false)],
+    );
+    let menu = frame(&mut layout, vec![]);
+    let ungroup = text_position(&menu, "Ungroup Widgets");
+    frame(&mut layout, vec![pointer_button(primary, ungroup, true)]);
+    frame(&mut layout, vec![pointer_button(primary, ungroup, false)]);
+    assert!(layout.canvas.groups().is_empty());
+
+    for button in [secondary, PointerButton::Middle] {
+        let destination = background + vec2(10.0, 15.0);
+        frame(&mut layout, vec![pointer_button(button, background, true)]);
+        frame(&mut layout, vec![Event::PointerMoved(destination)]);
+        frame(
+            &mut layout,
+            vec![pointer_button(button, destination, false)],
+        );
+    }
+    assert_eq!((layout.canvas.pan_x, layout.canvas.pan_y), (60.0, 65.0));
+}
+
+#[test]
+fn canvas_groups_add_and_detach_widgets_via_context_menu() {
+    fn click(
+        frame: &mut impl FnMut(&mut LayoutState, Vec<Event>) -> egui::FullOutput,
+        layout: &mut LayoutState,
+        button: PointerButton,
+        position: Pos2,
+        modifiers: Modifiers,
+    ) -> egui::FullOutput {
+        let pointer = |pressed| Event::PointerButton {
+            button,
+            pos: position,
+            pressed,
+            modifiers,
+        };
+        frame(layout, vec![Event::PointerMoved(position)]);
+        frame(layout, vec![pointer(true)]);
+        frame(layout, vec![pointer(false)]);
+        frame(layout, vec![])
+    }
+
+    let mut frame = canvas_frames();
+    let mut layout = LayoutState::default();
+    let first = layout
+        .canvas
+        .add(PanelItem::TrialTable, 100.0, 100.0, 180.0, 150.0);
+    let second = layout
+        .canvas
+        .add(PanelItem::TrialTable, 350.0, 100.0, 180.0, 150.0);
+    let third = layout
+        .canvas
+        .add(PanelItem::TrialTable, 100.0, 350.0, 180.0, 150.0);
+    layout.canvas.select_in_rect(egui::Rect::from_min_max(
+        pos2(95.0, 95.0),
+        pos2(540.0, 260.0),
+    ));
+    layout.canvas.group_selection();
+    layout.canvas.rename_group(first, "Trends");
+    layout.canvas.set_group_color(first, Some([115, 145, 114]));
+    layout.canvas.clear_selection();
+
+    frame(&mut layout, vec![]);
+    let group_title = pos2(120.0, 87.0);
+    let third_title = pos2(125.0, 365.0);
+    click(
+        &mut frame,
+        &mut layout,
+        PointerButton::Primary,
+        group_title,
+        Modifiers::NONE,
+    );
+    assert!(!layout.canvas.can_add_selection_to_group());
+    click(
+        &mut frame,
+        &mut layout,
+        PointerButton::Primary,
+        third_title,
+        Modifiers::SHIFT,
+    );
+    assert!(layout.canvas.is_group_selected(first));
+    assert!(layout.canvas.is_widget_selected(third));
+    let menu = click(
+        &mut frame,
+        &mut layout,
+        PointerButton::Secondary,
+        group_title,
+        Modifiers::NONE,
+    );
+    let add = text_position(&menu, "Add to Group");
+    click(
+        &mut frame,
+        &mut layout,
+        PointerButton::Primary,
+        add,
+        Modifiers::NONE,
+    );
+
+    let group = layout.canvas.group_for(third).unwrap();
+    assert_eq!(group.members, BTreeSet::from([first, second, third]));
+    assert_eq!(group.name, "Trends");
+    assert_eq!(group.color, Some([115, 145, 114]));
+
+    for (widget, title) in [(second, pos2(375.0, 115.0)), (third, third_title)] {
+        click(
+            &mut frame,
+            &mut layout,
+            PointerButton::Primary,
+            group_title,
+            Modifiers::NONE,
+        );
+        assert!(!layout.canvas.can_remove_selection_from_group());
+        click(
+            &mut frame,
+            &mut layout,
+            PointerButton::Primary,
+            title,
+            Modifiers::SHIFT,
+        );
+        assert!(layout.canvas.is_group_selected(first));
+        assert!(layout.canvas.is_widget_selected(widget));
+        let menu = click(
+            &mut frame,
+            &mut layout,
+            PointerButton::Secondary,
+            title,
+            Modifiers::NONE,
+        );
+        let remove = text_position(&menu, "Remove from Group");
+        click(
+            &mut frame,
+            &mut layout,
+            PointerButton::Primary,
+            remove,
+            Modifiers::NONE,
+        );
+        assert!(layout.canvas.group_for(widget).is_none());
+    }
+
+    let group = layout.canvas.group_for(first).unwrap();
+    assert_eq!(group.members, BTreeSet::from([first]));
+    assert_eq!(group.name, "Trends");
+    assert_eq!(group.color, Some([115, 145, 114]));
+    assert_eq!(
+        (layout.canvas.items[1].x, layout.canvas.items[1].y),
+        (350.0, 100.0)
+    );
+    assert_eq!(
+        (layout.canvas.items[2].x, layout.canvas.items[2].y),
+        (100.0, 350.0)
+    );
+}

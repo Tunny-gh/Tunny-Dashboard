@@ -4,7 +4,9 @@ use std::sync::mpsc;
 use egui::emath::TSTransform;
 
 use crate::state::app_state::AppState;
-use crate::state::layout_state::{DragPayload, LayoutState, PanelItem};
+use crate::state::layout_state::{
+    CanvasDrag, CanvasGroup, CanvasGroupRename, CanvasLayout, DragPayload, LayoutState, PanelItem,
+};
 use crate::state::messages::AppMessage;
 use crate::theme::chart_colors::COLOR_SELECTION_HIGHLIGHT;
 use crate::ui::canvas::minimap::{show_minimap, BTN_MARGIN, BTN_SIZE};
@@ -14,6 +16,7 @@ use crate::ui::chart_cell::{
     DRAG_HANDLE_HEIGHT,
 };
 use crate::ui::widget_states::{CaptureDest, WidgetStates};
+use crate::ui::widgets::ModalScaffold;
 
 /// Dot grid spacing in world coordinates
 const GRID_WORLD: f32 = 40.0;
@@ -26,9 +29,21 @@ const MIN_W: f32 = 160.0;
 const MIN_H: f32 = 120.0;
 /// Side length of the resize handle
 const RESIZE_HANDLE: f32 = 14.0;
+const ITEM_CORNER_RADIUS: f32 = 4.0;
+const GROUP_PADDING: f32 = 6.0;
+const GROUP_TITLE_HEIGHT: f32 = 18.0;
+const SELECTION_FADE_WIDTH: f32 = 8.0;
+const GROUP_SHORTCUT: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::CTRL, egui::Key::G);
+const UNGROUP_SHORTCUT: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
+    egui::Modifiers::CTRL.plus(egui::Modifiers::SHIFT),
+    egui::Key::G,
+);
 
 /// Per-item frame result (an action applied in bulk after borrows are released)
 enum CanvasAction {
+    Select(u64),
+    ToggleSelection(u64),
     Move(u64, egui::Vec2),
     /// Sets an absolute size (w, h) while keeping the top-left corner fixed
     Resize(u64, f32, f32),
@@ -39,8 +54,10 @@ enum CanvasAction {
 
 /// Draws the freely-placed canvas.
 ///
-/// Widgets can be freely placed on an infinite plane; drag empty space to pan,
-/// scroll/pinch to zoom. Each widget is drawn as an `egui::Area`, and applying a
+/// Widgets can be freely placed on an infinite plane. A primary drag on the
+/// background starts a selection or moves the group under the pointer. A
+/// secondary or middle drag pans the canvas.
+/// Each widget is drawn as an `egui::Area`, and applying a
 /// `TSTransform` to the layer uniformly scales everything, including charts and
 /// text (the same technique as egui's official pan_zoom demo).
 /// `widgets` holds state shared across the whole canvas (color cache, capture).
@@ -72,11 +89,28 @@ pub fn show_canvas_view(
         egui::Id::new("canvas_bg"),
         egui::Sense::click_and_drag(),
     );
-    if bg.dragged() {
+    if bg.dragged_by(egui::PointerButton::Secondary) || bg.dragged_by(egui::PointerButton::Middle) {
         to_screen.translation += bg.drag_delta();
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }
-    if bg.double_clicked() {
+    let primary_click = bg.clicked_by(egui::PointerButton::Primary);
+    let shift = ui.input(|input| input.modifiers.shift);
+    let clicked_group = if primary_click || bg.secondary_clicked() {
+        bg.interact_pointer_pos()
+            .and_then(|pos| group_at(&layout.canvas, to_screen, pos))
+    } else {
+        None
+    };
+    if let Some(member) = clicked_group {
+        if primary_click && shift {
+            layout.canvas.toggle_group_selection(member);
+        } else if primary_click || !layout.canvas.is_group_selected(member) {
+            layout.canvas.select_group(member);
+        }
+    } else if primary_click && !shift {
+        layout.canvas.clear_selection();
+    }
+    if bg.double_clicked() && clicked_group.is_none() && !shift {
         // Fit to items if any exist, otherwise reset to the default (pan=0, zoom=1)
         if let Some(bbox) = items_bbox(&layout.canvas.items) {
             let (zoom, pan) = fit_view(area, bbox);
@@ -85,34 +119,26 @@ pub fn show_canvas_view(
             to_screen = offset; // reset to pan=0, zoom=1
         }
     }
-    // Apply scroll/zoom to the canvas only while hovering the background (empty area).
-    // bg.hovered() becomes false when occluded by an item (Area), so scroll/zoom
-    // over a chart affects only that chart and doesn't move the canvas.
-    if bg.hovered() {
-        if let Some(ptr) = ui.ctx().input(|i| i.pointer.hover_pos()) {
-            // Regular scroll → pan
-            let scroll = ui.ctx().input(|i| i.smooth_scroll_delta);
-            if scroll != egui::Vec2::ZERO {
-                to_screen.translation += scroll;
-            }
-            // Pinch / Ctrl+scroll → zoom anchored at the pointer
-            let zoom_delta = ui.ctx().input(|i| i.zoom_delta());
-            if zoom_delta != 1.0 {
-                let current = to_screen.scaling;
-                let target = (current * zoom_delta).clamp(ZOOM_MIN, ZOOM_MAX);
-                let eff = if current > 0.0 { target / current } else { 1.0 };
-                if (eff - 1.0).abs() > f32::EPSILON {
-                    let pil = to_screen.inverse() * ptr; // Pointer's world coordinates
-                    to_screen = to_screen
-                        * TSTransform::from_translation(pil.to_vec2())
-                        * TSTransform::from_scaling(eff)
-                        * TSTransform::from_translation(-pil.to_vec2());
-                }
-            }
+    // A widget's layer owns wheel input when the pointer is over its content.
+    if let Some(pointer) = bg.hover_pos() {
+        let scroll_zoom_speed = ui
+            .ctx()
+            .options(|options| options.input_options.scroll_zoom_speed);
+        let factor = ui.input_mut(|input| {
+            let scroll = std::mem::take(&mut input.smooth_scroll_delta);
+            input.zoom_delta() * (scroll.y * scroll_zoom_speed).exp()
+        });
+        let zoom = (to_screen.scaling * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+        if zoom != to_screen.scaling {
+            let anchor = to_screen.inverse() * pointer;
+            to_screen = TSTransform::new(pointer.to_vec2() - zoom * anchor.to_vec2(), zoom);
         }
     }
 
     let zoom = to_screen.scaling;
+    let marquee = update_background_drag(&bg, &mut layout.canvas, area, to_screen);
+    let draw_selection = !widgets.capture.screenshot_requested;
+    let accent = crate::theme::ACCENT_BLUE();
 
     // ── Background fill + dot grid (moves with pan/zoom) ─────────────
     let painter = ui.painter().clone();
@@ -147,9 +173,13 @@ pub fn show_canvas_view(
         }
         painter.add(egui::Shape::mesh(mesh));
     }
+    if draw_selection {
+        paint_groups(&painter, &layout.canvas, to_screen);
+    }
 
     // ── Item rendering (z-order is managed automatically by egui's Area) ────────────────
     let mut actions: Vec<CanvasAction> = Vec::new();
+    let mut item_menu = None;
 
     for item in &layout.canvas.items {
         // Per-item dedicated WidgetStates (independent UI state).
@@ -169,10 +199,7 @@ pub fn show_canvas_view(
             .constrain(false)
             .show(ui.ctx(), |ui| {
                 // The item's frame (world coordinates). fixed_pos makes the layer origin (item.x, item.y).
-                let item_rect = egui::Rect::from_min_size(
-                    egui::pos2(item.x, item.y),
-                    egui::vec2(item.w, item.h),
-                );
+                let item_rect = item.rect();
                 // Clip to the intersection of the frame and the viewport. This
                 // keeps internal content (chart/toolbar) from being drawn
                 // outside the frame.
@@ -183,10 +210,10 @@ pub fn show_canvas_view(
                 ui.allocate_rect(item_rect, egui::Sense::click());
                 // Background / border
                 ui.painter()
-                    .rect_filled(item_rect, 4.0, crate::theme::CENTRAL_BG());
+                    .rect_filled(item_rect, ITEM_CORNER_RADIUS, crate::theme::CENTRAL_BG());
                 ui.painter().rect_stroke(
                     item_rect,
-                    4.0,
+                    ITEM_CORNER_RADIUS,
                     egui::Stroke::new(1.0, crate::theme::BORDER_COLOR()),
                     egui::StrokeKind::Inside,
                 );
@@ -206,7 +233,7 @@ pub fn show_canvas_view(
                         crate::io::csv_export::has_trial_table_csv(app_state, iw)
                     }
                 };
-                let (move_delta, tb_action) = show_canvas_item_toolbar(
+                let (bar, tb_action) = show_canvas_item_toolbar(
                     &mut content_ui,
                     item.id,
                     &item.content,
@@ -214,6 +241,14 @@ pub fn show_canvas_view(
                     item.content.subtitle(),
                     csv_available,
                 );
+                if bar.clicked_by(egui::PointerButton::Primary) && shift {
+                    actions.push(CanvasAction::ToggleSelection(item.id));
+                } else if bar.clicked_by(egui::PointerButton::Primary)
+                    || bar.drag_started_by(egui::PointerButton::Primary)
+                    || (bar.secondary_clicked() && !layout.canvas.is_selected(item.id))
+                {
+                    actions.push(CanvasAction::Select(item.id));
+                }
 
                 // Same order as grid: handle_toolbar_action (registers capture requests) → draw body.
                 let had_no_capture = iw.capture.pending_capture.is_none();
@@ -294,8 +329,24 @@ pub fn show_canvas_view(
                         egui::Stroke::new(1.5, grip_color),
                     );
                 }
+                if draw_selection && layout.canvas.is_widget_selected(item.id) {
+                    // Keep the outline on the widget's layer so it shares the widget's stacking order.
+                    let mut painter = ui.painter().clone();
+                    painter.set_clip_rect(viewport);
+                    painter.add(egui::Shape::mesh(selection_gradient(
+                        item_rect,
+                        ITEM_CORNER_RADIUS,
+                        SELECTION_FADE_WIDTH / zoom,
+                        accent,
+                    )));
+                }
 
                 // Push interaction results directly onto actions (applied in bulk after borrows are released).
+                let move_delta = if bar.dragged_by(egui::PointerButton::Primary) {
+                    bar.drag_delta()
+                } else {
+                    egui::Vec2::ZERO
+                };
                 if move_delta != egui::Vec2::ZERO {
                     actions.push(CanvasAction::Move(item.id, move_delta));
                 }
@@ -307,6 +358,9 @@ pub fn show_canvas_view(
                 }
                 if let CellToolbarAction::Maximize(target) = &tb_action {
                     actions.push(CanvasAction::Maximize(target.clone(), item.id));
+                }
+                if bar.secondary_clicked() || (item_menu.is_none() && bar.context_menu_opened()) {
+                    item_menu = Some((item.id, bar));
                 }
             });
 
@@ -347,12 +401,9 @@ pub fn show_canvas_view(
     // ── Apply collected actions ─────────────────────────────────────────────
     for action in actions {
         match action {
-            CanvasAction::Move(id, d) => {
-                if let Some(it) = layout.canvas.items.iter_mut().find(|i| i.id == id) {
-                    it.x += d.x;
-                    it.y += d.y;
-                }
-            }
+            CanvasAction::Select(id) => layout.canvas.select_item(id),
+            CanvasAction::ToggleSelection(id) => layout.canvas.toggle_item_selection(id),
+            CanvasAction::Move(id, delta) => layout.canvas.move_item(id, delta),
             CanvasAction::Resize(id, w, h) => {
                 if let Some(it) = layout.canvas.items.iter_mut().find(|i| i.id == id) {
                     // Keep the top-left (x, y) unchanged and update only the size.
@@ -374,6 +425,28 @@ pub fn show_canvas_view(
     if let Some((it, wp)) = pending_add {
         layout.canvas.add(it, wp.x, wp.y, DEFAULT_W, DEFAULT_H);
         egui::DragAndDrop::clear_payload(ui.ctx());
+    }
+    let (context_target, clicked_member) = if bg.secondary_clicked() {
+        (&bg, clicked_group)
+    } else {
+        item_menu
+            .as_ref()
+            .map_or((&bg, None), |(id, response)| (response, Some(*id)))
+    };
+    show_group_menu(context_target, clicked_member, &mut layout.canvas);
+    if widgets.maximized_item.is_none() && layout.canvas.group_rename.is_none() {
+        handle_group_shortcuts(ui, &mut layout.canvas);
+    }
+
+    if let Some(rect) = marquee.filter(|_| draw_selection) {
+        let overlay = egui::LayerId::new(egui::Order::Foreground, bg.id.with("marquee"));
+        ui.ctx().layer_painter(overlay).with_clip_rect(area).rect(
+            rect,
+            0.0,
+            accent.gamma_multiply(0.16),
+            egui::Stroke::new(1.0, accent),
+            egui::StrokeKind::Inside,
+        );
     }
 
     // Discard dedicated WidgetStates for removed items to prevent memory leaks.
@@ -422,6 +495,314 @@ pub fn show_canvas_view(
     layout.canvas.pan_x = logical.translation.x;
     layout.canvas.pan_y = logical.translation.y;
     layout.canvas.zoom = logical.scaling.clamp(ZOOM_MIN, ZOOM_MAX);
+
+    show_group_rename(ui.ctx(), &mut layout.canvas);
+}
+
+fn paint_groups(painter: &egui::Painter, canvas: &CanvasLayout, to_screen: TSTransform) {
+    let text_color = crate::theme::TEXT_PRIMARY();
+    for (member, group, rect) in group_regions(canvas, to_screen) {
+        let selected = canvas.is_group_selected(member);
+        let painted_rect = if selected {
+            rect.expand(SELECTION_FADE_WIDTH)
+        } else {
+            rect
+        };
+        if !painter.clip_rect().intersects(painted_rect) {
+            continue;
+        }
+        let color = group_display_color(group.color);
+        let outline_color = color.lerp_to_gamma(egui::Color32::WHITE, 0.4);
+        if selected {
+            painter.rect_filled(rect, GROUP_PADDING, color.gamma_multiply(0.22));
+            painter.add(egui::Shape::mesh(selection_gradient(
+                rect,
+                GROUP_PADDING,
+                SELECTION_FADE_WIDTH,
+                outline_color,
+            )));
+        } else {
+            painter.rect(
+                rect,
+                GROUP_PADDING,
+                color.gamma_multiply(0.14),
+                egui::Stroke::new(1.0, outline_color.gamma_multiply(0.75)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let inset = 8.0;
+        let mut title = egui::text::LayoutJob::simple_singleline(
+            group.name.clone(),
+            egui::FontId::proportional(13.0),
+            text_color,
+        );
+        title.wrap.max_rows = 1;
+        title.wrap.max_width = rect.width() - 2.0 * inset;
+        title.wrap.break_anywhere = true;
+        let galley = painter.layout_job(title);
+        let y = (GROUP_TITLE_HEIGHT + GROUP_PADDING - galley.size().y) / 2.0;
+        painter.galley(rect.left_top() + egui::vec2(inset, y), galley, text_color);
+    }
+}
+
+fn group_display_color(color: Option<[u8; 3]>) -> egui::Color32 {
+    color.map_or_else(crate::theme::CANVAS_GROUP_COLOR, |[r, g, b]| {
+        egui::Color32::from_rgb(r, g, b)
+    })
+}
+
+fn selection_gradient(
+    rect: egui::Rect,
+    corner_radius: f32,
+    fade_width: f32,
+    color: egui::Color32,
+) -> egui::Mesh {
+    use egui::epaint::{tessellator::path::rounded_rectangle, CornerRadiusF32};
+
+    let radius = corner_radius.min(rect.size().min_elem() / 2.0);
+    let mut outline = Vec::new();
+    rounded_rectangle(&mut outline, rect, CornerRadiusF32::same(radius));
+    let corner_centers = rect.shrink(radius);
+    let mut mesh = egui::Mesh::default();
+    for point in outline {
+        // A shared normal keeps the fade the same width on the sides and rounded corners.
+        let outward = (point - corner_centers.clamp(point)).normalized();
+        mesh.colored_vertex(point, color);
+        mesh.colored_vertex(point + outward * fade_width, egui::Color32::TRANSPARENT);
+    }
+    let vertex_count = mesh.vertices.len() as u32;
+    for inner in (0..vertex_count).step_by(2) {
+        let next = (inner + 2) % vertex_count;
+        mesh.add_triangle(inner, inner + 1, next);
+        mesh.add_triangle(next, inner + 1, next + 1);
+    }
+    mesh
+}
+
+fn group_regions(
+    canvas: &CanvasLayout,
+    to_screen: TSTransform,
+) -> impl DoubleEndedIterator<Item = (u64, &CanvasGroup, egui::Rect)> + '_ {
+    canvas.groups().iter().filter_map(move |group| {
+        let member = *group.members.first()?;
+        let bounds = items_bbox(
+            canvas
+                .items
+                .iter()
+                .filter(|item| group.members.contains(&item.id)),
+        )?;
+        let mut rect = to_screen.mul_rect(bounds).expand(GROUP_PADDING);
+        rect.min.y -= GROUP_TITLE_HEIGHT;
+        Some((member, group, rect))
+    })
+}
+
+fn group_at(canvas: &CanvasLayout, to_screen: TSTransform, pos: egui::Pos2) -> Option<u64> {
+    let world_pos = to_screen.inverse() * pos;
+    if canvas
+        .items
+        .iter()
+        .any(|item| item.rect().contains(world_pos))
+    {
+        return None;
+    }
+    group_regions(canvas, to_screen)
+        .rev()
+        .find_map(|(member, _, rect)| rect.contains(pos).then_some(member))
+}
+
+fn update_background_drag(
+    background: &egui::Response,
+    canvas: &mut CanvasLayout,
+    area: egui::Rect,
+    to_screen: TSTransform,
+) -> Option<egui::Rect> {
+    let button = egui::PointerButton::Primary;
+    if background.drag_started_by(button) {
+        let origin = background.ctx.input(|input| input.pointer.press_origin())?;
+        canvas.drag = Some(if let Some(member) = group_at(canvas, to_screen, origin) {
+            canvas.select_group(member);
+            CanvasDrag::Group(member)
+        } else {
+            CanvasDrag::Marquee(origin)
+        });
+    }
+    let dragging = background.dragged_by(button);
+    let gesture = if dragging {
+        canvas.drag
+    } else {
+        canvas.drag.take()
+    };
+    match gesture {
+        Some(CanvasDrag::Group(member)) if dragging => {
+            canvas.move_group(member, background.drag_delta() / to_screen.scaling);
+            background.ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            None
+        }
+        Some(CanvasDrag::Marquee(origin)) if dragging || background.drag_stopped_by(button) => {
+            let pointer = background.interact_pointer_pos()?;
+            let rect = egui::Rect::from_two_pos(origin, pointer).intersect(area);
+            canvas.select_in_rect(to_screen.inverse().mul_rect(rect));
+            if dragging {
+                background.ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            dragging.then_some(rect)
+        }
+        _ => {
+            if !background.dragged()
+                && background
+                    .hover_pos()
+                    .is_some_and(|pos| group_at(canvas, to_screen, pos).is_some())
+            {
+                background.ctx.set_cursor_icon(egui::CursorIcon::Grab);
+            }
+            None
+        }
+    }
+}
+
+fn handle_group_shortcuts(ui: &mut egui::Ui, canvas: &mut CanvasLayout) {
+    if !(canvas.can_group_selection() || canvas.can_ungroup_selection())
+        || ui.ctx().text_edit_focused()
+        || !ui
+            .ctx()
+            .memory(|mem| mem.is_above_modal_layer(ui.layer_id()))
+        || ui.input(|input| input.pointer.any_down())
+    {
+        return;
+    }
+    // egui also matches Ctrl+G when Shift is held.
+    if ui.input_mut(|input| input.consume_shortcut(&UNGROUP_SHORTCUT)) {
+        canvas.ungroup_selection();
+    } else if ui.input_mut(|input| input.consume_shortcut(&GROUP_SHORTCUT)) {
+        canvas.group_selection();
+    } else {
+        return;
+    }
+    ui.ctx().request_repaint();
+}
+
+fn show_group_menu(
+    target: &egui::Response,
+    clicked_member: Option<u64>,
+    canvas: &mut CanvasLayout,
+) {
+    let can_group = canvas.can_group_selection();
+    let can_ungroup = canvas.can_ungroup_selection();
+    let can_add = canvas.can_add_selection_to_group();
+    let can_remove = canvas.can_remove_selection_from_group();
+    if !can_group && !can_ungroup && !can_add && !can_remove && !target.context_menu_opened() {
+        return;
+    }
+    let member_key = target.id.with("group_menu_member");
+    if target.secondary_clicked() {
+        target
+            .ctx
+            .data_mut(|data| data.insert_temp(member_key, clicked_member));
+    }
+    egui::Popup::context_menu(target)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            let member = ui
+                .data(|data| data.get_temp::<Option<u64>>(member_key))
+                .flatten();
+            if let Some((member, group)) = member.and_then(|id| Some((id, canvas.group_for(id)?))) {
+                let color = group.color;
+                if ui.button("Rename Group…").clicked() {
+                    canvas.group_rename = Some(CanvasGroupRename {
+                        member,
+                        name: group.name.clone(),
+                        focus: true,
+                    });
+                    ui.close();
+                    ui.ctx().request_repaint();
+                }
+                ui.menu_button("Background Color", |ui| {
+                    let mut edited = group_display_color(color);
+                    if egui::color_picker::color_picker_color32(
+                        ui,
+                        &mut edited,
+                        egui::color_picker::Alpha::Opaque,
+                    ) {
+                        canvas.set_group_color(member, Some([edited.r(), edited.g(), edited.b()]));
+                        ui.ctx().request_repaint();
+                    }
+                    if ui
+                        .add_enabled(color.is_some(), egui::Button::new("Reset to Default"))
+                        .clicked()
+                    {
+                        canvas.set_group_color(member, None);
+                        ui.close();
+                        ui.ctx().request_repaint();
+                    }
+                });
+            }
+            if can_add && ui.button("Add to Group").clicked() {
+                canvas.add_selection_to_group();
+                ui.close();
+                ui.ctx().request_repaint();
+            }
+            if can_remove && ui.button("Remove from Group").clicked() {
+                canvas.remove_selection_from_group();
+                ui.close();
+                ui.ctx().request_repaint();
+            }
+            let group = egui::Button::new("Group Widgets")
+                .shortcut_text(ui.ctx().format_shortcut(&GROUP_SHORTCUT));
+            if ui.add_enabled(can_group, group).clicked() {
+                canvas.group_selection();
+                ui.close();
+                ui.ctx().request_repaint();
+            }
+            let ungroup = egui::Button::new("Ungroup Widgets")
+                .shortcut_text(ui.ctx().format_shortcut(&UNGROUP_SHORTCUT));
+            if ui.add_enabled(can_ungroup, ungroup).clicked() {
+                canvas.ungroup_selection();
+                ui.close();
+                ui.ctx().request_repaint();
+            }
+        });
+}
+
+fn show_group_rename(ctx: &egui::Context, canvas: &mut CanvasLayout) {
+    let Some(rename) = &mut canvas.group_rename else {
+        return;
+    };
+    let mut submit = false;
+    let mut cancel = false;
+    let outcome = ModalScaffold::new("canvas_group_rename", 280.0)
+        .heading("Rename Group")
+        .show(ctx, |ui| {
+            let label = ui.label("Group name");
+            let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+            let mut editor = egui::TextEdit::singleline(&mut rename.name)
+                .id(egui::Id::new("canvas_group_name").with(rename.member))
+                .desired_width(ui.available_width())
+                .show(ui);
+            let field = editor.response.response.labelled_by(label.id);
+            if std::mem::take(&mut rename.focus) {
+                field.request_focus();
+                let selection =
+                    egui::text::CCursorRange::two(editor.galley.begin(), editor.galley.end());
+                editor.state.cursor.set_char_range(Some(selection));
+                editor.state.store(ui.ctx(), field.id);
+            }
+            let valid = !rename.name.trim().is_empty();
+            ui.horizontal(|ui| {
+                submit = ui.add_enabled(valid, egui::Button::new("Rename")).clicked()
+                    || (valid && enter && field.lost_focus());
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+    if submit {
+        let member = rename.member;
+        let name = std::mem::take(&mut rename.name);
+        canvas.rename_group(member, &name);
+    }
+    if submit || cancel || outcome.should_close {
+        canvas.group_rename = None;
+        ctx.request_repaint();
+    }
 }
 
 /// Applies the same light-blue style used by the top bar to the item's top bar buttons (… / ×).
@@ -439,7 +820,7 @@ fn apply_item_button_visuals(vis: &mut egui::Visuals) {
 }
 
 /// Draws the bar at the top of a canvas item.
-/// Returns the movement delta from dragging the bar itself; `…`/`×` return the
+/// Returns the bar's response and the `…`/`×` action, which is the
 /// same `CellToolbarAction` as grid.
 /// Buttons are shown in the same light blue as the top bar so they stand out
 /// from the bar background.
@@ -450,8 +831,7 @@ fn show_canvas_item_toolbar(
     title: &str,
     subtitle: Option<&'static str>,
     csv_available: bool,
-) -> (egui::Vec2, CellToolbarAction) {
-    let mut move_delta = egui::Vec2::ZERO;
+) -> (egui::Response, CellToolbarAction) {
     let mut action = CellToolbarAction::None;
 
     // The bar's rect (height includes the inner margin of 6x4).
@@ -476,15 +856,14 @@ fn show_canvas_item_toolbar(
         egui::Id::new("canvas_item_bar").with(id),
         egui::Sense::click_and_drag(),
     );
-    if drag_resp.dragged() {
-        move_delta = drag_resp.drag_delta();
+    if drag_resp.dragged_by(egui::PointerButton::Primary) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     } else if drag_resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
     }
     // Maximize on double-click of the bar (excluding buttons, which are
     // registered later and sit on top in z-order).
-    if drag_resp.double_clicked() {
+    if drag_resp.double_clicked() && !ui.input(|input| input.modifiers.shift) {
         action = CellToolbarAction::Maximize(item.clone());
     }
 
@@ -495,11 +874,14 @@ fn show_canvas_item_toolbar(
             .max_rect(inner_rect)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
-    bar_ui.strong(title);
+    // Selectable labels intercept the title bar's drag and context menu.
+    bar_ui.add(egui::Label::new(egui::RichText::new(title).strong()).selectable(false));
     // Show chart-specific supplementary text (legend) next to the title in a faint font
     if let Some(subtitle) = subtitle {
         bar_ui.add_space(8.0);
-        bar_ui.label(egui::RichText::new(subtitle).weak().size(11.0));
+        bar_ui.add(
+            egui::Label::new(egui::RichText::new(subtitle).weak().size(11.0)).selectable(false),
+        );
     }
 
     // Right-align the button group (× / …) in light blue.
@@ -530,5 +912,8 @@ fn show_canvas_item_toolbar(
         }
     });
 
-    (move_delta, action)
+    (drag_resp, action)
 }
+
+#[cfg(test)]
+mod tests;

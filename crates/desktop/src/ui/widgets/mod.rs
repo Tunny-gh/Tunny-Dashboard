@@ -70,6 +70,7 @@ pub use common::convergence_card;
 pub use common::csv_import_modal;
 pub use common::ghx_opt_modal;
 pub use common::license_modal;
+pub(crate) use common::modal::ModalScaffold;
 pub use common::new_confirm_modal;
 pub use common::process_def_modal;
 pub use common::process_opt_modal;

@@ -258,6 +258,77 @@ mod tests {
     }
 
     #[test]
+    fn canvas_groups_survive_roundtrip_without_selection() {
+        use crate::state::layout_state::PanelItem;
+
+        let mut layout = LayoutState::default();
+        let first = layout
+            .canvas
+            .add(PanelItem::TrialTable, 0.0, 0.0, 100.0, 100.0);
+        let second = layout
+            .canvas
+            .add(PanelItem::TrialTable, 200.0, 0.0, 100.0, 100.0);
+        layout.canvas.select_in_rect(egui::Rect::from_min_max(
+            egui::Pos2::ZERO,
+            egui::pos2(300.0, 100.0),
+        ));
+        layout.canvas.group_selection();
+        layout.canvas.rename_group(first, "  Study Comparison  ");
+        layout.canvas.set_group_color(second, Some([141, 101, 172]));
+        let default_group = layout
+            .canvas
+            .add(PanelItem::TrialTable, 400.0, 0.0, 100.0, 100.0);
+        let default_group_peer = layout
+            .canvas
+            .add(PanelItem::TrialTable, 600.0, 0.0, 100.0, 100.0);
+        layout.canvas.select_in_rect(egui::Rect::from_min_max(
+            egui::pos2(400.0, 0.0),
+            egui::pos2(700.0, 100.0),
+        ));
+        layout.canvas.group_selection();
+        let added = layout
+            .canvas
+            .add(PanelItem::TrialTable, 800.0, 0.0, 100.0, 100.0);
+        let also_added = layout
+            .canvas
+            .add(PanelItem::TrialTable, 1000.0, 0.0, 100.0, 100.0);
+        layout.canvas.select_in_rect(egui::Rect::from_min_max(
+            egui::Pos2::ZERO,
+            egui::pos2(1100.0, 100.0),
+        ));
+        assert!(!layout.canvas.can_add_selection_to_group());
+        layout.canvas.toggle_group_selection(default_group);
+        layout.canvas.add_selection_to_group();
+        layout.canvas.select_group(first);
+        layout.canvas.toggle_item_selection(second);
+        layout.canvas.remove_selection_from_group();
+
+        let json = to_json(&layout, &HashMap::new(), &ViewSettings::default()).unwrap();
+        let mut canvas = from_json(&json).unwrap().layout.canvas;
+
+        assert!(!canvas.is_selected(first));
+        assert!(!canvas.is_selected(second));
+        assert!(canvas.group_for(second).is_none());
+        let group = canvas.group_for(added).unwrap();
+        assert_eq!(group.name, "Study Comparison");
+        assert_eq!(group.color, Some([141, 101, 172]));
+        assert_eq!(
+            group.members,
+            std::collections::BTreeSet::from([first, added, also_added])
+        );
+        let other_group = canvas.group_for(default_group).unwrap();
+        assert_eq!(other_group.color, None);
+        assert_eq!(
+            other_group.members,
+            std::collections::BTreeSet::from([default_group, default_group_peer])
+        );
+        canvas.move_group(first, egui::vec2(50.0, 25.0));
+        assert_eq!((canvas.items[0].x, canvas.items[0].y), (50.0, 25.0));
+        assert_eq!((canvas.items[1].x, canvas.items[1].y), (200.0, 0.0));
+        assert_eq!((canvas.items[4].x, canvas.items[4].y), (850.0, 25.0));
+    }
+
+    #[test]
     fn view_settings_capture_apply_roundtrip() {
         let mut app_state = AppState::new();
         app_state.selected_colormap = ColormapName::Turbo;

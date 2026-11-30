@@ -120,6 +120,21 @@ evaluates the objective — **no Python or Optuna at runtime**.
 ## Available Widgets
 
 All widgets can be freely arranged on the dashboard canvas via drag-and-drop.
+Start a left drag on empty canvas space outside groups to select widgets.
+Right-click the canvas or a selected widget's title bar and choose **Group
+Widgets**, or press **Ctrl+G**. Drag the tinted space inside a group to move it,
+or drag a widget's title bar to reposition that widget. The group name appears
+in the upper-left corner. Right-click the name or the tinted space to open
+**Rename Group** or **Background Color**. The color picker applies changes
+immediately and can reset the group to its default sand color. To edit
+membership, click the group's name or tinted space, then **Shift-click** the
+title bars of the widgets to add or detach. Right-click the selection and
+choose **Add to Group** or **Remove from Group**. You can also range-select
+one group and ungrouped widgets to add them together. A group keeps its name
+and color while it has at least one widget. Click the tinted space to select
+the group, then press **Ctrl+Shift+G** or choose **Ungroup Widgets** to dissolve
+it. Scroll over the canvas background to zoom around the pointer. Use a
+right or middle drag on empty canvas space to pan.
 
 ### Optimization results
 

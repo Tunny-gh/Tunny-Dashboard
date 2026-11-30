@@ -102,3 +102,4 @@ order:
 | 0028 | [Compare Pareto fronts by study](0028-compare-pareto-fronts-by-study.md) | Accepted | 2026-11-27 |
 | 0029 | [Share CI dependency caches through main](0029-share-ci-dependency-caches-through-main.md) | Proposed | 2026-11-30 |
 | 0030 | [Place plot legends using rendered series](0030-place-plot-legends-using-rendered-series.md) | Accepted | 2026-11-30 |
+| 0031 | [Store canvas groups as flat sets of widget IDs](0031-store-canvas-groups-as-flat-sets.md) | Accepted | 2026-11-30 |

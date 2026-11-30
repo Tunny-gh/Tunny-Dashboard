@@ -13,12 +13,25 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Added
 
+- Drag across empty canvas space to select widgets, then group them with
+  **Group Widgets** or **Ctrl+G**. Drag the tinted space inside a group to move
+  all its widgets, or drag a widget's title bar to reposition it independently.
+  Groups show their names in the upper-left corner over a translucent
+  background. Use **Rename Group** or **Background Color** in the context menu
+  to customize a group. Select one group and the widgets, then choose **Add to
+  Group** or **Remove from Group**. Groups keep their names and colors while
+  they have members. Selection borders fade outward, using pastel group colors
+  and the blue widget accent. Use **Ctrl+Shift+G** or **Ungroup Widgets** to
+  dissolve a group.
+  Sessions save group names, colors, and membership.
 - **Pareto Scatter 2D** and **Pareto Scatter 3D** overlay Study Pareto fronts
   using the **Compare** palette when the selected Studies have matching
   objectives and optimization directions.
 
 ### Changed
 
+- Pan the canvas by dragging empty space with the right or middle mouse button.
+- Scroll over the canvas background to zoom around the pointer.
 - **Compare** lists only Studies with the same objective names and optimization
   directions as the current Study, regardless of objective order.
 - Selecting a Study in an open Optuna Journal reads its indexed records, reducing
