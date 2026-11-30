@@ -147,11 +147,14 @@ CI is defined in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Command
 
 ### Run Tests
 
-**CI** (see the `build-test` job; runs on Windows/macOS with the `ci-test` profile):
+**CI** runs the `build-test` job on Windows with the `ci-test` profile.
 
 ```bash
-cargo test --workspace --locked --profile ci-test
+cargo test --workspace --locked --profile ci-test --timings
 ```
+
+The `cargo-timings-windows` artifact shows the time spent compiling each build
+unit. Pull requests can restore Cargo caches saved by CI runs on `main`.
 
 Local only (quicker feedback, uses the default dev profile):
 
