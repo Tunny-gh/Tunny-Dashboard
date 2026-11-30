@@ -1,5 +1,4 @@
-// Zed タスク定義。コマンドパレット → "task: spawn" から起動できる。
-// cwd は既定でワークツリー直下 ($ZED_WORKTREE_ROOT)。
+// Run these tasks with "task: spawn" from the command palette.
 [
   {
     "label": "Run TunnyDashboard",
@@ -11,54 +10,9 @@
     "reveal": "always"
   },
   {
-    // 多目的 Study を含むサンプルログを読み込んで起動する（収束指標の確認用）。
-    "label": "Run TunnyDashboard (sample log)",
+    "label": "Build TunnyDashboard (release)",
     "command": "cargo",
-    "args": [
-      "run",
-      "-p",
-      "tunny-dashboard",
-      "--",
-      "-i",
-      "$ZED_WORKTREE_ROOT/crates/desktop/tests/fixtures/test.log"
-    ],
-    "env": { "RUST_LOG": "debug", "RUST_BACKTRACE": "1" },
-    "use_new_terminal": false,
-    "allow_concurrent_runs": false,
-    "reveal": "always"
-  },
-  {
-    "label": "Test (workspace)",
-    "command": "cargo",
-    "args": ["test", "--workspace"],
-    "reveal": "always"
-  },
-  {
-    // CI と同条件（--all-targets でテストコードも対象に含める）。
-    "label": "Clippy (CI gate)",
-    "command": "cargo",
-    "args": [
-      "clippy",
-      "--workspace",
-      "--all-targets",
-      "--locked",
-      "--",
-      "-D",
-      "warnings"
-    ],
-    "reveal": "always"
-  },
-  {
-    "label": "Format check (desktop)",
-    "command": "cargo",
-    "args": [
-      "fmt",
-      "--manifest-path",
-      "crates/desktop/Cargo.toml",
-      "--all",
-      "--",
-      "--check"
-    ],
+    "args": ["build", "--release", "--locked", "-p", "tunny-dashboard"],
     "reveal": "always"
   }
 ]
