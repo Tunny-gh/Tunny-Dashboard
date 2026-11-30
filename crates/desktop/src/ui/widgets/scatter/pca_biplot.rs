@@ -15,6 +15,7 @@ use crate::state::types::StudyView;
 use crate::theme::chart_colors::{COLOR_EMPTY_STATE, COLOR_SCATTER_DOT};
 use crate::theme::color_compute::{key_to_color32, rgba_key};
 use crate::theme::colormap::ColorMap;
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use crate::ui::widgets::common::range_math::finite_value_range;
 use tdashboard_analysis::clustering::PcaResult;
@@ -217,8 +218,7 @@ impl PcaBiplotChart {
             .x_axis_label(&draw.x_label)
             .y_axis_label(&draw.y_label)
             .data_aspect(1.0)
-            .legend(egui_plot::Legend::default())
-            .show(ui, |plot_ui| {
+            .show_with_auto_legend(ui, |plot_ui| {
                 apply_wheel_zoom(plot_ui);
                 for (&key, pts) in &draw.color_groups {
                     let color = key_to_color32(key);

@@ -4,6 +4,7 @@ use crate::theme::chart_colors::{
     COLOR_ICE_LINE, COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO, COLOR_PDP_CI,
     COLOR_PDP_CI_LEGEND, COLOR_PDP_LINE,
 };
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use std::collections::HashMap;
 
@@ -395,8 +396,7 @@ impl PdpChart {
 
         egui_plot::Plot::new("pdp_1d_plot")
             .unified_nav()
-            .legend(egui_plot::Legend::default())
-            .show(ui, |plot_ui| {
+            .show_with_auto_legend(ui, |plot_ui| {
                 apply_wheel_zoom(plot_ui);
                 // Confidence-interval band (drawn as a convex quad per grid interval).
                 // egui_plot::Polygon uses fan triangulation, so a single non-convex

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use crate::ui::widget_states::{
     SurrogateFitComputeRequest, SurrogateMultiFitComputeRequest, SurrogateOptState,
 };
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use crate::ui::widgets::surrogate::MODEL_CHOICES;
 use tdashboard_analysis::surrogate_opt::{SurrogateValidationReport, TrainedSurrogate};
@@ -485,12 +486,11 @@ fn render_oof_plot(ui: &mut egui::Ui, v: &SurrogateValidationReport, id_salt: &s
         .height(plot_h)
         .data_aspect(1.0)
         .x_axis_label("Actual")
-        .y_axis_label("Predicted (out-of-fold)")
-        .legend(egui_plot::Legend::default());
+        .y_axis_label("Predicted (out-of-fold)");
     if reset {
         plot = plot.reset();
     }
-    plot.show(ui, |plot_ui| {
+    plot.show_with_auto_legend(ui, |plot_ui| {
         apply_wheel_zoom(plot_ui);
         // Non-front points (blue) in the back.
         plot_ui.points(

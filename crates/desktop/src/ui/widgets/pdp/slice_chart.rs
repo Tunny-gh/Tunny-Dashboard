@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::io::artifacts::ArtifactEntry;
 use crate::state::types::{Direction, StudyView};
 use crate::theme::chart_colors::{COLOR_NON_PARETO, COLOR_PARETO};
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use crate::ui::widgets::common::range_math::value_range;
 use crate::ui::widgets::trial_detail_modal::{
@@ -115,9 +116,7 @@ impl SliceChart {
         let hit_candidates =
             compute_hit_candidates(view, param_name, obj_names, obj_idx, log_scale);
 
-        let mut plot = egui_plot::Plot::new("slice_chart_plot")
-            .unified_nav()
-            .legend(egui_plot::Legend::default());
+        let mut plot = egui_plot::Plot::new("slice_chart_plot").unified_nav();
         if log_scale {
             plot = crate::ui::widgets::common::log_scale::apply_log_y_axis(plot, ui);
         }
@@ -125,7 +124,7 @@ impl SliceChart {
         let mut clicked_detail: Option<(u32, usize)> = None;
         // The point currently under the mouse hover (trial_id, row index). Used for tooltip display.
         let mut hovered_detail: Option<(u32, usize)> = None;
-        plot.show(ui, |plot_ui| {
+        plot.show_with_auto_legend(ui, |plot_ui| {
             apply_wheel_zoom(plot_ui);
             // Detects the target of a point click/hover.
             (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, &hit_candidates);

@@ -5,6 +5,7 @@ use crate::state::types::{Direction, StudyView};
 use crate::theme::chart_colors::{
     COLOR_INFEASIBLE, COLOR_OPT_PRUNED, COLOR_OPT_RUNNING, COLOR_OPT_TRIAL,
 };
+use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use crate::ui::widgets::trial_detail_modal::{
     push_feasible_row, resolve_click_hover, show_hover_tooltip, TrialDetailModal, TrialDetailTarget,
@@ -209,9 +210,7 @@ impl OptimizationHistoryChart {
         // tooltip display.
         let mut hovered_detail: Option<(u32, usize)> = None;
 
-        let mut plot = egui_plot::Plot::new("optimization_history_plot")
-            .unified_nav()
-            .legend(egui_plot::Legend::default());
+        let mut plot = egui_plot::Plot::new("optimization_history_plot").unified_nav();
 
         // Since values are drawn with a log10 transform under log scale, the Y-axis
         // labels show the original pre-transform values (restored via 10^mark).
@@ -219,7 +218,7 @@ impl OptimizationHistoryChart {
             plot = crate::ui::widgets::common::log_scale::apply_log_y_axis(plot, ui);
         }
 
-        plot.show(ui, |plot_ui| {
+        plot.show_with_auto_legend(ui, |plot_ui| {
             apply_wheel_zoom(plot_ui);
             // Detect click/hover targets (base Study trials only).
             (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, base_hit_points);
