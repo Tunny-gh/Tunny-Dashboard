@@ -640,6 +640,14 @@ impl TunnyApp {
         }
     }
 
+    pub(crate) fn selected_trial_ids(&self) -> crate::state::filter::TrialFilter<'_> {
+        let canvas = &self.layout.canvas;
+        canvas
+            .selected_trial_scope()
+            .and_then(|member| canvas.trial_selection(member))
+            .and_then(|selection| selection.filter())
+    }
+
     pub fn apply_toolbar_actions(&mut self, actions: Vec<ToolbarAction>) {
         for action in actions {
             match action {
@@ -661,6 +669,12 @@ impl TunnyApp {
                     self.load_error = None;
                 }
                 ToolbarAction::ExportCsv(target) => {
+                    let selected = self.selected_trial_ids();
+                    if target == crate::io::export::ExportTarget::SelectedOnly
+                        && selected.is_none_or(std::collections::HashSet::is_empty)
+                    {
+                        continue;
+                    }
                     if let Some(ctx) = &self.app_state.current_study {
                         // The save dialog (rfd) runs first on the UI thread to pin down
                         // the path.
@@ -671,7 +685,7 @@ impl TunnyApp {
                             // so the UI doesn't freeze even for huge Studies).
                             let row_indices = crate::io::export::select_row_indices_for_export(
                                 &ctx.view,
-                                &self.app_state.selected_indices,
+                                selected,
                                 ctx.pareto_indices(),
                                 &target,
                             );
@@ -728,6 +742,10 @@ impl TunnyApp {
                             self.layout = session.layout;
                             self.canvas_widgets = session.widgets;
                             session.view.apply(&mut self.app_state);
+                            self.widget_states.maximized_item = None;
+                            if let Some(study) = &self.app_state.current_study {
+                                self.layout.canvas.refresh_trial_selections(&study.view);
+                            }
                         }
                         Err(e) => self.load_error = Some(e),
                     }
@@ -872,7 +890,12 @@ impl eframe::App for TunnyApp {
         }
         for (&owner, widgets) in &mut self.canvas_widgets {
             if let Some(request) = widgets.artifact_animation.take_export() {
-                let scale = if self.widget_states.maximized_animation_owner == Some(owner) {
+                let scale = if self
+                    .widget_states
+                    .maximized_item
+                    .as_ref()
+                    .is_some_and(|(_, id)| *id == owner)
+                {
                     1.0
                 } else {
                     self.layout.canvas.zoom
@@ -937,10 +960,22 @@ impl TunnyApp {
         }
     }
     fn invalidate_canvas_input(&mut self, previous: Option<tdashboard_study::AcquiredStamp>) {
-        if previous != self.app_state.journal_display {
-            for widgets in self.canvas_widgets.values_mut() {
-                widgets.invalidate_analysis_input();
+        let current = self.app_state.journal_display;
+        if previous == current {
+            return;
+        }
+        if let (Some(previous), Some(current)) = (previous, current) {
+            if previous.input.study != current.input.study {
+                self.layout.canvas.clear_trial_selections();
             }
+        }
+        if !self.app_state.study_streaming && self.pending_reload.is_none() {
+            if let Some(study) = &self.app_state.current_study {
+                self.layout.canvas.refresh_trial_selections(&study.view);
+            }
+        }
+        for widgets in self.canvas_widgets.values_mut() {
+            widgets.invalidate_analysis_input();
         }
     }
     fn retain_analysis_interests(&mut self) {
@@ -967,7 +1002,7 @@ impl TunnyApp {
                 self.widget_states
                     .maximized_item
                     .iter()
-                    .map(|item| (item, &self.widget_states)),
+                    .map(|(item, _)| (item, &self.widget_states)),
             );
         for (panel, widgets) in live {
             consumers.insert(widgets.analysis_consumer);

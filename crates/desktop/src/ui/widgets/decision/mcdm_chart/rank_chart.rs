@@ -5,7 +5,7 @@ use crate::theme::chart_colors::{
 };
 
 use super::controls::McdmControls;
-use super::ranking::enumerate_ranked;
+use super::ranking::{enumerate_ranked, selected_ranks};
 
 /// UI state for the MCDM ranking bar chart.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -25,6 +25,7 @@ impl McdmRankChart {
         view: &StudyView,
         obj_names: &[String],
         result: Option<&McdmResult>,
+        filter: crate::state::filter::TrialFilter<'_>,
     ) {
         if !self.controls.show_controls(ui, obj_names, "mcdm_rank") {
             return;
@@ -53,8 +54,14 @@ impl McdmRankChart {
         let value_text_width = 60.0_f32;
 
         if let McdmResult::PrometheeI(r) = result {
-            let top_n = self.controls.top_n.value().min(r.ranked_indices_i.len());
-            if top_n == 0 {
+            let entries: Vec<_> = selected_ranks(
+                &r.ranked_indices_i,
+                &view.trial_ids,
+                filter,
+                self.controls.top_n.value(),
+            )
+            .collect();
+            if entries.is_empty() {
                 ui.label("No data");
                 return;
             }
@@ -66,8 +73,8 @@ impl McdmRankChart {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let available_width = ui.available_width() - label_width - value_text_width - 8.0;
                 let bar_max_width = (available_width / 2.0).max(25.0);
-                for rank in 0..top_n {
-                    let idx = r.ranked_indices_i[rank] as usize;
+                for (_, row) in entries {
+                    let idx = row as usize;
                     let trial_number = view.df.get_trial_number(idx).unwrap_or(idx as u32);
                     // Access defensively via index, same as the neighboring incomparable_counts.
                     let phi_plus = r.phi_plus.get(idx).copied().unwrap_or(0.0);
@@ -144,8 +151,14 @@ impl McdmRankChart {
         }
 
         if let McdmResult::PrometheeII(r) = result {
-            let top_n = self.controls.top_n.value().min(r.ranked_indices_ii.len());
-            if top_n == 0 {
+            let entries: Vec<_> = selected_ranks(
+                &r.ranked_indices_ii,
+                &view.trial_ids,
+                filter,
+                self.controls.top_n.value(),
+            )
+            .collect();
+            if entries.is_empty() {
                 ui.label("No data");
                 return;
             }
@@ -153,8 +166,8 @@ impl McdmRankChart {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let available_width = ui.available_width() - label_width - value_text_width - 8.0;
                 let bar_max_width = available_width.max(50.0);
-                for rank in 0..top_n {
-                    let idx = r.ranked_indices_ii[rank] as usize;
+                for (_, row) in entries {
+                    let idx = row as usize;
                     let trial_number = view.df.get_trial_number(idx).unwrap_or(idx as u32);
                     let phi_net = r.phi_net.get(idx).copied().unwrap_or(0.0);
                     let bar_w = if max_abs > 0.0 {
@@ -197,7 +210,7 @@ impl McdmRankChart {
             return;
         }
 
-        let entries = enumerate_ranked(result, self.controls.top_n.value());
+        let entries = enumerate_ranked(result, self.controls.top_n.value(), view, filter);
         if entries.is_empty() {
             ui.label("No data");
             return;

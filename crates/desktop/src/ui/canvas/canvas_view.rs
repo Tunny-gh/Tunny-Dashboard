@@ -181,16 +181,24 @@ pub fn show_canvas_view(
     let mut actions: Vec<CanvasAction> = Vec::new();
     let mut item_menu = None;
 
-    for item in &layout.canvas.items {
+    for index in 0..layout.canvas.items.len() {
+        let item = &layout.canvas.items[index];
+        let (id, item_rect, content) = (item.id, item.rect(), item.content.clone());
+        let widget_selected = layout.canvas.is_widget_selected(id);
+        let selected = layout.canvas.is_selected(id);
+        let selection = layout
+            .canvas
+            .trial_selection_mut(id)
+            .expect("Canvas item exists");
         // Per-item dedicated WidgetStates (independent UI state).
-        let iw = item_widgets.entry(item.id).or_default();
+        let iw = item_widgets.entry(id).or_default();
         // Capture requests are consumed globally (by the screenshot handling), so
         // receive it inside the closure and propagate it to the global side after show.
         let mut item_capture: Option<(PanelItem, egui::Rect, CaptureDest)> = None;
 
-        let ir = egui::Area::new(egui::Id::new("canvas_item").with(item.id))
+        let ir = egui::Area::new(egui::Id::new("canvas_item").with(id))
             .order(egui::Order::Middle)
-            .fixed_pos(egui::pos2(item.x, item.y))
+            .fixed_pos(item_rect.min)
             // Disable clamping to the screen rect (allow placement anywhere on
             // the infinite canvas). If constrain were true, items whose world
             // coordinates (before the layer transform) fall outside the screen
@@ -198,8 +206,6 @@ pub fn show_canvas_view(
             // certain range.
             .constrain(false)
             .show(ui.ctx(), |ui| {
-                // The item's frame (world coordinates). fixed_pos makes the layer origin (item.x, item.y).
-                let item_rect = item.rect();
                 // Clip to the intersection of the frame and the viewport. This
                 // keeps internal content (chart/toolbar) from being drawn
                 // outside the frame.
@@ -218,7 +224,7 @@ pub fn show_canvas_view(
                         .layout(egui::Layout::top_down(egui::Align::LEFT)),
                 );
 
-                let csv_available = match &item.content {
+                let csv_available = match &content {
                     PanelItem::Chart(chart_id) => {
                         crate::io::csv_export::has_csv_data(chart_id, app_state, iw)
                     }
@@ -228,10 +234,10 @@ pub fn show_canvas_view(
                 };
                 let (bar, tb_action) = show_canvas_item_toolbar(
                     &mut content_ui,
-                    item.id,
-                    &item.content,
-                    item.content.label(),
-                    item.content.subtitle(),
+                    id,
+                    &content,
+                    content.label(),
+                    content.subtitle(),
                     csv_available,
                 );
                 ui.painter().rect_stroke(
@@ -241,28 +247,26 @@ pub fn show_canvas_view(
                     egui::StrokeKind::Inside,
                 );
                 if bar.clicked_by(egui::PointerButton::Primary) && shift {
-                    actions.push(CanvasAction::ToggleSelection(item.id));
+                    actions.push(CanvasAction::ToggleSelection(id));
                 } else if bar.clicked_by(egui::PointerButton::Primary)
                     || bar.drag_started_by(egui::PointerButton::Primary)
-                    || (bar.secondary_clicked() && !layout.canvas.is_selected(item.id))
+                    || (bar.secondary_clicked() && !selected)
                 {
-                    actions.push(CanvasAction::Select(item.id));
+                    actions.push(CanvasAction::Select(id));
                 }
 
                 // Same order as grid: handle_toolbar_action (registers capture requests) → draw body.
                 let had_no_capture = iw.capture.pending_capture.is_none();
                 let ctx = content_ui.ctx().clone();
-                handle_toolbar_action(&ctx, &tb_action, iw, app_state, tx);
-                iw.analysis_consumer = item
-                    .id
-                    .checked_add(1)
-                    .expect("Canvas consumer ID exhausted");
+                handle_toolbar_action(&ctx, &tb_action, iw, app_state, selection, tx);
+                iw.analysis_consumer = id.checked_add(1).expect("Canvas consumer ID exhausted");
                 let body_rect = render_panel_item_body(
                     &mut content_ui,
                     app_state,
                     iw,
-                    &item.content,
-                    item.id,
+                    &content,
+                    id,
+                    selection,
                     tx,
                 );
                 // If a capture request was newly raised, record the screen-coordinate
@@ -282,7 +286,7 @@ pub fn show_canvas_view(
                     item_rect.max - egui::vec2(RESIZE_HANDLE, RESIZE_HANDLE),
                     egui::vec2(RESIZE_HANDLE, RESIZE_HANDLE),
                 );
-                let handle_id = egui::Id::new("canvas_resize").with(item.id);
+                let handle_id = egui::Id::new("canvas_resize").with(id);
                 let rh = ui.interact(handle_rect, handle_id, egui::Sense::click_and_drag());
                 let active = rh.hovered() || rh.dragged();
                 if active {
@@ -328,7 +332,7 @@ pub fn show_canvas_view(
                         egui::Stroke::new(1.5, grip_color),
                     );
                 }
-                if draw_selection && layout.canvas.is_widget_selected(item.id) {
+                if draw_selection && widget_selected {
                     // Keep the outline on the widget's layer so it shares the widget's stacking order.
                     let mut painter = ui.painter().clone();
                     painter.set_clip_rect(viewport);
@@ -347,19 +351,19 @@ pub fn show_canvas_view(
                     egui::Vec2::ZERO
                 };
                 if move_delta != egui::Vec2::ZERO {
-                    actions.push(CanvasAction::Move(item.id, move_delta));
+                    actions.push(CanvasAction::Move(id, move_delta));
                 }
                 if let Some((w, h)) = resize_to {
-                    actions.push(CanvasAction::Resize(item.id, w, h));
+                    actions.push(CanvasAction::Resize(id, w, h));
                 }
                 if matches!(tb_action, CellToolbarAction::Close) {
-                    actions.push(CanvasAction::Remove(item.id));
+                    actions.push(CanvasAction::Remove(id));
                 }
                 if let CellToolbarAction::Maximize(target) = &tb_action {
-                    actions.push(CanvasAction::Maximize(target.clone(), item.id));
+                    actions.push(CanvasAction::Maximize(target.clone(), id));
                 }
                 if bar.secondary_clicked() || (item_menu.is_none() && bar.context_menu_opened()) {
-                    item_menu = Some((item.id, bar));
+                    item_menu = Some((id, bar));
                 }
             });
 
@@ -412,12 +416,7 @@ pub fn show_canvas_view(
             }
             CanvasAction::Remove(id) => layout.canvas.remove(id),
             CanvasAction::Maximize(target, owner) => {
-                widgets.maximized_animation_owner = matches!(
-                    target,
-                    PanelItem::Chart(crate::state::layout_state::ChartId::ArtifactAnimation)
-                )
-                .then_some(owner);
-                widgets.maximized_item = Some(target);
+                widgets.maximized_item = Some((target, owner));
             }
         }
     }

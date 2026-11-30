@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use super::{app_state::StudyView, filter::TrialSelection};
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ChartId {
     ParetoScatter2D,
@@ -248,6 +250,8 @@ pub struct CanvasItem {
     /// Size in world coordinates
     pub w: f32,
     pub h: f32,
+    #[serde(default, skip_serializing_if = "TrialSelection::has_no_filters")]
+    pub(crate) trial_selection: TrialSelection,
 }
 
 impl CanvasItem {
@@ -289,6 +293,8 @@ pub(crate) struct CanvasGroup {
     pub members: BTreeSet<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "TrialSelection::has_no_filters")]
+    trial_selection: TrialSelection,
 }
 
 #[derive(Debug, Clone)]
@@ -333,6 +339,7 @@ impl CanvasLayout {
             y,
             w,
             h,
+            trial_selection: TrialSelection::default(),
         });
         id
     }
@@ -356,6 +363,70 @@ impl CanvasLayout {
         self.groups
             .iter()
             .find(|group| group.members.contains(&member))
+    }
+
+    pub(crate) fn trial_selection(&self, member: u64) -> Option<&TrialSelection> {
+        if let Some(group) = self.group_for(member) {
+            return Some(&group.trial_selection);
+        }
+        self.items
+            .iter()
+            .find(|item| item.id == member)
+            .map(|item| &item.trial_selection)
+    }
+
+    pub(crate) fn trial_selection_mut(&mut self, member: u64) -> Option<&mut TrialSelection> {
+        if let Some(group) = self
+            .groups
+            .iter_mut()
+            .find(|group| group.members.contains(&member))
+        {
+            return Some(&mut group.trial_selection);
+        }
+        self.items
+            .iter_mut()
+            .find(|item| item.id == member)
+            .map(|item| &mut item.trial_selection)
+    }
+
+    pub(crate) fn selected_trial_scope(&self) -> Option<u64> {
+        let mut scopes = self
+            .selected_widgets
+            .union(&self.selected_group_members)
+            .map(|&member| {
+                self.group_for(member)
+                    .and_then(|group| group.members.first().copied())
+                    .unwrap_or(member)
+            });
+        let first = scopes.next()?;
+        scopes.all(|scope| scope == first).then_some(first)
+    }
+
+    fn trial_selections_mut(&mut self) -> impl Iterator<Item = &mut TrialSelection> {
+        self.groups
+            .iter_mut()
+            .map(|group| &mut group.trial_selection)
+            .chain(self.items.iter_mut().map(|item| &mut item.trial_selection))
+    }
+
+    pub(crate) fn clear_trial_selections(&mut self) {
+        for selection in self.trial_selections_mut() {
+            *selection = TrialSelection::default();
+        }
+    }
+
+    pub(crate) fn refresh_trial_selections(&mut self, view: &StudyView) {
+        let live = if self.trial_selections_mut().any(|selection| {
+            selection.filter().is_some_and(|ids| !ids.is_empty())
+                || selection.highlighted_trial.is_some()
+        }) {
+            view.trial_ids.iter().copied().collect()
+        } else {
+            Default::default()
+        };
+        for selection in self.trial_selections_mut() {
+            selection.refresh(view, &live);
+        }
     }
 
     pub(crate) fn rename_group(&mut self, member: u64, name: &str) {
@@ -502,6 +573,9 @@ impl CanvasLayout {
         };
         let additions: Vec<_> = self.ungrouped_selection().collect();
         for id in additions {
+            if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+                item.trial_selection = TrialSelection::default();
+            }
             self.groups[index].members.insert(id);
             self.selected_widgets.remove(&id);
             self.selected_group_members.insert(id);
@@ -536,25 +610,39 @@ impl CanvasLayout {
         if self.can_group_widgets(&selection) {
             let first_group = self
                 .groups
-                .iter()
+                .iter_mut()
                 .find(|group| !group.members.is_disjoint(&selection));
-            let color = first_group.and_then(|group| group.color);
-            let name = first_group
-                .map(|group| group.name.clone())
-                .unwrap_or_else(|| {
+            let (name, color, trial_selection) = match first_group {
+                Some(group) => (
+                    group.name.clone(),
+                    group.color,
+                    std::mem::take(&mut group.trial_selection),
+                ),
+                None => (
                     (1..)
                         .map(|number| format!("Group {number}"))
                         .find(|name| self.groups.iter().all(|group| group.name != *name))
-                        .expect("An unused group name exists")
-                });
+                        .expect("An unused group name exists"),
+                    None,
+                    TrialSelection::default(),
+                ),
+            };
             self.groups
                 .retain(|group| group.members.is_disjoint(&selection));
+            for item in self
+                .items
+                .iter_mut()
+                .filter(|item| selection.contains(&item.id))
+            {
+                item.trial_selection = TrialSelection::default();
+            }
             self.selected_widgets.clear();
             self.selected_group_members.clone_from(&selection);
             self.groups.push(CanvasGroup {
                 name,
                 members: selection,
                 color,
+                trial_selection,
             });
         }
     }

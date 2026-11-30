@@ -723,6 +723,7 @@ fn contour_preparation_rejects_degenerate_bounds_but_preserves_collinear_masked_
         value: "f0".into(),
         feasible_only: false,
         n_grid: 5,
+        selected_trials: None,
     };
     let p = session
         .prepare_for(

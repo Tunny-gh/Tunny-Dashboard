@@ -121,7 +121,7 @@ fn rank_chart_text(
                 )),
                 ..Default::default()
             },
-            |ui| chart.show(ui, view, &["Objective".into()], Some(result)),
+            |ui| chart.show(ui, view, &["Objective".into()], Some(result), None),
         );
         text.clear();
         for shape in output.shapes {

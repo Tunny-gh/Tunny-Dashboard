@@ -120,6 +120,9 @@ impl ScatterMatrix {
     ) {
         let trial_count = view.row_count();
         if trial_count == 0 {
+            self.downsample_cache = None;
+            self.downsample_cache_key = None;
+            self.stats_cache = None;
             ui.centered_and_justified(|ui| {
                 ui.label(egui::RichText::new("No trial data.").weak());
             });

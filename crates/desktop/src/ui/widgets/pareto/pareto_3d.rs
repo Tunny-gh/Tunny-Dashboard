@@ -1,10 +1,8 @@
-use std::collections::HashSet;
-
 use crate::state::app_state::AppState;
+use crate::state::filter::includes_trial;
 use crate::theme::chart_colors::{
     COLOR_HIGHLIGHT_PT, COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO,
 };
-use crate::theme::color_compute::point_alpha_in_set;
 use crate::theme::TOOLBAR_BTN_FG;
 use crate::ui::widgets::pareto_2d::classify_rows;
 use crate::ui::widgets::range_math::{expand_degenerate, value_range};
@@ -71,7 +69,12 @@ pub fn determine_point_color_3d(rank: u32, alpha: u8) -> (egui::Color32, f32) {
 }
 
 impl Pareto3dChart {
-    pub fn show(&mut self, ui: &mut egui::Ui, app_state: &mut AppState) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        app_state: &mut AppState,
+        selection: &crate::state::filter::TrialSelection,
+    ) {
         let Some(ctx) = &app_state.current_study else {
             ui.centered_and_justified(|ui| {
                 ui.label("Select a study");
@@ -161,7 +164,7 @@ impl Pareto3dChart {
 
         draw_3d_axes(&painter, &project, axes, ranges);
 
-        let highlighted = app_state.highlighted_trial;
+        let highlighted = selection.highlighted_trial;
         let feas = view.feasibility();
 
         let capacity = comparison.as_ref().map_or(trial_count, |comparison| {
@@ -198,7 +201,7 @@ impl Pareto3dChart {
             }
         } else {
             let mut infeasible_draw_calls = Vec::new();
-            let selected_set: HashSet<u32> = app_state.selected_indices.iter().copied().collect();
+            let filter = selection.filter();
             for r in classify_rows(view) {
                 let i = r.row;
                 let xv = x_col.and_then(|c| c.get(i)).copied().unwrap_or(0.0);
@@ -215,13 +218,17 @@ impl Pareto3dChart {
                         infeasible_draw_calls.push(DepthPoint {
                             pos: screen_pos,
                             depth,
-                            color: if r.feasible
-                                == tdashboard_analysis::dataframe::FeasibilityState::Unverified
-                            {
-                                crate::theme::chart_colors::COLOR_UNVERIFIED()
-                            } else {
-                                COLOR_INFEASIBLE()
-                            },
+                            color: crate::theme::color_compute::trial_point_color(
+                                filter,
+                                trial_id,
+                                if r.feasible
+                                    == tdashboard_analysis::dataframe::FeasibilityState::Unverified
+                                {
+                                    crate::theme::chart_colors::COLOR_UNVERIFIED()
+                                } else {
+                                    COLOR_INFEASIBLE()
+                                },
+                            ),
                             radius: 3.0,
                         });
                         candidates.push((trial_id, i, screen_pos));
@@ -236,7 +243,11 @@ impl Pareto3dChart {
                     continue;
                 }
 
-                let alpha = point_alpha_in_set(trial_id, &selected_set);
+                let alpha = if includes_trial(filter, trial_id) {
+                    255
+                } else {
+                    50
+                };
                 let (color, radius) = determine_point_color_3d(r.rank, alpha);
                 draw_calls.push(DepthPoint {
                     pos: screen_pos,
@@ -303,7 +314,7 @@ mod tests {
     #[test]
     fn displayed_input_ranges_follow_provenance() {
         crate::ui::widgets::scatter_3d::range_input_tests::check(|widgets, ui, app| {
-            widgets.pareto_3d.show(ui, app);
+            widgets.pareto_3d.show(ui, app, &Default::default());
             widgets.pareto_3d.range_computations
         });
     }

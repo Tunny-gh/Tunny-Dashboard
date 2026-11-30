@@ -38,10 +38,7 @@ pub(super) struct ReloadRestore {
     comparison_study_ids: Vec<u32>,
     comparison_mode: bool,
     comparison_base_study: Option<u32>,
-    selected_indices: Vec<u32>,
     pinned_trials: Vec<u32>,
-    highlighted_trial: Option<u32>,
-    filter_ranges: HashMap<String, (f64, f64)>,
     hv_ref_point_override: Option<Vec<f64>>,
     /// Set once the post-scan study re-selection has been dispatched, so a
     /// later scan result (e.g. the user opening another file mid-reload)
@@ -63,10 +60,7 @@ impl ReloadRestore {
                 .collect(),
             comparison_mode: app_state.comparison_mode,
             comparison_base_study: app_state.comparison_base_study,
-            selected_indices: app_state.selected_indices.clone(),
             pinned_trials: app_state.pinned_trials.clone(),
-            highlighted_trial: app_state.highlighted_trial,
-            filter_ranges: app_state.filter_ranges.clone(),
             hv_ref_point_override: app_state.hv_ref_point_override.clone(),
             reselect_dispatched: false,
         })
@@ -74,35 +68,20 @@ impl ReloadRestore {
 
     /// Re-applies the captured state to the freshly reloaded study, dropping
     /// anything that refers to a trial the storage no longer has.
-    ///
-    /// When a filter is active, the selection is recomputed from the filter
-    /// instead of being restored verbatim: `set_filter` is the only writer of
-    /// `filter_ranges` and it always derives the selection from it, so a
-    /// non-empty map means the selection *was* the filter result — and trials
-    /// added since the last read should fall inside it too.
     fn apply(self, app_state: &mut AppState) -> Vec<u32> {
         let live: HashSet<u32> = app_state
             .current_study
             .as_ref()
             .map(|study| study.view.trial_ids.iter().copied().collect())
             .unwrap_or_default();
-        let keep = |ids: Vec<u32>| -> Vec<u32> {
-            ids.into_iter().filter(|id| live.contains(id)).collect()
-        };
-
-        app_state.pinned_trials = keep(self.pinned_trials);
-        app_state.highlighted_trial = self.highlighted_trial.filter(|id| live.contains(id));
+        app_state.pinned_trials = self
+            .pinned_trials
+            .into_iter()
+            .filter(|id| live.contains(id))
+            .collect();
         app_state.hv_ref_point_override = self.hv_ref_point_override;
         app_state.comparison_mode = self.comparison_mode;
         app_state.comparison_base_study = self.comparison_base_study;
-
-        let had_filter = !self.filter_ranges.is_empty();
-        app_state.filter_ranges = self.filter_ranges;
-        if had_filter {
-            app_state.apply_filters();
-        } else {
-            app_state.selected_indices = keep(self.selected_indices);
-        }
 
         self.comparison_study_ids
     }
@@ -175,6 +154,7 @@ impl TunnyApp {
             }
             self.pending_reload = None;
             self.app_state.current_study = None;
+            self.layout.canvas.clear_trial_selections();
             self.app_state.clear();
             self.app_state.reset_comparison_session();
             let previous = self.app_state.journal_display.take();
@@ -206,6 +186,9 @@ impl TunnyApp {
             return;
         };
         let comparison_study_ids = restore.apply(&mut self.app_state);
+        if let Some(study) = &self.app_state.current_study {
+            self.layout.canvas.refresh_trial_selections(&study.view);
+        }
         // This storage-scoped field survives study activation. Use the current
         // choice, including a manual folder selected while reload was in flight.
         if let Some(artifacts_dir) = self.app_state.artifacts_dir.clone() {
@@ -304,9 +287,7 @@ mod tests {
     #[test]
     fn apply_drops_state_pointing_at_trials_that_disappeared() {
         let mut before = state_with_trials(&[10, 11, 12]);
-        before.selected_indices = vec![10, 12];
         before.pinned_trials = vec![11, 12];
-        before.highlighted_trial = Some(12);
         before.artifacts_dir = Some("/artifacts".into());
         let restore = ReloadRestore::capture(&before).unwrap();
 
@@ -315,9 +296,7 @@ mod tests {
         after.artifacts_dir = before.artifacts_dir.clone();
         restore.apply(&mut after);
 
-        assert_eq!(after.selected_indices, vec![10]);
         assert_eq!(after.pinned_trials, vec![11]);
-        assert_eq!(after.highlighted_trial, None);
         assert!(after.artifact_map.is_empty());
         // The artifacts folder survives for the scan after study activation.
         assert_eq!(after.artifacts_dir, Some("/artifacts".into()));
@@ -326,9 +305,7 @@ mod tests {
     #[test]
     fn apply_keeps_state_that_still_resolves() {
         let mut before = state_with_trials(&[10, 11]);
-        before.selected_indices = vec![10, 11];
         before.pinned_trials = vec![10];
-        before.highlighted_trial = Some(11);
         before.hv_ref_point_override = Some(vec![1.0, 2.0]);
         before.comparison_mode = true;
         before.comparison_base_study = Some(1);
@@ -338,9 +315,7 @@ mod tests {
         let mut after = state_with_trials(&[10, 11, 12, 13]);
         restore.apply(&mut after);
 
-        assert_eq!(after.selected_indices, vec![10, 11]);
         assert_eq!(after.pinned_trials, vec![10]);
-        assert_eq!(after.highlighted_trial, Some(11));
         assert_eq!(after.hv_ref_point_override, Some(vec![1.0, 2.0]));
         assert!(after.comparison_mode);
         assert_eq!(after.comparison_base_study, Some(1));
@@ -372,14 +347,34 @@ mod tests {
         before.artifacts_dir = Some(dir.path().to_path_buf());
         before.artifact_map.insert(10, vec![]);
         before.artifact_map.insert(11, vec![]); // Removed from the source.
-        before.selected_indices = vec![10];
         let mut restore = ReloadRestore::capture(&before).unwrap();
         restore.reselect_dispatched = true;
 
         let mut app = test_app();
-        app.app_state = state_with_trials(&[10, 11, 12]);
+        app.app_state = state_with_trials(&[10, 12]);
         app.app_state.journal_path = before.journal_path;
         app.app_state.artifacts_dir = before.artifacts_dir;
+        let canvas = &mut app.layout.canvas;
+        let first = canvas.add(
+            crate::state::layout_state::PanelItem::TrialTable,
+            0.0,
+            0.0,
+            100.0,
+            100.0,
+        );
+        let peer = canvas.add(
+            crate::state::layout_state::PanelItem::TrialTable,
+            100.0,
+            0.0,
+            100.0,
+            100.0,
+        );
+        canvas.select_item(first);
+        canvas.toggle_item_selection(peer);
+        canvas.group_selection();
+        let selection = canvas.trial_selection_mut(first).unwrap();
+        selection.selected = Some(std::sync::Arc::new(HashSet::from([10, 11])));
+        selection.highlighted_trial = Some(11);
         app.pending_reload = Some(restore);
         app.finish_reload();
 
@@ -394,7 +389,9 @@ mod tests {
         app.tx.send(scanned).unwrap();
         app.poll_messages(&egui::Context::default());
 
-        assert_eq!(app.app_state.selected_indices, vec![10]);
+        let selection = app.layout.canvas.trial_selection(peer).unwrap();
+        assert_eq!(selection.filter().unwrap(), &HashSet::from([10]));
+        assert_eq!(selection.highlighted_trial, None);
         assert_eq!(app.app_state.artifacts_dir.as_deref(), Some(dir.path()));
         assert_eq!(app.app_state.artifact_map[&10].len(), 2);
         assert_eq!(app.app_state.artifact_map[&12].len(), 1);

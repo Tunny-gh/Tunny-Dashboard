@@ -103,7 +103,7 @@ impl PdpChart2DState {
         obj_names: &[String],
         cmap: ColorMap,
         view: &StudyView,
-        selected_indices: &[u32],
+        selected_indices: crate::state::filter::TrialFilter<'_>,
         pinned: &[u32],
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
     ) {

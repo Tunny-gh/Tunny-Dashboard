@@ -75,7 +75,13 @@ fn timeline_journal_projection_and_csv_preserve_intervals_and_missingness() {
                 (9, 7.0, 8.0)
             ]
         );
-        let csv = build_chart_csv(&ChartId::Timeline, &state, &WidgetStates::default()).unwrap();
+        let csv = build_chart_csv(
+            &ChartId::Timeline,
+            &state,
+            &WidgetStates::default(),
+            &Default::default(),
+        )
+        .unwrap();
         let lines: Vec<_> = csv.lines().collect();
         assert_eq!(
             lines[0],
@@ -110,7 +116,13 @@ fn timeline_csv_is_unavailable_when_only_terminal_timestamps_are_missing() {
         &state,
         &WidgetStates::default()
     ));
-    assert!(build_chart_csv(&ChartId::Timeline, &state, &WidgetStates::default()).is_none());
+    assert!(build_chart_csv(
+        &ChartId::Timeline,
+        &state,
+        &WidgetStates::default(),
+        &Default::default()
+    )
+    .is_none());
 }
 
 fn rendered_rects(
@@ -132,7 +144,7 @@ fn rendered_rects(
             },
             |ui| {
                 plot_id = ui.make_persistent_id(egui::Id::new("timeline_plot"));
-                chart.show(ui, Some(extras));
+                chart.show(ui, Some(extras), None);
             },
         ));
         if frame == 1 {
@@ -219,7 +231,13 @@ fn check_dense_render(state: &AppState) {
     );
     assert!(!zoom.is_empty());
     assert!(zoom.iter().any(|r| r.width() > 1.0 && r.height() > 1.0));
-    let csv = build_chart_csv(&ChartId::Timeline, state, &WidgetStates::default()).unwrap();
+    let csv = build_chart_csv(
+        &ChartId::Timeline,
+        state,
+        &WidgetStates::default(),
+        &Default::default(),
+    )
+    .unwrap();
     assert_eq!(csv.lines().count(), 2501);
     for (line, bar) in csv.lines().skip(1).zip(&bars) {
         let fields: Vec<_> = line.split(',').collect();

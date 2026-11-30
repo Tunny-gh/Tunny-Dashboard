@@ -6,6 +6,7 @@ use tdashboard_io::csv::{CsvField, CsvWriter};
 pub(super) fn build_optimization_history_csv(
     app_state: &AppState,
     widgets: &WidgetStates,
+    filter: crate::state::filter::TrialFilter<'_>,
 ) -> Option<String> {
     let study = app_state.current_study.as_ref()?;
     let obj_idx = widgets.opt_history.obj_idx;
@@ -19,25 +20,50 @@ pub(super) fn build_optimization_history_csv(
         Some(Direction::Maximize)
     );
     let mut w = CsvWriter::new();
-    w.header(["trial_index", "objective_value", "best_value"]);
+    let mut header = vec!["trial_number", "objective_value", "best_value"];
+    if filter.is_some() {
+        header.push("selected");
+    }
+    w.header(header);
     let mut best = if is_minimize {
         f64::INFINITY
     } else {
         f64::NEG_INFINITY
     };
-    for (i, &val) in obj_col.iter().enumerate() {
-        if val.is_finite() {
+    let mut rows: Vec<_> = obj_col
+        .iter()
+        .enumerate()
+        .map(|(i, &val)| {
+            (
+                study.view.df.get_trial_number(i).unwrap_or(i as u32),
+                study.view.trial_ids[i],
+                val,
+            )
+        })
+        .collect();
+    rows.sort_unstable_by_key(|&(number, ..)| number);
+    for (number, trial_id, val) in rows {
+        let selected = crate::state::filter::includes_trial(filter, trial_id);
+        if selected && val.is_finite() {
             best = if is_minimize {
                 best.min(val)
             } else {
                 best.max(val)
             };
         }
-        w.row([
-            CsvField::UInt(i as u64),
+        let mut fields = vec![
+            CsvField::UInt(number as u64),
             CsvField::Num(val),
-            CsvField::Num(best),
-        ]);
+            if selected {
+                CsvField::Num(best)
+            } else {
+                CsvField::Empty
+            },
+        ];
+        if filter.is_some() {
+            fields.push(CsvField::Text(if selected { "true" } else { "false" }));
+        }
+        w.row(fields);
     }
     Some(w.finish())
 }

@@ -436,7 +436,7 @@ impl ResponseSurfaceChart {
                 &param_x,
                 &param_y,
                 &objective_name,
-                &[],
+                None,
                 pinned_trials,
             )
         } else {

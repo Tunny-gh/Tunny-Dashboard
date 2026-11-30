@@ -64,7 +64,13 @@ impl ClusterTable {
     }
 
     /// Renders the table
-    pub fn show(&mut self, ui: &mut egui::Ui, app_state: &mut AppState, colormap: &ColorMap) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        app_state: &mut AppState,
+        colormap: &ColorMap,
+        selection: &mut crate::state::filter::TrialSelection,
+    ) {
         let Some(study_ctx) = app_state.current_study.as_ref() else {
             ui.centered_and_justified(|ui| {
                 ui.label("Open a journal file");
@@ -121,7 +127,10 @@ impl ClusterTable {
         self.show_header(ui, cr, &counts);
 
         // Determine the row indices to display (cluster order -> trial order)
-        let visible = visible_indices(&cr.labels, self.show_unclustered);
+        let mut visible = visible_indices(&cr.labels, self.show_unclustered);
+        visible.retain(|&row| {
+            crate::state::filter::includes_trial(selection.filter(), view.trial_ids[row])
+        });
         if visible.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.label(egui::RichText::new("No clustered trials to display.").weak());
@@ -137,7 +146,7 @@ impl ClusterTable {
         let pareto_rank = &view.pareto_rank;
 
         let pinned = app_state.pinned_trials.clone();
-        let highlighted = app_state.highlighted_trial;
+        let highlighted = selection.highlighted_trial;
 
         let n_clusters = cr.n_clusters.max(1);
         let cluster_color = |label: i32| -> egui::Color32 {
@@ -258,7 +267,7 @@ impl ClusterTable {
         });
 
         if let Some(trial_id) = clicked_trial {
-            app_state.set_highlight(trial_id);
+            selection.highlight(ui, trial_id);
         }
         if let Some(trial_id) = pin_toggled {
             let _ = app_state.toggle_pinned_trial(trial_id);

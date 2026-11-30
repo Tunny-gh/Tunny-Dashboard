@@ -35,9 +35,6 @@ pub const SESSION_EXTENSION: &str = "json";
 #[serde(default)]
 pub struct ViewSettings {
     pub selected_colormap: ColormapName,
-    /// column name -> (min, max). Entries for nonexistent columns are
-    /// ignored when the filter is applied.
-    pub filter_ranges: HashMap<String, (f64, f64)>,
     /// Pinned trial IDs. IDs that don't exist in the restored data are
     /// ignored by each widget.
     pub pinned_trials: Vec<u32>,
@@ -52,7 +49,6 @@ impl Default for ViewSettings {
     fn default() -> Self {
         Self {
             selected_colormap: ColormapName::Viridis,
-            filter_ranges: HashMap::new(),
             pinned_trials: Vec::new(),
             hv_ref_point_override: None,
             convergence_indicator: MoIndicator::Hypervolume,
@@ -67,7 +63,6 @@ impl ViewSettings {
     pub fn capture(app_state: &AppState) -> Self {
         Self {
             selected_colormap: app_state.selected_colormap.clone(),
-            filter_ranges: app_state.filter_ranges.clone(),
             pinned_trials: app_state.pinned_trials.clone(),
             hv_ref_point_override: app_state.hv_ref_point_override.clone(),
             convergence_indicator: app_state.convergence_indicator,
@@ -80,7 +75,6 @@ impl ViewSettings {
     /// changed, since that requires recomputation.
     pub fn apply(self, app_state: &mut AppState) {
         app_state.selected_colormap = self.selected_colormap;
-        app_state.filter_ranges = self.filter_ranges;
         app_state.pinned_trials = self.pinned_trials;
         if app_state.hv_ref_point_override != self.hv_ref_point_override {
             app_state.hv_ref_point_override = self.hv_ref_point_override;
@@ -333,7 +327,6 @@ mod tests {
         let mut app_state = AppState::new();
         app_state.selected_colormap = ColormapName::Turbo;
         app_state.pinned_trials = vec![3, 8];
-        app_state.filter_ranges.insert("x".to_string(), (0.5, 2.5));
         app_state.hv_ref_point_override = Some(vec![10.0, 20.0]);
 
         let view = ViewSettings::capture(&app_state);
@@ -342,7 +335,6 @@ mod tests {
 
         assert_eq!(fresh.selected_colormap, ColormapName::Turbo);
         assert_eq!(fresh.pinned_trials, vec![3, 8]);
-        assert_eq!(fresh.filter_ranges.get("x"), Some(&(0.5, 2.5)));
         assert_eq!(fresh.hv_ref_point_override, Some(vec![10.0, 20.0]));
         // The convergence history is invalidated because the HV reference point changed.
         assert!(fresh.convergence_history.is_none());

@@ -63,7 +63,11 @@ impl TunnyApp {
         self.app_state.artifact_map.clear();
         self.app_state.artifacts_dir = self.app_state.explicit_artifact_root.clone();
         self.app_state.all_studies.clear();
-        self.app_state.current_study = None;
+        if self.app_state.current_study.take().is_some() {
+            self.layout.canvas.clear_trial_selections();
+        }
+        let previous = self.app_state.journal_display.take();
+        self.invalidate_canvas_input(previous);
         // Opening a different file (a different URL) changes the study_id space, so
         // discard any comparison session that assumed the same file.
         self.app_state.reset_comparison_session();

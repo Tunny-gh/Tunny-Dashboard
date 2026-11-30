@@ -600,6 +600,7 @@ fn poll_observed_contour(
             value: req.value.clone(),
             feasible_only: req.feasible_only,
             n_grid: req.n_grid,
+            selected_trials: req.selected_trials.clone(),
         },
         move |p| {
             let data = p.data().contour();

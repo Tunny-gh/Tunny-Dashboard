@@ -14,6 +14,7 @@ mod compute;
 mod controls;
 mod rank_chart;
 mod ranking;
+pub(crate) use ranking::selected_ranks;
 mod table;
 #[cfg(test)]
 mod tests;

@@ -53,6 +53,7 @@ impl Default for RankPlot2D {
 struct RankPlotCache {
     key: (usize, usize, usize, usize, u64),
     ranks: Vec<f64>,
+    selection: Option<std::sync::Arc<std::collections::HashSet<u32>>>,
     color_groups: HashMap<[u8; 4], Vec<[f64; 2]>>,
     hit_candidates: Vec<(u32, usize, [f64; 2])>,
 }
@@ -95,6 +96,7 @@ impl RankPlot2D {
         directions: &[Direction],
         cmap: &ColorMap,
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
+        selection: &crate::state::filter::TrialSelection,
     ) {
         if view.row_count() == 0 {
             ui.centered_and_justified(|ui| {
@@ -170,7 +172,10 @@ impl RankPlot2D {
             self.obj_idx,
             cmap_fingerprint(cmap),
         );
-        let cache_valid = self.cache.as_ref().is_some_and(|c| c.key == cache_key);
+        let cache_valid = self
+            .cache
+            .as_ref()
+            .is_some_and(|c| c.key == cache_key && c.selection == selection.selected);
         if !cache_valid {
             let obj_values: Vec<f64> = view
                 .numeric_column(&obj_name)
@@ -188,13 +193,18 @@ impl RankPlot2D {
                 .map(|p| (p.trial_id, p.row, [p.x, p.y]))
                 .collect();
             for p in &points {
-                let color = cmap.interpolate(rank_colormap_input(p.rank));
+                let color = crate::theme::color_compute::trial_point_color(
+                    selection.filter(),
+                    p.trial_id,
+                    cmap.interpolate(rank_colormap_input(p.rank)),
+                );
                 let key = [color.r(), color.g(), color.b(), color.a()];
                 color_groups.entry(key).or_default().push([p.x, p.y]);
             }
 
             self.cache = Some(RankPlotCache {
                 key: cache_key,
+                selection: selection.selected.clone(),
                 ranks,
                 color_groups,
                 hit_candidates,
@@ -232,8 +242,7 @@ impl RankPlot2D {
                 apply_wheel_zoom(plot_ui);
                 (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, hit_candidates);
                 for (key, pts) in color_groups {
-                    let color =
-                        egui::Color32::from_rgba_unmultiplied(key[0], key[1], key[2], key[3]);
+                    let color = crate::theme::color_compute::key_to_color32(*key);
                     plot_ui.points(
                         egui_plot::Points::new("", pts.clone())
                             .color(color)

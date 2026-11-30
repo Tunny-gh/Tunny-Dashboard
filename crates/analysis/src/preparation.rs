@@ -104,6 +104,7 @@ pub enum Preparation {
         value: String,
         feasible_only: bool,
         n_grid: usize,
+        selected_trials: Option<Vec<u32>>,
     },
     Convergence {
         target_points: usize,
@@ -471,6 +472,7 @@ pub(crate) fn prepare(
             value,
             feasible_only,
             n_grid,
+            selected_trials,
         } => {
             let columns: Option<Vec<_>> = [x, y, value]
                 .iter()
@@ -478,7 +480,17 @@ pub(crate) fn prepare(
                 .collect();
             let columns = columns.ok_or_else(|| unavailable("Selected column not found"))?;
             let (mut points, mut trial_ids, mut rows) = (vec![], vec![], vec![]);
+            let selected: Option<std::collections::HashSet<_>> = selected_trials
+                .as_ref()
+                .map(|ids| ids.iter().copied().collect());
             for r in 0..df.row_count() {
+                let trial_id = df.get_trial_id(r).unwrap_or(r as u32);
+                if selected
+                    .as_ref()
+                    .is_some_and(|ids| !ids.contains(&trial_id))
+                {
+                    continue;
+                }
                 if *feasible_only && !df.feasibility().is_feasible(r) {
                     continue;
                 }
@@ -489,7 +501,7 @@ pub(crate) fn prepare(
                 if let Some(v) = values {
                     points.push([v[0], v[1], v[2]]);
                     rows.push(r);
-                    trial_ids.push(df.get_trial_id(r).unwrap_or(r as u32));
+                    trial_ids.push(trial_id);
                 }
             }
             if rows.len() < 3 {

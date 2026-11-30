@@ -43,6 +43,7 @@ struct HoverPoint {
 #[derive(Debug, Clone)]
 struct IntermediateCache {
     key: (usize, bool),
+    selection: Option<std::sync::Arc<std::collections::HashSet<u32>>>,
     curves: Vec<IntermediateCurve>,
     total_eligible: usize,
     present: Vec<TrialState>,
@@ -63,7 +64,12 @@ pub struct IntermediateValuesChart {
 }
 
 impl IntermediateValuesChart {
-    pub fn show(&mut self, ui: &mut egui::Ui, extras: Option<&StudyExtras>) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        extras: Option<&StudyExtras>,
+        selection: &crate::state::filter::TrialSelection,
+    ) {
         let Some(extras) = extras.filter(|e| e.has_intermediate()) else {
             self.cache = None;
             empty_state(ui, "No intermediate values in this study");
@@ -76,10 +82,17 @@ impl IntermediateValuesChart {
 
         // Cache keyed by the address of extras (StudyExtras) + log scale.
         let key = (extras as *const StudyExtras as usize, self.log_scale);
-        let cache_valid = self.cache.as_ref().is_some_and(|c| c.key == key);
+        let cache_valid = self
+            .cache
+            .as_ref()
+            .is_some_and(|c| c.key == key && c.selection == selection.selected);
         if !cache_valid {
-            let (curves, total_eligible) =
-                build_intermediate_curves(&extras.trials, self.log_scale, MAX_CURVES);
+            let (curves, total_eligible) = build_curves(
+                &extras.trials,
+                self.log_scale,
+                MAX_CURVES,
+                selection.filter(),
+            );
             if curves.is_empty() {
                 self.cache = None;
                 empty_state(ui, "No intermediate values in this study");
@@ -111,6 +124,7 @@ impl IntermediateValuesChart {
             }
             self.cache = Some(IntermediateCache {
                 key,
+                selection: selection.selected.clone(),
                 curves,
                 total_eligible,
                 present,
@@ -158,7 +172,9 @@ impl IntermediateValuesChart {
             for c in &cache.curves {
                 let is_hovered = hovered_trial_id == Some(c.trial_id);
                 let base = state_color(c.state);
-                let color = if hovered_trial_id.is_some() && !is_hovered {
+                let color = if !crate::state::filter::includes_trial(selection.filter(), c.trial_id)
+                    || (selection.filter().is_none() && hovered_trial_id.is_some() && !is_hovered)
+                {
                     dim(base)
                 } else {
                     base
@@ -209,24 +225,41 @@ pub fn build_intermediate_curves(
     log_scale: bool,
     max_curves: usize,
 ) -> (Vec<IntermediateCurve>, usize) {
+    build_curves(trials, log_scale, max_curves, None)
+}
+
+fn build_curves(
+    trials: &[TrialExtra],
+    log_scale: bool,
+    max_curves: usize,
+    filter: crate::state::filter::TrialFilter<'_>,
+) -> (Vec<IntermediateCurve>, usize) {
     let eligible: Vec<&TrialExtra> = trials
         .iter()
         .filter(|t| !t.intermediate_values.is_empty())
         .collect();
     let total = eligible.len();
 
-    let step = if max_curves == 0 {
+    if max_curves == 0 {
         return (Vec::new(), total);
-    } else if total > max_curves {
-        total.div_ceil(max_curves)
+    }
+    let (selected, context): (Vec<_>, Vec<_>) = eligible
+        .into_iter()
+        .partition(|trial| filter.is_some_and(|ids| ids.contains(&trial.trial_id)));
+    let sample_count = max_curves.saturating_sub(selected.len());
+    let step = if sample_count == 0 {
+        1
+    } else if context.len() > sample_count {
+        context.len().div_ceil(sample_count)
     } else {
         1
     };
 
-    let curves: Vec<IntermediateCurve> = eligible
+    let curves: Vec<IntermediateCurve> = context
         .into_iter()
         .step_by(step)
-        .take(max_curves)
+        .take(sample_count)
+        .chain(selected)
         .map(|t| {
             let points: Vec<[f64; 2]> = t
                 .intermediate_values

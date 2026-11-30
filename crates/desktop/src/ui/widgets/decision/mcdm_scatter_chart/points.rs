@@ -192,11 +192,14 @@ pub(crate) fn fallback_axis_id(options: &[AxisOption], nth: usize) -> String {
 /// `trial_id` is used to determine graying-out for the selection filter (PCP brush, etc.).
 pub(super) type ScatterPoint = (f64, f64, Color32, u32);
 /// Return type alias for `compute_scatter_points`.
-type ScatterPointsResult = (
-    Vec<ScatterPoint>,
-    Vec<(f64, f64, tdashboard_analysis::dataframe::FeasibilityState)>,
-    ScatterMetadata,
+pub(super) type UnfeasiblePoint = (
+    f64,
+    f64,
+    tdashboard_analysis::dataframe::FeasibilityState,
+    u32,
 );
+
+type ScatterPointsResult = (Vec<ScatterPoint>, Vec<UnfeasiblePoint>, ScatterMetadata);
 
 /// Computes the MCDM scatter plot points
 /// - Extract axis values -> continuous coloring via colormap
@@ -245,7 +248,12 @@ pub(crate) fn compute_scatter_points(
         };
 
         if !feas.is_feasible(i) {
-            infeasible_pts.push((x, y, feas.state(i)));
+            infeasible_pts.push((
+                x,
+                y,
+                feas.state(i),
+                view.trial_ids.get(i).copied().unwrap_or(i as u32),
+            ));
             continue;
         }
         // Rank -> color (colormap within top_n, gray outside; shared with 3D · D-6)

@@ -42,6 +42,7 @@ pub fn show(
     view: &StudyView,
     artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
     has_constraints: bool,
+    selection: &crate::state::filter::TrialSelection,
 ) {
     // Selectable columns (numeric parameters ∪ objectives). Excludes categorical columns.
     let columns: Vec<String> = param_names
@@ -132,7 +133,8 @@ pub fn show(
         state.max_edge_ratio,
         state.feasible_only,
     );
-    let changed = state.applied_sig.as_ref() != Some(&cur);
+    let changed =
+        state.applied_sig.as_ref() != Some(&cur) || state.applied_selection != selection.selected;
     if changed
         && !slider_dragging
         && !state.computing
@@ -140,6 +142,7 @@ pub fn show(
         && state.selected_x != state.selected_y
     {
         state.applied_sig = Some(cur.clone());
+        state.applied_selection = selection.selected.clone();
         state.computing = true;
         state.result = None;
         state.error_message = None;
@@ -150,6 +153,11 @@ pub fn show(
             n_grid: N_GRID,
             max_edge_ratio: cur.3,
             feasible_only: cur.4,
+            selected_trials: selection.filter().map(|ids| {
+                let mut ids: Vec<_> = ids.iter().copied().collect();
+                ids.sort_unstable();
+                ids
+            }),
         });
     }
 

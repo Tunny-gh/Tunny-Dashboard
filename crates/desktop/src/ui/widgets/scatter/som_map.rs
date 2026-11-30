@@ -113,10 +113,10 @@ pub struct SomMapChart {
     /// one trained map, so this is cleared whenever the map is retrained.
     #[serde(skip)]
     selected_nodes: Vec<usize>,
-    /// Selection to hand over to `AppState::selected_indices`, taken by the caller
+    /// Selection to publish to the canvas scope, taken by the caller
     /// (same convention as the parallel-coordinates brush).
     #[serde(skip)]
-    pub pending_selection: Option<Vec<u32>>,
+    pub pending_selection: Option<crate::state::filter::TrialSelectionChange>,
     #[serde(skip)]
     cache: Option<SomCache>,
 }
@@ -238,8 +238,8 @@ impl SomMapChart {
         view: &StudyView,
         param_names: &[String],
         obj_names: &[String],
-        _study_name: &str,
         cmap: &ColorMap,
+        filter: crate::state::filter::TrialFilter<'_>,
     ) {
         ui.horizontal(|ui| {
             ui.label("Grid size:");
@@ -331,7 +331,7 @@ impl SomMapChart {
             // otherwise keep highlighting trials that no cell is marked with anymore.
             if !self.selected_nodes.is_empty() {
                 self.selected_nodes.clear();
-                self.pending_selection = Some(Vec::new());
+                self.pending_selection = Some(crate::state::filter::TrialSelectionChange::Clear);
             }
         }
 
@@ -373,6 +373,7 @@ impl SomMapChart {
             self.view_mode == SomViewMode::Hits,
             cmap,
             &self.selected_nodes,
+            filter,
         );
 
         match action {
@@ -386,9 +387,11 @@ impl SomMapChart {
             },
             GridAction::Clear => self.selected_nodes.clear(),
         }
-        // An empty vector means "no selection filter", the same convention the
-        // parallel-coordinates brush uses when its brushes are cleared.
-        self.pending_selection = Some(self.selected_trials(view));
+        self.pending_selection = Some(if self.selected_nodes.is_empty() {
+            crate::state::filter::TrialSelectionChange::Clear
+        } else {
+            crate::state::filter::TrialSelectionChange::Select(self.selected_trials(view))
+        });
     }
 }
 
@@ -406,6 +409,7 @@ fn draw_grid(
     integral_values: bool,
     cmap: &ColorMap,
     selected_nodes: &[usize],
+    filter: crate::state::filter::TrialFilter<'_>,
 ) -> GridAction {
     let (grid_w, grid_h) = (cache.result.grid_w, cache.result.grid_h);
     let (v_min, v_max) = value_range(values.iter().copied())
@@ -416,6 +420,17 @@ fn draw_grid(
     let side = (avail.x - COLORBAR_RESERVE).min(avail.y).max(MIN_GRID_SIDE);
     let canvas_size = egui::vec2(side + COLORBAR_RESERVE, side);
 
+    let counts = filter.map(|ids| {
+        cache
+            .node_rows
+            .iter()
+            .map(|rows| {
+                rows.iter()
+                    .filter(|&&row| view.trial_ids.get(row).is_some_and(|id| ids.contains(id)))
+                    .count()
+            })
+            .collect::<Vec<_>>()
+    });
     let mut action = GridAction::None;
     ui.allocate_ui(canvas_size, |ui| {
         ui.set_min_size(canvas_size);
@@ -446,7 +461,10 @@ fn draw_grid(
 
             let text_color = contrasting_text_color(color);
             let galley = painter.layout_no_wrap(
-                format_node_value(v, integral_values),
+                counts.as_ref().map_or_else(
+                    || format_node_value(v, integral_values),
+                    |counts| format!("{} sel.", counts[node]),
+                ),
                 font.clone(),
                 text_color,
             );
@@ -492,6 +510,9 @@ fn draw_grid(
         }
         let resp = resp.on_hover_ui_at_pointer(|ui| {
             let Some(node) = hovered else { return };
+            if let Some(counts) = &counts {
+                ui.label(format!("Selected trials: {}", counts[node]));
+            }
             node_tooltip(
                 ui,
                 view,

@@ -2102,7 +2102,6 @@ pub(crate) mod tests {
     #[test]
     fn d4_publication_invalidates_same_count_schema_results_without_resetting_controls() {
         let (mut state, _, _) = state(true);
-        state.selected_indices = vec![90];
         state.hv_ref_point_override = Some(vec![100.0]);
         state.sobol_cache.select(
             (0, false),
@@ -2150,7 +2149,6 @@ pub(crate) mod tests {
             &mut None,
         );
         assert!(state.sobol_cache.is_empty());
-        assert_eq!(state.selected_indices, [90]);
         assert_eq!(state.hv_ref_point_override, Some(vec![100.0]));
         assert!(widgets.surrogate_opt.auto_select);
         assert!(!widgets.surrogate_opt.fitting);
@@ -2809,6 +2807,7 @@ pub(crate) mod tests {
                     &mut state,
                     &mut widgets,
                     &ChartId::ConvergenceIndicators,
+                    &mut Default::default(),
                 )
             });
             assert!(!widgets.convergence.computing);

@@ -1,7 +1,8 @@
 use std::sync::mpsc;
 
 use crate::state::app_state::AppState;
-use crate::state::layout_state::PanelItem;
+use crate::state::filter::TrialSelection;
+use crate::state::layout_state::{CanvasLayout, ChartId, PanelItem};
 use crate::state::messages::AppMessage;
 use crate::theme::CLOSE_BTN_TEXT;
 use crate::ui::widget_states::WidgetStates;
@@ -80,6 +81,7 @@ pub(crate) fn handle_toolbar_action(
     action: &CellToolbarAction,
     widgets: &mut WidgetStates,
     app_state: &AppState,
+    selection: &TrialSelection,
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
     use crate::ui::widget_states::CaptureDest;
@@ -105,7 +107,7 @@ pub(crate) fn handle_toolbar_action(
                 // string on the UI thread and delegate only the potentially
                 // blocking file write to the background.
                 if let Some(csv_str) =
-                    crate::io::csv_export::build_chart_csv(chart_id, app_state, widgets)
+                    crate::io::csv_export::build_chart_csv(chart_id, app_state, widgets, selection)
                 {
                     crate::io::export::spawn_csv_write(csv_str, path, tx.clone());
                 }
@@ -113,7 +115,7 @@ pub(crate) fn handle_toolbar_action(
         }
         CellToolbarAction::CopyCsv(PanelItem::Chart(chart_id)) => {
             if let Some(csv_str) =
-                crate::io::csv_export::build_chart_csv(chart_id, app_state, widgets)
+                crate::io::csv_export::build_chart_csv(chart_id, app_state, widgets, selection)
             {
                 ctx.copy_text(csv_str);
             }
@@ -123,15 +125,18 @@ pub(crate) fn handle_toolbar_action(
             // first, then delegate the file write to the background.
             let filename = crate::io::csv_export::trial_table_csv_filename(widgets);
             if let Some(path) = crate::io::export::pick_csv_save_path(&filename) {
-                if let Some(csv_str) =
-                    crate::io::csv_export::build_trial_table_csv(app_state, widgets)
-                {
+                if let Some(csv_str) = crate::io::csv_export::build_trial_table_csv(
+                    app_state,
+                    widgets,
+                    selection.filter(),
+                ) {
                     crate::io::export::spawn_csv_write(csv_str, path, tx.clone());
                 }
             }
         }
         CellToolbarAction::CopyCsv(PanelItem::TrialTable) => {
-            if let Some(csv_str) = crate::io::csv_export::build_trial_table_csv(app_state, widgets)
+            if let Some(csv_str) =
+                crate::io::csv_export::build_trial_table_csv(app_state, widgets, selection.filter())
             {
                 ctx.copy_text(csv_str);
             }
@@ -152,6 +157,7 @@ pub(crate) fn render_panel_item_body(
     widgets: &mut WidgetStates,
     item: &PanelItem,
     id_salt: impl std::hash::Hash + std::fmt::Debug,
+    selection: &mut TrialSelection,
     tx: &mpsc::SyncSender<AppMessage>,
 ) -> egui::Rect {
     app_state.analysis_consumer.set(widgets.analysis_consumer);
@@ -160,10 +166,12 @@ pub(crate) fn render_panel_item_body(
         .show(ui, |ui| {
             ui.push_id(id_salt, |ui| match item {
                 PanelItem::Chart(chart_id) => {
-                    crate::ui::chart_registry::show_chart(ui, app_state, widgets, chart_id, tx);
+                    crate::ui::chart_registry::show_chart(
+                        ui, app_state, widgets, chart_id, selection, tx,
+                    );
                 }
                 PanelItem::TrialTable => {
-                    widgets.trial_table.show(ui, app_state);
+                    widgets.trial_table.show(ui, app_state, selection);
                     crate::ui::poll_chart::poll_trial_table_work(app_state, widgets, tx);
                 }
             });
@@ -181,10 +189,16 @@ pub(crate) fn show_maximized_modal(
     ctx: &egui::Context,
     app_state: &mut AppState,
     widgets: &mut WidgetStates,
+    canvas: &mut CanvasLayout,
     canvas_widgets: &mut std::collections::HashMap<u64, WidgetStates>,
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
-    let Some(item) = widgets.maximized_item.clone() else {
+    let Some((item, owner)) = widgets.maximized_item.clone() else {
+        return;
+    };
+
+    let Some(selection) = canvas.trial_selection_mut(owner) else {
+        widgets.maximized_item = None;
         return;
     };
 
@@ -222,30 +236,27 @@ pub(crate) fn show_maximized_modal(
         .open(&mut open)
         .fixed_rect(win_rect)
         .show(ctx, |ui| {
-            if matches!(
-                item,
-                PanelItem::Chart(crate::state::layout_state::ChartId::ArtifactAnimation)
-            ) {
-                if let Some(owner) = widgets.maximized_animation_owner {
-                    if let Some(instance) = canvas_widgets.get_mut(&owner) {
-                        render_panel_item_body(
-                            ui,
-                            app_state,
-                            instance,
-                            &item,
-                            ("maximized_animation", owner),
-                            tx,
-                        );
-                    }
-                }
+            let instance = if item == PanelItem::Chart(ChartId::ArtifactAnimation) {
+                let Some(instance) = canvas_widgets.get_mut(&owner) else {
+                    return;
+                };
+                instance
             } else {
-                render_panel_item_body(ui, app_state, widgets, &item, "maximized_modal", tx);
-            }
+                &mut *widgets
+            };
+            render_panel_item_body(
+                ui,
+                app_state,
+                instance,
+                &item,
+                ("maximized_modal", owner),
+                selection,
+                tx,
+            );
         });
 
     if close || !open {
         widgets.maximized_item = None;
-        widgets.maximized_animation_owner = None;
     }
 }
 

@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 
 use crate::io::artifacts::ArtifactEntry;
+use crate::state::filter::{includes_trial, TrialFilter};
 use crate::state::types::StudyView;
 use crate::theme::chart_colors::{COLOR_INFEASIBLE, COLOR_NON_PARETO_DIM, COLOR_UNSELECTED_POINT};
-use crate::theme::color_compute::compute_point_alpha;
 use crate::theme::colormap::ColorMap;
 use crate::theme::ERROR_COLOR;
 use crate::ui::widgets::common::cluster_controls::ClusterControls;
@@ -92,7 +92,7 @@ impl ClusterScatter {
         obj_names: &[String],
         colormap: &ColorMap,
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
-        selected_indices: &[u32],
+        selected: TrialFilter<'_>,
     ) {
         let n_trials = view.row_count();
         // The clustering target is the Pareto front (pareto_rank == 0).
@@ -112,7 +112,7 @@ impl ClusterScatter {
 
         // While a selection filter is active, make it explicit that clusters are
         // computed over the whole front.
-        if !selected_indices.is_empty() {
+        if selected.is_some() {
             ui.label(
                 egui::RichText::new(
                     "Highlighting selection. Clusters are computed over the full Pareto front.",
@@ -209,7 +209,7 @@ impl ClusterScatter {
                 continue;
             }
             let trial_id = view.trial_ids.get(i).copied().unwrap_or(i as u32);
-            let selected = compute_point_alpha(trial_id, selected_indices) == 255;
+            let selected = includes_trial(selected, trial_id);
             // Points outside the selection filter are grouped in gray, regardless of
             // whether they're a cluster point or a dominated solution (label < 0).
             if !selected {

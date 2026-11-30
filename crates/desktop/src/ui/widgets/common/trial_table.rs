@@ -58,7 +58,7 @@ pub struct TrialTable {
 
 #[derive(PartialEq, Eq)]
 struct VisibleRowsKey {
-    selected: Vec<u32>,
+    selected: Option<std::sync::Arc<std::collections::HashSet<u32>>>,
     pinned: Vec<u32>,
     row_count: usize,
     trial_ids: Vec<u32>,
@@ -81,7 +81,12 @@ impl Default for TrialTable {
 impl TrialTable {
     /// Renders the table. Shows the mode selector and switches according to the
     /// selected mode.
-    pub fn show(&mut self, ui: &mut egui::Ui, app_state: &mut AppState) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        app_state: &mut AppState,
+        selection: &mut crate::state::filter::TrialSelection,
+    ) {
         if app_state.current_study.is_none() {
             ui.centered_and_justified(|ui| {
                 ui.label("Open a journal file");
@@ -117,18 +122,23 @@ impl TrialTable {
         ui.separator();
 
         match self.mode {
-            TrialTableMode::All => self.show_all(ui, app_state),
+            TrialTableMode::All => self.show_all(ui, app_state, selection),
             TrialTableMode::Cluster => {
                 let cmap = colormap_from_name(&app_state.selected_colormap);
-                self.cluster.show(ui, app_state, &cmap);
+                self.cluster.show(ui, app_state, &cmap, selection);
             }
-            TrialTableMode::Mcdm => self.show_mcdm(ui, app_state),
+            TrialTableMode::Mcdm => self.show_mcdm(ui, app_state, selection.filter()),
         }
     }
 
     /// MCDM mode: settings UI + ranked table (delegated to McdmTable).
     /// The pin toggle is returned from McdmTable and applied to AppState here.
-    fn show_mcdm(&mut self, ui: &mut egui::Ui, app_state: &mut AppState) {
+    fn show_mcdm(
+        &mut self,
+        ui: &mut egui::Ui,
+        app_state: &mut AppState,
+        filter: crate::state::filter::TrialFilter<'_>,
+    ) {
         let Some(ctx) = app_state.current_study.as_ref() else {
             return;
         };
@@ -139,9 +149,9 @@ impl TrialTable {
             ui,
             result,
             &ctx.view,
-            &ctx.meta.param_names,
             &ctx.meta.objective_names,
             &pinned,
+            filter,
         );
         if let Some(trial_id) = pin_toggled {
             let _ = app_state.toggle_pinned_trial(trial_id);
@@ -149,10 +159,15 @@ impl TrialTable {
     }
 
     /// All mode: renders the full trial list (selected ∪ pinned).
-    fn show_all(&mut self, ui: &mut egui::Ui, app_state: &mut AppState) {
+    fn show_all(
+        &mut self,
+        ui: &mut egui::Ui,
+        app_state: &mut AppState,
+        selection: &mut crate::state::filter::TrialSelection,
+    ) {
         let study_ctx = app_state.current_study.as_ref().unwrap();
         let pinned = app_state.pinned_trials.clone();
-        let highlighted = app_state.highlighted_trial;
+        let highlighted = selection.highlighted_trial;
 
         let param_names = study_ctx.meta.param_names.clone();
         let obj_names = study_ctx.meta.objective_names.clone();
@@ -162,26 +177,22 @@ impl TrialTable {
         let view = &study_ctx.view;
         let n = view.row_count();
         let cache_key = VisibleRowsKey {
-            selected: app_state.selected_indices.clone(),
+            selected: selection.selected.clone(),
             pinned: pinned.clone(),
             row_count: n,
             trial_ids: view.trial_ids.clone(),
         };
         if self.visible_cache.is_none() || self.visible_cache_key.as_ref() != Some(&cache_key) {
-            let visible: Vec<usize> = if app_state.selected_indices.is_empty() {
-                (0..n).collect()
-            } else {
-                let set: std::collections::HashSet<u32> =
-                    crate::state::app_state::merge_selected_with_pinned(
-                        &app_state.selected_indices,
-                        &pinned,
-                    )
-                    .into_iter()
-                    .collect();
-                (0..n)
-                    .filter(|&i| view.trial_ids.get(i).is_some_and(|id| set.contains(id)))
-                    .collect()
-            };
+            let visible = view
+                .trial_ids
+                .iter()
+                .enumerate()
+                .filter_map(|(row, &id)| {
+                    (crate::state::filter::includes_trial(selection.filter(), id)
+                        || pinned.contains(&id))
+                    .then_some(row)
+                })
+                .collect();
             self.visible_cache = Some(visible);
             self.visible_cache_key = Some(cache_key);
         }
@@ -295,7 +306,7 @@ impl TrialTable {
         });
 
         if let Some(trial_id) = clicked_trial {
-            app_state.set_highlight(trial_id);
+            selection.highlight(ui, trial_id);
         }
         if let Some(trial_id) = pin_toggled {
             // Ignore limit error for now; UI notification is handled by caller

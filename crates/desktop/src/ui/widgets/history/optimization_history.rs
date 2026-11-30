@@ -1,4 +1,9 @@
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
+
+use crate::state::filter::{includes_trial, TrialFilter, TrialSelection};
 
 use crate::io::artifacts::ArtifactEntry;
 use crate::state::types::{Direction, StudyView};
@@ -18,6 +23,7 @@ pub struct OptHistoryComparison {
     pub color: egui::Color32,
     /// The objective value column corresponding to the selected objective (row order).
     pub values: Vec<f64>,
+    pub trial_numbers: Vec<u32>,
     pub is_minimize: bool,
 }
 
@@ -28,7 +34,11 @@ pub struct OptHistoryComparison {
 /// computation when disabled).
 struct HistoryCache {
     key: (usize, usize, bool, usize, bool, usize), // Includes DataFrame identity for reclassification.
+    selection: Option<Arc<HashSet<u32>>>,
     values: Vec<f64>,
+    aggregate_input: Vec<f64>,
+    aggregate_numbers: Vec<u32>,
+    dimmed: Vec<[f64; 2]>,
     feasible_vals: Vec<[f64; 2]>,
     infeasible_vals: Vec<[f64; 2]>,
     unverified_vals: Vec<[f64; 2]>,
@@ -86,7 +96,10 @@ impl OptimizationHistoryChart {
         base_name: &str,
         comparisons: &[OptHistoryComparison],
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
+        selection: &TrialSelection,
     ) {
+        let filter = selection.filter();
+        let comparisons = if filter.is_some() { &[] } else { comparisons };
         // Clamp the objective function index to a valid range
         if obj_names.is_empty() {
             self.obj_idx = 0;
@@ -153,7 +166,11 @@ impl OptimizationHistoryChart {
             is_minimize,
             std::sync::Arc::as_ptr(&view.df) as usize,
         );
-        if self.history_cache.as_ref().map(|c| c.key) != Some(cache_key) {
+        if self
+            .history_cache
+            .as_ref()
+            .is_none_or(|c| c.key != cache_key || c.selection != selection.selected)
+        {
             let values: Vec<f64> = obj_names
                 .get(self.obj_idx)
                 .and_then(|name| view.numeric_column(name))
@@ -162,12 +179,30 @@ impl OptimizationHistoryChart {
 
             // Split All Trials into feasible / infeasible (only branches for
             // constrained Studies)
-            let (feasible_vals, infeasible_vals, unverified_vals) =
-                partition_history_by_feasibility(&values, feas);
+            let mut dimmed = Vec::new();
+            let mut feasible_vals = Vec::new();
+            let mut infeasible_vals = Vec::new();
+            let mut unverified_vals = Vec::new();
+            for (row, &value) in values.iter().enumerate() {
+                let x = view.df.get_trial_number(row).unwrap_or(row as u32) as f64;
+                let trial_id = view.trial_ids[row];
+                let target = if !includes_trial(filter, trial_id) {
+                    &mut dimmed
+                } else if feas.is_feasible(row) {
+                    &mut feasible_vals
+                } else if feas.state(row)
+                    == tdashboard_analysis::dataframe::FeasibilityState::Unverified
+                {
+                    &mut unverified_vals
+                } else {
+                    &mut infeasible_vals
+                };
+                target.push([x, value]);
+            }
 
             // Build each trial's point as (trial_id, row index, [x, y]) for click
             // detection.
-            // x is the row index; y is converted with log10 only under log scale, to
+            // y is converted with log10 only under log scale, to
             // match the drawing.
             let base_hit_points: Vec<(u32, usize, [f64; 2])> = values
                 .iter()
@@ -175,15 +210,25 @@ impl OptimizationHistoryChart {
                 .filter_map(|(i, &v)| {
                     let tid = *view.trial_ids.get(i)?;
                     let y = if log_scale && v > 0.0 { v.log10() } else { v };
-                    Some((tid, i, [i as f64, y]))
+                    let x = view.df.get_trial_number(i).unwrap_or(i as u32) as f64;
+                    Some((tid, i, [x, y]))
                 })
                 .collect();
 
-            let best_values = compute_best_values(&values, is_minimize);
+            let (aggregate_numbers, aggregate_input): (Vec<_>, Vec<_>) =
+                history_trials(view, &values, filter).into_iter().unzip();
+            let best_values = with_trial_numbers(
+                compute_best_values(&aggregate_input, is_minimize),
+                &aggregate_numbers,
+            );
 
             self.history_cache = Some(HistoryCache {
                 key: cache_key,
+                selection: selection.selected.clone(),
                 values,
+                aggregate_input,
+                aggregate_numbers,
+                dimmed,
                 feasible_vals,
                 infeasible_vals,
                 unverified_vals,
@@ -194,7 +239,13 @@ impl OptimizationHistoryChart {
         }
         let cache = self.history_cache.as_mut().unwrap();
         if show_moving_avg && cache.moving_avg.is_none() {
-            cache.moving_avg = Some(compute_moving_average(&cache.values, window_size));
+            cache.moving_avg = Some(with_trial_numbers(
+                compute_moving_average(&cache.aggregate_input, window_size),
+                &cache.aggregate_numbers[window_size
+                    .max(1)
+                    .min(cache.aggregate_numbers.len())
+                    .saturating_sub(1)..],
+            ));
         }
         let values = &cache.values;
         let feasible_vals = &cache.feasible_vals;
@@ -210,7 +261,9 @@ impl OptimizationHistoryChart {
         // tooltip display.
         let mut hovered_detail: Option<(u32, usize)> = None;
 
-        let mut plot = egui_plot::Plot::new("optimization_history_plot").unified_nav();
+        let mut plot = egui_plot::Plot::new("optimization_history_plot")
+            .unified_nav()
+            .x_axis_label("Trial Number");
 
         // Since values are drawn with a log10 transform under log scale, the Y-axis
         // labels show the original pre-transform values (restored via 10^mark).
@@ -228,6 +281,15 @@ impl OptimizationHistoryChart {
                 let apply_log = |[x, v]: [f64; 2]| -> [f64; 2] {
                     [x, if log_scale && v > 0.0 { v.log10() } else { v }]
                 };
+                if !cache.dimmed.is_empty() {
+                    let pts: egui_plot::PlotPoints =
+                        cache.dimmed.iter().copied().map(apply_log).collect();
+                    plot_ui.points(
+                        egui_plot::Points::new("Unselected Trials", pts)
+                            .color(crate::theme::chart_colors::COLOR_UNSELECTED_POINT())
+                            .radius(1.5),
+                    );
+                }
                 // Draw infeasible points behind, always (display can be toggled via the legend)
                 if !unverified_vals.is_empty() {
                     let pts: egui_plot::PlotPoints =
@@ -252,9 +314,16 @@ impl OptimizationHistoryChart {
                     let pts: egui_plot::PlotPoints =
                         feasible_vals.iter().copied().map(apply_log).collect();
                     plot_ui.points(
-                        egui_plot::Points::new("All Trials", pts)
-                            .color(COLOR_OPT_TRIAL())
-                            .radius(1.5),
+                        egui_plot::Points::new(
+                            if filter.is_some() {
+                                "Selected Trials"
+                            } else {
+                                "All Trials"
+                            },
+                            pts,
+                        )
+                        .color(COLOR_OPT_TRIAL())
+                        .radius(1.5),
                     );
                 }
             }
@@ -264,11 +333,15 @@ impl OptimizationHistoryChart {
                 let apply_log_y = |[x, y]: [f64; 2]| -> [f64; 2] {
                     [x, if log_scale && y > 0.0 { y.log10() } else { y }]
                 };
-                if !values.is_empty() {
+                if !best_values.is_empty() {
                     // When comparing, switch the label so the base Study can also be
                     // distinguished by name.
                     let base_label = if comparisons.is_empty() || base_name.is_empty() {
-                        "Best Value"
+                        if filter.is_some() {
+                            "Selected Best Value"
+                        } else {
+                            "Best Value"
+                        }
                     } else {
                         base_name
                     };
@@ -285,11 +358,13 @@ impl OptimizationHistoryChart {
                     if comp.values.is_empty() {
                         continue;
                     }
-                    let pts: egui_plot::PlotPoints =
-                        compute_best_values(&comp.values, comp.is_minimize)
-                            .into_iter()
-                            .map(apply_log_y)
-                            .collect();
+                    let pts: egui_plot::PlotPoints = with_trial_numbers(
+                        compute_best_values(&comp.values, comp.is_minimize),
+                        &comp.trial_numbers,
+                    )
+                    .into_iter()
+                    .map(apply_log_y)
+                    .collect();
                     plot_ui.line(
                         egui_plot::Line::new(&comp.name, pts)
                             .color(comp.color)
@@ -307,9 +382,16 @@ impl OptimizationHistoryChart {
                     })
                     .collect();
                 plot_ui.line(
-                    egui_plot::Line::new("Moving Average", pts)
-                        .color(COLOR_OPT_RUNNING())
-                        .width(1.5),
+                    egui_plot::Line::new(
+                        if filter.is_some() {
+                            "Selected Moving Average"
+                        } else {
+                            "Moving Average"
+                        },
+                        pts,
+                    )
+                    .color(COLOR_OPT_RUNNING())
+                    .width(1.5),
                 );
             }
         });
@@ -353,7 +435,8 @@ impl OptimizationHistoryChart {
 /// For an unconstrained Study (feas.has_constraints() == false), all points are
 /// classified as feasible.
 /// Returns (feasible, infeasible, unverified) in [trial_idx, value] format.
-pub fn partition_history_by_feasibility(
+#[cfg(test)]
+fn partition_history_by_feasibility(
     values: &[f64],
     feas: tdashboard_analysis::dataframe::Feasibility<'_>,
 ) -> HistoryPartitions {
@@ -372,7 +455,29 @@ pub fn partition_history_by_feasibility(
     (feasible, infeasible, unverified)
 }
 
+#[cfg(test)]
 type HistoryPartitions = (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 2]>);
+
+fn history_trials(view: &StudyView, values: &[f64], filter: TrialFilter<'_>) -> Vec<(u32, f64)> {
+    let mut points: Vec<_> = values
+        .iter()
+        .enumerate()
+        .filter_map(|(row, &value)| {
+            let trial_id = *view.trial_ids.get(row)?;
+            (value.is_finite() && includes_trial(filter, trial_id))
+                .then(|| (view.df.get_trial_number(row).unwrap_or(row as u32), value))
+        })
+        .collect();
+    points.sort_unstable_by_key(|&(number, _)| number);
+    points
+}
+
+fn with_trial_numbers(mut values: Vec<[f64; 2]>, trial_numbers: &[u32]) -> Vec<[f64; 2]> {
+    for (point, &number) in values.iter_mut().zip(trial_numbers) {
+        point[0] = f64::from(number);
+    }
+    values
+}
 
 /// Computes the cumulative best value (minimize: cumulative min, maximize: cumulative max)
 pub fn compute_best_values(values: &[f64], is_minimize: bool) -> Vec<[f64; 2]> {
@@ -413,6 +518,78 @@ pub fn compute_moving_average(values: &[f64], window: usize) -> Vec<[f64; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::app_state::{StudyContext, StudyMeta, TrialRow};
+    use crate::state::filter::TrialSelectionChange;
+
+    #[test]
+    fn history_keeps_unselected_points_and_aggregates_the_selected_trial_numbers() {
+        let meta = StudyMeta {
+            study_id: 0,
+            name: "History".into(),
+            directions: vec![Direction::Minimize],
+            completed_trials: 3,
+            param_names: vec![],
+            objective_names: vec!["value".into()],
+            param_bounds: Default::default(),
+        };
+        let study = StudyContext::from_rows_for_test(
+            meta,
+            [(42, 4, 9.0), (84, 37, 1.0), (90, 52, 6.0)]
+                .map(|(trial_id, trial_number, value)| TrialRow {
+                    trial_id,
+                    trial_number,
+                    objectives: vec![value],
+                    ..Default::default()
+                })
+                .to_vec(),
+        );
+        let mut chart = OptimizationHistoryChart {
+            show_moving_avg: true,
+            window_size: 2,
+            ..Default::default()
+        };
+        let mut selection = TrialSelection::default();
+        let ui_context = egui::Context::default();
+        let mut update = |change| {
+            let mut change = Some(change);
+            let _ = ui_context.run_ui(egui::RawInput::default(), |ui| {
+                if let Some(change) = change.take() {
+                    selection.replace(ui, change);
+                }
+                chart.show_with_comparisons(
+                    ui,
+                    &study.view,
+                    &study.meta.objective_names,
+                    &study.meta.directions,
+                    &[],
+                    &study.meta.name,
+                    &[],
+                    &HashMap::new(),
+                    &selection,
+                );
+            });
+            let history = chart.history_cache.as_ref().unwrap();
+            (
+                history.dimmed.clone(),
+                history.best_values.clone(),
+                history.moving_avg.clone().unwrap(),
+            )
+        };
+
+        let (context, best, average) = update(TrialSelectionChange::Select(vec![90, 42]));
+        assert_eq!(context, [[37.0, 1.0]]);
+        assert_eq!(best, [[4.0, 9.0], [52.0, 6.0]]);
+        assert_eq!(average, [[52.0, 7.5]]);
+
+        let (context, best, average) = update(TrialSelectionChange::Select(vec![]));
+        assert_eq!(context.len(), 3);
+        assert!(best.is_empty());
+        assert!(average.is_empty());
+
+        let (context, best, _) = update(TrialSelectionChange::Clear);
+        assert!(context.is_empty());
+        assert_eq!(best, [[4.0, 9.0], [37.0, 1.0], [52.0, 1.0]]);
+    }
 
     #[test]
     fn compute_best_values_minimize_decreasing() {

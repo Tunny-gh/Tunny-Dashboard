@@ -1,8 +1,8 @@
 use std::sync::mpsc;
 
 use crate::state::app_state::AppState;
-use crate::state::layout_state::ChartId;
 use crate::state::messages::AppMessage;
+use crate::state::{filter::TrialSelection, layout_state::ChartId};
 use crate::ui::widget_states::WidgetStates;
 
 /// Renders the chart widget corresponding to a ChartId.
@@ -16,8 +16,9 @@ pub fn show_chart(
     app_state: &mut AppState,
     widgets: &mut WidgetStates,
     chart_id: &ChartId,
+    selection: &mut TrialSelection,
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
-    crate::ui::render_chart::render_chart(ui, app_state, widgets, chart_id);
+    crate::ui::render_chart::render_chart(ui, app_state, widgets, chart_id, selection);
     crate::ui::poll_chart::poll_chart_work(app_state, widgets, chart_id, tx);
 }

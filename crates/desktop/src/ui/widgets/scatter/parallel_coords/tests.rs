@@ -61,6 +61,7 @@ fn render_line_strokes(
             &[],
             &["x".into(), "y".into(), "color".into()],
             &crate::theme::colormap::ColorMap::viridis(),
+            &Default::default(),
         );
     });
     let axis_x: Vec<_> = output
@@ -477,6 +478,7 @@ fn render_pcp(
                         &[],
                         names,
                         &crate::theme::colormap::ColorMap::viridis(),
+                        &Default::default(),
                     );
                     fresh = names
                         .iter()
@@ -854,7 +856,10 @@ fn pcp_brush_create_move_hover_and_clear_unchanged() {
             (created.0 - 0.25).abs() < 1e-5 && (created.1 - 0.7).abs() < 1e-5,
             "{created:?}"
         );
-        assert_eq!(chart.pending_selection.take(), Some(vec![1]));
+        assert_eq!(
+            chart.pending_selection.take(),
+            Some(crate::state::filter::TrialSelectionChange::Select(vec![1]))
+        );
         let hover = render_pcp(
             &ctx,
             &mut chart,
@@ -882,7 +887,10 @@ fn pcp_brush_create_move_hover_and_clear_unchanged() {
             (moved.0 - 0.35).abs() < 1e-5 && (moved.1 - 0.8).abs() < 1e-5,
             "{moved:?}"
         );
-        assert_eq!(chart.pending_selection.take(), Some(vec![1]));
+        assert_eq!(
+            chart.pending_selection.take(),
+            Some(crate::state::filter::TrialSelectionChange::Select(vec![1]))
+        );
         render_pcp(
             &ctx,
             &mut chart,
@@ -900,7 +908,10 @@ fn pcp_brush_create_move_hover_and_clear_unchanged() {
             1.25,
         );
         assert!(chart.brush_ranges.is_empty());
-        assert_eq!(chart.pending_selection, Some(vec![]));
+        assert_eq!(
+            chart.pending_selection,
+            Some(crate::state::filter::TrialSelectionChange::Clear)
+        );
     }
 }
 

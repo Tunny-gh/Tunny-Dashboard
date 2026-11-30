@@ -1,13 +1,12 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::state::app_state::AppState;
+use crate::state::filter::{includes_trial, TrialSelectionChange};
 use crate::state::messages::SurrogateMultiOptUiResult;
 use crate::theme::chart_colors::{
     COLOR_HIGHLIGHT_PT, COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO, COLOR_SURROGATE_FRONT,
     COLOR_UNSELECTED_POINT,
 };
-use crate::theme::color_compute::point_alpha_in_set;
 use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use crate::ui::widgets::trial_detail_modal::{
@@ -58,8 +57,8 @@ struct PointCache {
     /// Feasible points: `(trial_id, pareto_rank, [x, y])`.
     feasible: Vec<(u32, u32, [f64; 2])>,
     /// Coordinates of infeasible points (always drawn gray, at the back).
-    infeasible_pts: Vec<[f64; 2]>,
-    unverified_pts: Vec<[f64; 2]>,
+    infeasible_pts: Vec<(u32, [f64; 2])>,
+    unverified_pts: Vec<(u32, [f64; 2])>,
     /// All drawn points for click/brush hit-testing: `(trial_id, row index, [x, y])`.
     displayed_points: Vec<(u32, usize, [f64; 2])>,
 }
@@ -124,7 +123,7 @@ fn build_point_cache(
         [x, y]
     };
     let mut feasible: Vec<(u32, u32, [f64; 2])> = Vec::new();
-    let mut infeasible_pts: Vec<[f64; 2]> = Vec::new();
+    let mut infeasible_pts: Vec<(u32, [f64; 2])> = Vec::new();
     let mut unverified_pts = Vec::new();
     let mut displayed_points: Vec<(u32, usize, [f64; 2])> = Vec::with_capacity(n);
     // Feasibility splitting and rank lookup are shared with 3D (D-6).
@@ -132,11 +131,11 @@ fn build_point_cache(
         let pt = coord(r.row);
         displayed_points.push((r.trial_id, r.row, pt));
         if r.feasible == tdashboard_analysis::dataframe::FeasibilityState::Unverified {
-            unverified_pts.push(pt);
+            unverified_pts.push((r.trial_id, pt));
             continue;
         }
         if r.feasible == tdashboard_analysis::dataframe::FeasibilityState::Infeasible {
-            infeasible_pts.push(pt);
+            infeasible_pts.push((r.trial_id, pt));
             continue;
         }
         feasible.push((r.trial_id, r.rank, pt));
@@ -179,6 +178,7 @@ impl ParetoScatter2D {
         &mut self,
         ui: &mut egui::Ui,
         app_state: &mut AppState,
+        selection: &mut crate::state::filter::TrialSelection,
         surrogate_front: Option<&SurrogateMultiOptUiResult>,
     ) {
         let Some(ctx) = &app_state.current_study else {
@@ -190,8 +190,8 @@ impl ParetoScatter2D {
 
         let obj_names = ctx.meta.objective_names.clone();
         let param_names = ctx.meta.param_names.clone();
-        let selected = app_state.selected_indices.clone();
-        let highlighted = app_state.highlighted_trial;
+        let selected = selection.selected.clone();
+        let highlighted = selection.highlighted_trial;
 
         // The default axis names ("obj0"/"obj1") won't match the loaded objective
         // function names, so if the current selection isn't among the objective
@@ -285,12 +285,25 @@ impl ParetoScatter2D {
         let mut non_pareto_pts: Vec<[f64; 2]> = Vec::new();
         let mut unselected_pts: Vec<[f64; 2]> = Vec::new();
         let mut highlight_pt: Option<[f64; 2]> = None;
+        let mut unverified = Vec::new();
+        let mut infeasible = Vec::new();
         if let Some(cache) = cache {
-            let selected_set: HashSet<u32> = selected.iter().copied().collect();
+            for (source, dest) in [
+                (&cache.unverified_pts, &mut unverified),
+                (&cache.infeasible_pts, &mut infeasible),
+            ] {
+                for &(trial_id, point) in source {
+                    if includes_trial(selected.as_deref(), trial_id) {
+                        dest.push(point);
+                    } else {
+                        unselected_pts.push(point);
+                    }
+                }
+            }
             for &(trial_id, rank, pt) in &cache.feasible {
                 if highlighted == Some(trial_id) {
                     highlight_pt = Some(pt);
-                } else if point_alpha_in_set(trial_id, &selected_set) != 255 {
+                } else if !includes_trial(selected.as_deref(), trial_id) {
                     unselected_pts.push(pt);
                 } else if rank == 0 {
                     pareto_pts.push(pt);
@@ -385,20 +398,17 @@ impl ParetoScatter2D {
 
                 // The selection rectangle is overlaid in screen coordinates after the Plot is drawn (see below).
 
-                if let Some(cache) = cache {
-                    if !cache.unverified_pts.is_empty() {
+                {
+                    if !unverified.is_empty() {
                         plot_ui.points(
-                            egui_plot::Points::new(
-                                "Feasibility unverified",
-                                cache.unverified_pts.clone(),
-                            )
-                            .color(crate::theme::chart_colors::COLOR_UNVERIFIED())
-                            .radius(3.0),
+                            egui_plot::Points::new("Feasibility unverified", unverified)
+                                .color(crate::theme::chart_colors::COLOR_UNVERIFIED())
+                                .radius(3.0),
                         );
                     }
-                    if !cache.infeasible_pts.is_empty() {
+                    if !infeasible.is_empty() {
                         plot_ui.points(
-                            egui_plot::Points::new("Infeasible", cache.infeasible_pts.clone())
+                            egui_plot::Points::new("Infeasible", infeasible)
                                 .color(COLOR_INFEASIBLE())
                                 .radius(2.5),
                         );
@@ -535,14 +545,14 @@ impl ParetoScatter2D {
                     })
                     .map(|(id, _, _)| *id)
                     .collect();
-                app_state.selected_indices = new_selection;
+                selection.replace(ui, TrialSelectionChange::Select(new_selection));
             }
             self.brush_start = None;
             self.brush_end = None;
         }
         if blank_clicked && self.brush_start.is_none() {
             // Empty click outside drag = clear selection
-            app_state.selected_indices.clear();
+            selection.replace(ui, TrialSelectionChange::Clear);
         }
 
         // Draw the detail modal (re-borrows current_study / artifact_map).

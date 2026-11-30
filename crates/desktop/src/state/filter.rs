@@ -1,16 +1,102 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
-use super::app_state::AppState;
+use super::app_state::StudyView;
 
-// ============================================================
-// AppState filter methods
-// ============================================================
+pub type TrialFilter<'a> = Option<&'a HashSet<u32>>;
 
-impl AppState {
+pub fn includes_trial(filter: TrialFilter<'_>, trial_id: u32) -> bool {
+    filter.is_none_or(|ids| ids.contains(&trial_id))
+}
+
+pub(crate) struct FilteredStudyView {
+    source: Arc<tdashboard_analysis::dataframe::DataFrame>,
+    selection: Arc<HashSet<u32>>,
+    view: StudyView,
+}
+
+impl FilteredStudyView {
+    pub(crate) fn resolve<'a>(
+        cached: &'a mut Option<Self>,
+        view: &'a StudyView,
+        selection: &TrialSelection,
+    ) -> &'a StudyView {
+        let Some(ids) = &selection.selected else {
+            *cached = None;
+            return view;
+        };
+        if cached.as_ref().is_none_or(|entry| {
+            !Arc::ptr_eq(&entry.source, &view.df) || !Arc::ptr_eq(&entry.selection, ids)
+        }) {
+            *cached = Some(Self {
+                source: view.df.clone(),
+                selection: ids.clone(),
+                view: view.filter_trials(ids),
+            });
+        }
+        &cached.as_ref().unwrap().view
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TrialSelectionChange {
+    Select(Vec<u32>),
+    Clear,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct TrialSelection {
+    #[serde(skip)]
+    pub(crate) selected: Option<Arc<HashSet<u32>>>,
+    #[serde(skip)]
+    pub highlighted_trial: Option<u32>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub filter_ranges: HashMap<String, (f64, f64)>,
+}
+
+impl TrialSelection {
+    pub(crate) fn has_no_filters(&self) -> bool {
+        self.filter_ranges.is_empty()
+    }
+
+    pub fn filter(&self) -> TrialFilter<'_> {
+        self.selected.as_deref()
+    }
+
+    pub(crate) fn replace(&mut self, ui: &egui::Ui, change: TrialSelectionChange) {
+        let selected = match change {
+            TrialSelectionChange::Select(ids) => Some(Arc::new(ids.into_iter().collect())),
+            TrialSelectionChange::Clear => None,
+        };
+        if self.selected != selected {
+            self.selected = selected;
+            ui.ctx().request_repaint();
+        }
+    }
+
+    pub(crate) fn highlight(&mut self, ui: &egui::Ui, trial_id: u32) {
+        if self.highlighted_trial != Some(trial_id) {
+            self.highlighted_trial = Some(trial_id);
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// Sets the filter range for a parameter and updates selected_indices.
-    pub fn set_filter(&mut self, param: &str, min: f64, max: f64) {
+    pub fn set_filter(&mut self, view: &StudyView, param: &str, min: f64, max: f64) {
         self.filter_ranges.insert(param.to_string(), (min, max));
-        self.apply_filters();
+        self.apply_filters(view);
+    }
+
+    pub(crate) fn refresh(&mut self, view: &StudyView, live: &HashSet<u32>) {
+        if self.filter_ranges.is_empty() {
+            if let Some(ids) = &mut self.selected {
+                Arc::make_mut(ids).retain(|id| live.contains(id));
+            }
+        } else {
+            self.apply_filters(view);
+        }
+        self.highlighted_trial = self.highlighted_trial.filter(|id| live.contains(id));
     }
 
     /// Recomputes selected_indices based on filter_ranges.
@@ -18,31 +104,26 @@ impl AppState {
     /// The actual row filtering is delegated to
     /// `tdashboard_analysis::filter::filter_rows_permissive` (a "pass-through" behavior that does
     /// not exclude rows when a column does not exist).
-    pub(crate) fn apply_filters(&mut self) {
-        if let Some(ctx) = &self.current_study {
-            if self.filter_ranges.is_empty() {
-                self.selected_indices = ctx.view.trial_ids.clone();
-                return;
-            }
-            let ranges: HashMap<String, tdashboard_analysis::filter::Range> = self
-                .filter_ranges
-                .iter()
-                .map(|(param, &(min, max))| {
-                    (
-                        param.clone(),
-                        tdashboard_analysis::filter::Range {
-                            min: Some(min),
-                            max: Some(max),
-                        },
-                    )
-                })
-                .collect();
-            self.selected_indices =
-                tdashboard_analysis::filter::filter_rows_permissive(&ctx.view.df, &ranges)
-                    .into_iter()
-                    .map(|i| ctx.view.trial_ids.get(i as usize).copied().unwrap_or(i))
-                    .collect();
-        }
+    fn apply_filters(&mut self, view: &StudyView) {
+        let ranges = self
+            .filter_ranges
+            .iter()
+            .map(|(param, &(min, max))| {
+                (
+                    param.clone(),
+                    tdashboard_analysis::filter::Range {
+                        min: Some(min),
+                        max: Some(max),
+                    },
+                )
+            })
+            .collect();
+        self.selected = Some(Arc::new(
+            tdashboard_analysis::filter::filter_rows_permissive(&view.df, &ranges)
+                .into_iter()
+                .map(|i| view.trial_ids.get(i as usize).copied().unwrap_or(i))
+                .collect(),
+        ));
     }
 }
 
@@ -52,8 +133,7 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
+    use super::*;
     use crate::state::app_state::*;
 
     fn make_study_ctx_with_params() -> StudyContext {
@@ -103,16 +183,14 @@ mod tests {
 
     #[test]
     fn set_filter_excludes_out_of_range_trials() {
-        let mut state = AppState::new();
-        state.current_study = Some(make_study_ctx_with_params());
-        state.set_filter("x", 0.0, 0.5);
+        let mut state = TrialSelection::default();
+        let study = make_study_ctx_with_params();
+        state.set_filter(&study.view, "x", 0.0, 0.5);
         // x=0.2 -> in range (trial_id=0), x=0.6 -> out, x=0.9 -> out
-        assert!(state.selected_indices.contains(&0));
-        assert!(!state.selected_indices.contains(&1));
-        assert!(!state.selected_indices.contains(&2));
+        assert_eq!(state.filter().unwrap(), &HashSet::from([0]));
         assert_eq!(state.filter_ranges.get("x"), Some(&(0.0, 0.5)));
-        state.set_filter("x", 0.2, 0.8);
+        state.set_filter(&study.view, "x", 0.2, 0.8);
         assert_eq!(state.filter_ranges.get("x"), Some(&(0.2, 0.8)));
-        assert_eq!(state.selected_indices, [0, 1]);
+        assert_eq!(state.filter().unwrap(), &HashSet::from([0, 1]));
     }
 }

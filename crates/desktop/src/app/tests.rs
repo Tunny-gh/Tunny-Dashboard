@@ -162,24 +162,52 @@ fn d7_live_filter_session_and_csv_export_keep_trial_identity() {
     app.open_path(source);
     poll_until(&mut app, |a| a.app_state.all_studies.len() == 2);
     select_artifact_study(&mut app, 1);
-    app.app_state.set_filter("x", 2.5, 3.5);
-    assert_eq!(app.app_state.selected_indices, vec![3]);
+    use crate::state::layout_state::PanelItem;
+    let canvas = &mut app.layout.canvas;
+    let first = canvas.add(PanelItem::TrialTable, 0.0, 0.0, 100.0, 100.0);
+    let peer = canvas.add(PanelItem::TrialTable, 100.0, 0.0, 100.0, 100.0);
+    let standalone = canvas.add(PanelItem::TrialTable, 200.0, 0.0, 100.0, 100.0);
+    canvas.select_item(first);
+    canvas.toggle_item_selection(peer);
+    canvas.group_selection();
+    let view = &app.app_state.current_study.as_ref().unwrap().view;
+    canvas
+        .trial_selection_mut(first)
+        .unwrap()
+        .set_filter(view, "x", 2.5, 3.5);
+    assert_eq!(
+        app.selected_trial_ids().unwrap(),
+        &std::collections::HashSet::from([3])
+    );
     app.app_state.pinned_trials = vec![2];
     app.app_state.convergence_indicator = tdashboard_analysis::indicators::MoIndicator::IgdPlus;
     let session_path = directory.path().join("entry-session.json");
     session::write_session_to_path(
-        &LayoutState::default(),
+        &app.layout,
         &Default::default(),
         &session::ViewSettings::capture(&app.app_state),
         &session_path,
     )
     .unwrap();
-    app.app_state.filter_ranges.clear();
+    app.layout.canvas.clear_trial_selections();
     app.app_state.pinned_trials.clear();
     app.app_state.convergence_indicator = tdashboard_analysis::indicators::MoIndicator::Hypervolume;
     app.apply_toolbar_actions(vec![ToolbarAction::LoadSession(session_path)]);
-    assert_eq!(app.app_state.filter_ranges.get("x"), Some(&(2.5, 3.5)));
-    assert_eq!(app.app_state.selected_indices, vec![3]);
+    let canvas = &mut app.layout.canvas;
+    canvas.select_item(peer);
+    assert_eq!(
+        canvas.trial_selection(peer).unwrap().filter_ranges.get("x"),
+        Some(&(2.5, 3.5))
+    );
+    assert!(canvas
+        .trial_selection(standalone)
+        .unwrap()
+        .filter()
+        .is_none());
+    assert_eq!(
+        app.selected_trial_ids().unwrap(),
+        &std::collections::HashSet::from([3])
+    );
     assert_eq!(app.app_state.pinned_trials, vec![2]);
     assert_eq!(
         app.app_state.convergence_indicator,
@@ -188,7 +216,7 @@ fn d7_live_filter_session_and_csv_export_keep_trial_identity() {
     let study = app.app_state.current_study.as_ref().unwrap();
     let rows = export::select_row_indices_for_export(
         &study.view,
-        &app.app_state.selected_indices,
+        app.selected_trial_ids(),
         study.pareto_indices(),
         &export::ExportTarget::SelectedOnly,
     );
@@ -864,7 +892,9 @@ fn d5_mcdm_rank_table_and_gallery_share_the_retained_result() {
         let widgets = app.canvas_widgets.get_mut(&owner).unwrap();
         let _ = ctx.run_ui(Default::default(), |ui| {
             if owner == 2 {
-                widgets.trial_table.show(ui, &mut app.app_state);
+                widgets
+                    .trial_table
+                    .show(ui, &mut app.app_state, &mut Default::default());
             } else {
                 crate::ui::render_chart::render_chart(
                     ui,
@@ -875,6 +905,7 @@ fn d5_mcdm_rank_table_and_gallery_share_the_retained_result() {
                     } else {
                         &ChartId::ArtifactGallery
                     },
+                    &mut Default::default(),
                 );
             }
         });
@@ -1027,6 +1058,7 @@ fn d5_canvas_consumers_share_equal_conditions_and_keep_unequal_jobs_independent(
                     y: 0.0,
                     w: 300.0,
                     h: 300.0,
+                    trial_selection: Default::default(),
                 });
         }
         let journal = app.app_state.journal_studies.as_ref().unwrap();
@@ -1088,6 +1120,7 @@ fn d5_canvas_consumers_share_equal_conditions_and_keep_unequal_jobs_independent(
                     &mut app.app_state,
                     widgets,
                     &ChartId::ClusterScatter,
+                    &mut Default::default(),
                 );
             });
         }
@@ -1364,7 +1397,7 @@ fn d2_journal_live_open_select_reload_replace_and_headless_projection() {
         |ui| {
             ui.scope(|ui| {
                 ui.set_max_height(300.0);
-                table.show(ui, &mut app.app_state);
+                table.show(ui, &mut app.app_state, &mut Default::default());
             });
             let study = app.app_state.current_study.as_ref().unwrap();
             history.show_with_comparisons(
@@ -1376,6 +1409,7 @@ fn d2_journal_live_open_select_reload_replace_and_headless_projection() {
                 &study.meta.name,
                 &[],
                 &app.app_state.artifact_map,
+                &Default::default(),
             );
         },
     );
@@ -2728,7 +2762,7 @@ fn verify_gallery_render_and_image(app: &mut TunnyApp, expected_trials: usize) {
         |ui| {
             app.widget_states
                 .artifact_gallery
-                .show(ui, &mut app.app_state)
+                .show(ui, &app.app_state, &mut Default::default())
         },
     );
     let text = output

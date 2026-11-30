@@ -31,6 +31,7 @@ pub struct ObservedContourComputeRequest {
     /// Sparsity guard (longest-edge threshold in normalized space). 0.0 disables it.
     pub max_edge_ratio: f64,
     pub feasible_only: bool,
+    pub selected_trials: Option<Vec<u32>>,
 }
 
 /// UI state for the Observed Contour widget.
@@ -68,6 +69,8 @@ pub struct ObservedContourState {
     /// Used to detect selection changes and trigger automatic recomputation.
     #[serde(skip)]
     pub applied_sig: Option<(String, String, String, f64, bool)>,
+    #[serde(skip)]
+    pub(crate) applied_selection: Option<std::sync::Arc<std::collections::HashSet<u32>>>,
     /// Trial detail modal opened by clicking a point (Phase 2).
     #[serde(skip)]
     pub detail_modal: TrialDetailModal,
@@ -92,6 +95,7 @@ impl Default for ObservedContourState {
             error_message: None,
             pending_compute: None,
             applied_sig: None,
+            applied_selection: None,
             detail_modal: TrialDetailModal::default(),
         }
     }
@@ -531,12 +535,11 @@ pub struct WidgetStates {
     /// observed column clones).
     #[serde(skip)]
     pub render_cache: RenderChartCache,
+    #[serde(skip)]
+    pub(crate) filtered_view: Option<crate::state::filter::FilteredStudyView>,
     /// The widget currently maximized via double-click (None = normal display)
     #[serde(skip)]
-    pub maximized_item: Option<crate::state::layout_state::PanelItem>,
-    /// Artifact Animation keeps its initiating instance when maximized.
-    #[serde(skip)]
-    pub maximized_animation_owner: Option<u64>,
+    pub maximized_item: Option<(crate::state::layout_state::PanelItem, u64)>,
     /// State of the open-source license display modal
     #[serde(skip)]
     pub license_modal: LicenseModalState,
@@ -578,6 +581,7 @@ impl WidgetStates {
         self.pdp_chart.result = None;
         self.pdp_2d.result = None;
         self.observed_contour.result = None;
+        self.observed_contour.applied_sig = None;
         self.observed_contour.error_message = None;
         self.surrogate_opt.trained = None;
         self.surrogate_opt.multi_trained = None;

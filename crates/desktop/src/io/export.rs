@@ -176,7 +176,7 @@ pub fn build_csv_string_from_view(
 /// Returns the row indices to export, based on the `StudyView`.
 pub fn select_row_indices_for_export(
     view: &StudyView,
-    selected_indices: &[u32],
+    selected: crate::state::filter::TrialFilter<'_>,
     pareto_indices: &[u32],
     target: &ExportTarget,
 ) -> Vec<usize> {
@@ -184,9 +184,11 @@ pub fn select_row_indices_for_export(
     match target {
         ExportTarget::AllData => (0..n).collect(),
         ExportTarget::SelectedOnly => {
-            let id_set: std::collections::HashSet<u32> = selected_indices.iter().copied().collect();
+            let Some(ids) = selected else {
+                return Vec::new();
+            };
             (0..n)
-                .filter(|&i| view.trial_ids.get(i).is_some_and(|id| id_set.contains(id)))
+                .filter(|&i| view.trial_ids.get(i).is_some_and(|id| ids.contains(id)))
                 .collect()
         }
         ExportTarget::ParetoOnly => {
