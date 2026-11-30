@@ -139,10 +139,12 @@ mod tests {
         let other = study(2, "Alternative", ["z", "x", "y"], [30.0, 10.0, 20.0]);
         let mut incompatible = study(3, "Different goal", ["x", "y", "z"], [5.0; 3]);
         incompatible.meta.directions[2] = Direction::Maximize;
-        let mut state = AppState::default();
-        state.current_study = Some(base.clone());
-        state.comparison_studies = vec![base, other, incompatible];
-        state.comparison_colors = (0..3).map(comparison_color_at).collect();
+        let mut state = AppState {
+            current_study: Some(base.clone()),
+            comparison_studies: vec![base, other, incompatible],
+            comparison_colors: (0..3).map(comparison_color_at).collect(),
+            ..AppState::default()
+        };
         let mut widgets = WidgetStates::default();
         for three_d in [false, true] {
             let ctx = egui::Context::default();
