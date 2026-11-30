@@ -81,6 +81,14 @@ impl MessageHandler {
                 app_state.clear_analysis_results();
                 widget_states.invalidate_analysis_input();
             }
+            for index in (0..app_state.comparison_studies.len()).rev() {
+                if !context
+                    .meta
+                    .has_same_objectives(&app_state.comparison_studies[index].meta)
+                {
+                    app_state.remove_comparison_study(index);
+                }
+            }
             app_state.journal_display = Some(stamp);
             app_state.current_study = Some(context);
             app_state.study_streaming = !complete;
@@ -135,12 +143,18 @@ impl MessageHandler {
         else {
             return;
         };
-        for context in journal.complete_comparison(key, context) {
+        let ready = journal.complete_comparison(key, context);
+        let Some(base) = &app_state.current_study else {
+            return;
+        };
+        for context in ready
+            .into_iter()
+            .filter(|context| base.meta.has_same_objectives(&context.meta))
+        {
             app_state.comparison_studies.push(context);
-            let idx = app_state.comparison_colors.len();
-            app_state
-                .comparison_colors
-                .push(crate::theme::color_compute::comparison_color_at(idx));
+            let color =
+                crate::theme::color_compute::next_comparison_color(&app_state.comparison_colors);
+            app_state.comparison_colors.push(color);
             app_state
                 .comparison_convergence_histories
                 .push(ConvergenceHistory {

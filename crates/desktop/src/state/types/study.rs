@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use std::sync::Arc;
+use std::{borrow::Cow, collections::HashMap};
 
 use tdashboard_analysis::dataframe::DataFrame;
 
@@ -26,6 +26,41 @@ pub struct StudyMeta {
     /// Declared range (low, high) per parameter (display units, numeric parameters only).
     /// Search-space range derived from the log. Used as the search box for surrogate optimization. Empty = range unknown.
     pub param_bounds: HashMap<String, (f64, f64)>,
+}
+
+impl StudyMeta {
+    pub(crate) fn has_same_objectives(&self, other: &Self) -> bool {
+        let count = self.directions.len();
+        if count == 0 || count != other.directions.len() {
+            return false;
+        }
+        let names = self.comparison_objective_names();
+        let other_names = other.comparison_objective_names();
+        names.len() == count
+            && other_names.len() == count
+            && names.iter().enumerate().all(|(index, name)| {
+                !names[..index].contains(name)
+                    && other_names
+                        .iter()
+                        .position(|other_name| other_name == name)
+                        .is_some_and(|other_index| {
+                            self.directions[index] == other.directions[other_index]
+                        })
+            })
+    }
+
+    fn comparison_objective_names(&self) -> Cow<'_, [String]> {
+        // Journal scans omit implicit names until a Study has been projected.
+        if self.objective_names.is_empty() {
+            Cow::Owned(
+                (0..self.directions.len())
+                    .map(|index| format!("obj{index}"))
+                    .collect(),
+            )
+        } else {
+            Cow::Borrowed(&self.objective_names)
+        }
+    }
 }
 
 /// Edit state for the CSV import confirmation dialog.

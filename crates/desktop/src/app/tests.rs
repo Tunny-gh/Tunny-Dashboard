@@ -1628,6 +1628,77 @@ fn d2_comparison_fixture() -> String {
 }
 
 #[test]
+fn compare_filters_by_objective_name_and_direction_after_base_changes() {
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("compare-objectives.log");
+    let mut records = String::new();
+    for (id, (name, objectives, directions)) in [
+        ("base", vec!["loss", "quality"], vec![1, 2]),
+        ("reordered", vec!["quality", "loss"], vec![2, 1]),
+        ("wrong direction", vec!["loss", "quality"], vec![2, 1]),
+        ("renamed", vec!["loss", "cost"], vec![1, 2]),
+        ("fewer", vec!["loss"], vec![1]),
+        ("extra", vec!["loss", "quality", "cost"], vec![1, 2, 1]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for record in [
+            json!({"op_code": 0, "study_name": name, "directions": directions}),
+            json!({"op_code": 3, "study_id": id, "system_attr": {"study:metric_names": objectives}}),
+            json!({"op_code": 4, "study_id": id, "state": 1, "values": vec![1; directions.len()]}),
+        ] {
+            records.push_str(&record.to_string());
+            records.push('\n');
+        }
+    }
+    std::fs::write(&path, records).unwrap();
+
+    let mut app = artifact_test_app(None);
+    app.open_path(path);
+    poll_until(&mut app, |a| a.app_state.all_studies.len() == 6);
+    select_artifact_study(&mut app, 0);
+    assert_eq!(
+        app.app_state
+            .comparison_candidates()
+            .map(|meta| meta.study_id)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    let actions = (1..=5)
+        .map(|id| {
+            let meta = app
+                .app_state
+                .all_studies
+                .iter()
+                .find(|meta| meta.study_id == id)
+                .unwrap();
+            ToolbarAction::AddComparisonStudy(meta.clone())
+        })
+        .collect();
+    app.apply_toolbar_actions(actions);
+    poll_until(&mut app, |a| a.app_state.comparison_studies.len() == 1);
+    assert_eq!(app.app_state.comparison_studies[0].meta.study_id, 1);
+    assert_eq!(
+        app.app_state
+            .journal_studies
+            .as_ref()
+            .unwrap()
+            .managers
+            .len(),
+        2
+    );
+
+    select_artifact_study(&mut app, 2);
+    assert!(app.app_state.comparison_candidates().next().is_none());
+    assert!(app.app_state.comparison_studies.is_empty());
+    assert!(app.app_state.comparison_colors.is_empty());
+    assert!(app.app_state.comparison_convergence_histories.is_empty());
+}
+
+#[test]
 fn d2_replaced_sqlite_callbacks_cannot_overwrite_a_completed_journal_load() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("old.db");

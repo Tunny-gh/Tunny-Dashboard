@@ -43,7 +43,8 @@ directions and parameter ranges; it does not support Reload.
 - **Dark mode** — light/dark theme toggle, persisted with the session
 - **Brushing & Linking** — cross-chart selection synchronized across all views in real time
 - **Free layout** — drag-and-drop chart arrangement
-- **Multi-study comparison** — overlay or side-by-side comparison of multiple studies
+- **Multi-study comparison** — overlay Pareto fronts, optimization histories, EDF curves,
+  and convergence indicators for studies with matching objectives and optimization directions
 - **Artifacts gallery** — browse Optuna artifacts (images) attached to trials
 - **CSV export** — export selected trials with customizable columns
 - **Session persistence** — save and restore the full UI state as a JSON file from the **File** menu; **File ▸ New** closes the open storage and clears the layout to start over, so save a session first if you want to keep it

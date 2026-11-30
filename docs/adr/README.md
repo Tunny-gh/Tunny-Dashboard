@@ -99,3 +99,4 @@ order:
 | 0025 | [Consolidate workspace crate placement](0025-consolidate-workspace-crate-placement.md) | Accepted | 2026-10-24 |
 | 0026 | [Retain partial ALL-objective importance results](0026-retain-partial-all-objective-importance-results.md) | Accepted | 2026-10-25 |
 | 0027 | [Index Journal records for Study selection](0027-index-journal-records-for-study-selection.md) | Accepted | 2026-11-27 |
+| 0028 | [Compare Pareto fronts by study](0028-compare-pareto-fronts-by-study.md) | Accepted | 2026-11-27 |

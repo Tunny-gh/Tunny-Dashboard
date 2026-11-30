@@ -32,16 +32,19 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", libs_dir.display());
     }
 
-    // Copy lib_lightgbm.dll into the cargo target directory so that test
-    // binaries (in target/<profile>/deps/) can find it at runtime on Windows.
+    // Windows loads the DLL from the executable's directory or PATH.
     if cfg!(target_os = "windows") {
         let dll_src = libs_dir.join("lib_lightgbm.dll");
+        println!("cargo:rerun-if-changed={}", dll_src.display());
         if dll_src.exists() {
-            // OUT_DIR = target/<profile>/build/<pkg>-<hash>/out/
-            // Go up 3 levels to reach target/<profile>/
             let out_dir =
                 std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR not set"));
-            if let Some(profile_dir) = out_dir.ancestors().nth(3) {
+            // Cargo 1.100 split the package and hash into separate directories under build/.
+            if let Some(profile_dir) = out_dir
+                .ancestors()
+                .find(|dir| dir.file_name().is_some_and(|name| name == "build"))
+                .and_then(std::path::Path::parent)
+            {
                 let _ = std::fs::copy(&dll_src, profile_dir.join("lib_lightgbm.dll"));
                 let deps_dir = profile_dir.join("deps");
                 if deps_dir.exists() {
