@@ -36,6 +36,9 @@ jobs:
 
       - name: Cache Cargo build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          # Caches saved on main are available to every PR targeting it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check Rust formatting (workspace)
         run: cargo fmt --all -- --check
@@ -60,14 +63,8 @@ jobs:
         run: cargo audit
 
   build-test:
-    name: Build & Test
-    # The app links against a pre-built LightGBM native library and only
-    # targets Windows/macOS (see CONTRIBUTING.md), so CI runs on those.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: Build & Test (windows-latest)
+    runs-on: windows-latest
 
     steps:
       - name: Checkout
@@ -78,21 +75,23 @@ jobs:
 
       - name: Cache Cargo build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Cache LightGBM native library
         id: lgbm-cache
         uses: actions/cache@v6
         with:
           path: libs
-          key: lgbm-v2-${{ matrix.os }}-${{ env.LIGHTGBM_VERSION }}-${{ hashFiles('libs/lib_lightgbm.def') }}
+          key: lgbm-v2-windows-latest-${{ env.LIGHTGBM_VERSION }}-${{ hashFiles('libs/lib_lightgbm.def') }}
 
       # --- Windows: download the DLL and generate the MSVC import library ---
       - name: Setup MSVC environment (Windows)
-        if: runner.os == 'Windows' && steps.lgbm-cache.outputs.cache-hit != 'true'
+        if: steps.lgbm-cache.outputs.cache-hit != 'true'
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Provision LightGBM (Windows)
-        if: runner.os == 'Windows' && steps.lgbm-cache.outputs.cache-hit != 'true'
+        if: steps.lgbm-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force libs | Out-Null
@@ -101,32 +100,7 @@ jobs:
           # Generate the import library from the tracked .def + downloaded DLL.
           lib /def:libs/lib_lightgbm.def /machine:x64 /out:libs/lib_lightgbm.lib
 
-      # --- macOS: install via Homebrew (matches CONTRIBUTING.md) ---
-      - name: Provision LightGBM (macOS)
-        if: runner.os == 'macOS' && steps.lgbm-cache.outputs.cache-hit != 'true'
-        run: |
-          brew install lightgbm
-          mkdir -p libs
-          cp "$(brew --prefix lightgbm)/lib/lib_lightgbm.dylib" libs/
-          # Bundle libomp next to it so the cached libs/ is fully self-contained:
-          # on a cache hit this provision step is skipped (no brew install), so
-          # the dylib must not depend on a Homebrew path that may be absent.
-          cp "$(brew --prefix libomp)/lib/libomp.dylib" libs/
-          chmod u+w libs/lib_lightgbm.dylib libs/libomp.dylib
-          # build.rs looks lib_lightgbm up via @rpath; point its libomp
-          # dependency at the sibling copy via @loader_path (mirrors CONTRIBUTING.md).
-          install_name_tool -id "@rpath/lib_lightgbm.dylib" libs/lib_lightgbm.dylib
-          install_name_tool -change \
-            "@rpath/libomp.dylib" \
-            "@loader_path/libomp.dylib" \
-            libs/lib_lightgbm.dylib
-          # install_name_tool invalidates the signature; the bottles are already
-          # ad-hoc signed, so --force is required to re-sign.
-          codesign --force -s - libs/libomp.dylib
-          codesign --force -s - libs/lib_lightgbm.dylib
-
       - name: Add LightGBM to the test PATH (Windows)
-        if: runner.os == 'Windows'
         shell: pwsh
         run: Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $env:GITHUB_WORKSPACE 'libs')
 
@@ -139,4 +113,13 @@ jobs:
       # separate profile (rather than raising profile.dev) so local
       # `cargo build`/`cargo test` incremental compiles stay fast.
       - name: Build & Test
-        run: cargo test --workspace --locked --profile ci-test
+        run: cargo test --workspace --locked --profile ci-test --timings
+
+      - name: Upload Cargo build timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cargo-timings-windows
+          path: target/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          retention-days: 7

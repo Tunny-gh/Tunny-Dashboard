@@ -100,3 +100,4 @@ order:
 | 0026 | [Retain partial ALL-objective importance results](0026-retain-partial-all-objective-importance-results.md) | Accepted | 2026-10-25 |
 | 0027 | [Index Journal records for Study selection](0027-index-journal-records-for-study-selection.md) | Accepted | 2026-11-27 |
 | 0028 | [Compare Pareto fronts by study](0028-compare-pareto-fronts-by-study.md) | Accepted | 2026-11-27 |
+| 0029 | [Share CI dependency caches through main](0029-share-ci-dependency-caches-through-main.md) | Proposed | 2026-11-30 |
