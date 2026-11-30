@@ -89,6 +89,48 @@ fn assert_selection_gradient(output: &egui::FullOutput, rect: egui::Rect, color:
 }
 
 #[test]
+fn canvas_widget_title_bar_follows_the_frame_corners() {
+    let mut frame = canvas_frames();
+    let mut layout = LayoutState::default();
+    layout
+        .canvas
+        .add(PanelItem::TrialTable, 100.0, 80.0, 200.0, 170.0);
+    let item_rect = layout.canvas.items[0].rect();
+    frame(&mut layout, vec![]);
+    let output = frame(&mut layout, vec![]);
+    let mut rectangles = output
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape) => Some(shape),
+            _ => None,
+        });
+    let border = rectangles
+        .clone()
+        .find(|shape| shape.rect == item_rect && !shape.stroke.is_empty())
+        .expect("Missing widget border");
+    let title_bar = rectangles
+        .find(|shape| {
+            shape.rect.min == item_rect.min
+                && shape.rect.right() == item_rect.right()
+                && shape.rect.bottom() < item_rect.bottom()
+        })
+        .expect("Missing title bar");
+
+    let radius = border.corner_radius.nw;
+    assert!(radius > 0);
+    assert_eq!(border.corner_radius, egui::CornerRadius::same(radius));
+    assert_eq!(
+        title_bar.corner_radius,
+        egui::CornerRadius {
+            nw: radius,
+            ne: radius,
+            ..egui::CornerRadius::ZERO
+        }
+    );
+}
+
+#[test]
 fn canvas_wheel_zooms_around_the_pointer_on_the_background() {
     let mut frame = canvas_frames();
     let mut layout = LayoutState::default();

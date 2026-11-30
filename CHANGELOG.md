@@ -30,6 +30,7 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Changed
 
+- Canvas widgets have rounded corners on their frames and title bars.
 - Pan the canvas by dragging empty space with the right or middle mouse button.
 - Scroll over the canvas background to zoom around the pointer.
 - **Compare** lists only Studies with the same objective names and optimization
