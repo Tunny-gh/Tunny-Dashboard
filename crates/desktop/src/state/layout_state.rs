@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ChartId {
     ParetoScatter2D,
@@ -248,6 +250,12 @@ pub struct CanvasItem {
     pub h: f32,
 }
 
+impl CanvasItem {
+    pub(crate) fn rect(&self) -> egui::Rect {
+        egui::Rect::from_min_size(egui::pos2(self.x, self.y), egui::vec2(self.w, self.h))
+    }
+}
+
 // ----------------------------------------
 // CanvasLayout — state of the freely-placed canvas
 // The order of items is the z-order (last is frontmost). pan/zoom is the viewport
@@ -256,6 +264,16 @@ pub struct CanvasItem {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CanvasLayout {
     pub items: Vec<CanvasItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    groups: Vec<CanvasGroup>,
+    #[serde(skip)]
+    selected_widgets: BTreeSet<u64>,
+    #[serde(skip)]
+    selected_group_members: BTreeSet<u64>,
+    #[serde(skip)]
+    pub(crate) drag: Option<CanvasDrag>,
+    #[serde(skip)]
+    pub(crate) group_rename: Option<CanvasGroupRename>,
     /// Next ID to assign
     pub next_id: u64,
     /// Translation of the viewport transform (screen-coordinate offset)
@@ -265,10 +283,36 @@ pub struct CanvasLayout {
     pub zoom: f32,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CanvasGroup {
+    pub name: String,
+    pub members: BTreeSet<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CanvasGroupRename {
+    pub member: u64,
+    pub name: String,
+    pub focus: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum CanvasDrag {
+    Marquee(egui::Pos2),
+    Group(u64),
+}
+
 impl Default for CanvasLayout {
     fn default() -> Self {
         Self {
             items: Vec::new(),
+            groups: Vec::new(),
+            selected_widgets: BTreeSet::new(),
+            selected_group_members: BTreeSet::new(),
+            drag: None,
+            group_rename: None,
             next_id: 0,
             pan_x: 0.0,
             pan_y: 0.0,
@@ -296,6 +340,262 @@ impl CanvasLayout {
     /// Removes the item with the given ID.
     pub fn remove(&mut self, id: u64) {
         self.items.retain(|it| it.id != id);
+        self.selected_widgets.remove(&id);
+        self.selected_group_members.remove(&id);
+        self.groups.retain_mut(|group| {
+            group.members.remove(&id);
+            !group.members.is_empty()
+        });
+    }
+
+    pub(crate) fn groups(&self) -> &[CanvasGroup] {
+        &self.groups
+    }
+
+    pub(crate) fn group_for(&self, member: u64) -> Option<&CanvasGroup> {
+        self.groups
+            .iter()
+            .find(|group| group.members.contains(&member))
+    }
+
+    pub(crate) fn rename_group(&mut self, member: u64, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        if let Some(group) = self.group_for_mut(member) {
+            group.name = name.to_owned();
+        }
+    }
+
+    pub(crate) fn set_group_color(&mut self, member: u64, color: Option<[u8; 3]>) {
+        if let Some(group) = self.group_for_mut(member) {
+            group.color = color;
+        }
+    }
+
+    fn group_for_mut(&mut self, member: u64) -> Option<&mut CanvasGroup> {
+        self.groups
+            .iter_mut()
+            .find(|group| group.members.contains(&member))
+    }
+
+    pub(crate) fn is_selected(&self, id: u64) -> bool {
+        self.is_widget_selected(id) || self.is_group_selected(id)
+    }
+
+    pub(crate) fn is_widget_selected(&self, id: u64) -> bool {
+        self.selected_widgets.contains(&id)
+    }
+
+    pub(crate) fn is_group_selected(&self, member: u64) -> bool {
+        self.selected_group_members.contains(&member)
+    }
+
+    pub(crate) fn clear_selection(&mut self) {
+        self.selected_widgets.clear();
+        self.selected_group_members.clear();
+    }
+
+    pub(crate) fn select_item(&mut self, id: u64) {
+        self.clear_selection();
+        self.selected_widgets.insert(id);
+    }
+
+    pub(crate) fn toggle_item_selection(&mut self, id: u64) {
+        if !self.selected_widgets.remove(&id) {
+            self.selected_widgets.insert(id);
+        }
+    }
+
+    pub(crate) fn select_group(&mut self, member: u64) {
+        self.clear_selection();
+        self.toggle_group_selection(member);
+    }
+
+    pub(crate) fn toggle_group_selection(&mut self, member: u64) {
+        let Some(group) = self
+            .groups
+            .iter()
+            .find(|group| group.members.contains(&member))
+        else {
+            return;
+        };
+        if self.selected_group_members.contains(&member) {
+            self.selected_group_members
+                .retain(|id| !group.members.contains(id));
+        } else {
+            self.selected_group_members.extend(&group.members);
+        }
+    }
+
+    pub(crate) fn select_in_rect(&mut self, rect: egui::Rect) {
+        self.selected_widgets = self
+            .items
+            .iter()
+            .filter(|item| rect.intersects(item.rect()))
+            .map(|item| item.id)
+            .collect();
+        self.selected_group_members.clear();
+        for group in &self.groups {
+            if !group.members.is_disjoint(&self.selected_widgets) {
+                self.selected_group_members.extend(&group.members);
+            }
+        }
+        self.selected_widgets
+            .retain(|id| !self.selected_group_members.contains(id));
+    }
+
+    pub(crate) fn can_group_selection(&self) -> bool {
+        self.can_group_widgets(&self.expanded_selection())
+    }
+
+    fn can_group_widgets(&self, selection: &BTreeSet<u64>) -> bool {
+        selection.len() > 1 && self.groups.iter().all(|group| &group.members != selection)
+    }
+
+    fn expanded_selection(&self) -> BTreeSet<u64> {
+        let mut selection: BTreeSet<_> = self
+            .selected_widgets
+            .union(&self.selected_group_members)
+            .copied()
+            .collect();
+        for group in &self.groups {
+            if !group.members.is_disjoint(&self.selected_widgets) {
+                selection.extend(&group.members);
+            }
+        }
+        selection
+    }
+
+    pub(crate) fn can_ungroup_selection(&self) -> bool {
+        self.groups.iter().any(|group| {
+            !group.members.is_disjoint(&self.selected_group_members)
+                || !group.members.is_disjoint(&self.selected_widgets)
+        })
+    }
+
+    fn selected_group_to_edit(&self) -> Option<usize> {
+        let mut groups = self
+            .groups
+            .iter()
+            .enumerate()
+            .filter(|(_, group)| !group.members.is_disjoint(&self.selected_group_members));
+        let (index, _) = groups.next()?;
+        groups.next().is_none().then_some(index)
+    }
+
+    fn ungrouped_selection(&self) -> impl Iterator<Item = u64> + '_ {
+        self.selected_widgets
+            .iter()
+            .copied()
+            .filter(|&id| self.group_for(id).is_none())
+    }
+
+    pub(crate) fn can_add_selection_to_group(&self) -> bool {
+        self.selected_group_to_edit().is_some() && self.ungrouped_selection().next().is_some()
+    }
+
+    pub(crate) fn add_selection_to_group(&mut self) {
+        let Some(index) = self.selected_group_to_edit() else {
+            return;
+        };
+        let additions: Vec<_> = self.ungrouped_selection().collect();
+        for id in additions {
+            self.groups[index].members.insert(id);
+            self.selected_widgets.remove(&id);
+            self.selected_group_members.insert(id);
+        }
+    }
+
+    pub(crate) fn can_remove_selection_from_group(&self) -> bool {
+        self.selected_group_to_edit().is_some_and(|index| {
+            !self.groups[index]
+                .members
+                .is_disjoint(&self.selected_widgets)
+        })
+    }
+
+    pub(crate) fn remove_selection_from_group(&mut self) {
+        let Some(index) = self.selected_group_to_edit() else {
+            return;
+        };
+        let group = &mut self.groups[index];
+        group
+            .members
+            .retain(|id| !self.selected_widgets.contains(id));
+        self.selected_group_members
+            .retain(|id| group.members.contains(id));
+        if group.members.is_empty() {
+            self.groups.remove(index);
+        }
+    }
+
+    pub(crate) fn group_selection(&mut self) {
+        let selection = self.expanded_selection();
+        if self.can_group_widgets(&selection) {
+            let first_group = self
+                .groups
+                .iter()
+                .find(|group| !group.members.is_disjoint(&selection));
+            let color = first_group.and_then(|group| group.color);
+            let name = first_group
+                .map(|group| group.name.clone())
+                .unwrap_or_else(|| {
+                    (1..)
+                        .map(|number| format!("Group {number}"))
+                        .find(|name| self.groups.iter().all(|group| group.name != *name))
+                        .expect("An unused group name exists")
+                });
+            self.groups
+                .retain(|group| group.members.is_disjoint(&selection));
+            self.selected_widgets.clear();
+            self.selected_group_members.clone_from(&selection);
+            self.groups.push(CanvasGroup {
+                name,
+                members: selection,
+                color,
+            });
+        }
+    }
+
+    pub(crate) fn ungroup_selection(&mut self) {
+        self.groups.retain(|group| {
+            if group.members.is_disjoint(&self.selected_group_members)
+                && group.members.is_disjoint(&self.selected_widgets)
+            {
+                true
+            } else {
+                self.selected_widgets.extend(&group.members);
+                false
+            }
+        });
+        self.selected_group_members.clear();
+    }
+
+    pub(crate) fn move_item(&mut self, id: u64, delta: egui::Vec2) {
+        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
+            item.x += delta.x;
+            item.y += delta.y;
+        }
+    }
+
+    pub(crate) fn move_group(&mut self, member: u64, delta: egui::Vec2) {
+        let Some(group) = self
+            .groups
+            .iter()
+            .find(|group| group.members.contains(&member))
+        else {
+            return;
+        };
+        for item in self
+            .items
+            .iter_mut()
+            .filter(|item| group.members.contains(&item.id))
+        {
+            item.x += delta.x;
+            item.y += delta.y;
+        }
     }
 }
 
@@ -380,5 +680,39 @@ mod tests {
         c.remove(id0);
         assert_eq!(c.items.len(), 1);
         assert_eq!(c.items[0].id, id1);
+    }
+
+    #[test]
+    fn selecting_a_group_member_extends_the_selection_to_the_whole_group() {
+        let mut canvas = CanvasLayout::default();
+        let first = canvas.add(PanelItem::TrialTable, 0.0, 0.0, 100.0, 100.0);
+        let second = canvas.add(PanelItem::TrialTable, 200.0, 0.0, 100.0, 100.0);
+        let third = canvas.add(PanelItem::TrialTable, 400.0, 0.0, 100.0, 100.0);
+        canvas.select_in_rect(egui::Rect::from_min_max(
+            egui::Pos2::ZERO,
+            egui::pos2(250.0, 50.0),
+        ));
+        canvas.group_selection();
+        canvas.rename_group(first, "Trends");
+        canvas.set_group_color(first, Some([115, 145, 114]));
+
+        canvas.select_in_rect(egui::Rect::from_min_max(
+            egui::pos2(250.0, 0.0),
+            egui::pos2(450.0, 50.0),
+        ));
+        assert!(canvas.is_selected(first));
+        canvas.group_selection();
+
+        canvas.remove(first);
+        assert_eq!(canvas.group_for(third).unwrap().name, "Trends");
+        assert_eq!(
+            canvas.group_for(third).unwrap().color,
+            Some([115, 145, 114])
+        );
+        canvas.remove(second);
+        assert!(canvas.group_for(third).is_some());
+        canvas.remove(third);
+        assert!(canvas.group_for(third).is_none());
+        assert!(!canvas.can_ungroup_selection());
     }
 }

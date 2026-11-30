@@ -17,16 +17,13 @@ const FIT_MARGIN: f32 = 24.0;
 /// Returns the bounding box (in world coordinates) of a set of items.
 ///
 /// Returns `None` if the items are empty.
-pub(crate) fn items_bbox(items: &[CanvasItem]) -> Option<egui::Rect> {
-    let mut iter = items.iter();
-    let first = iter.next()?;
-    let mut bbox =
-        egui::Rect::from_min_size(egui::pos2(first.x, first.y), egui::vec2(first.w, first.h));
-    for item in iter {
-        let r = egui::Rect::from_min_size(egui::pos2(item.x, item.y), egui::vec2(item.w, item.h));
-        bbox = bbox.union(r);
-    }
-    Some(bbox)
+pub(crate) fn items_bbox<'a>(
+    items: impl IntoIterator<Item = &'a CanvasItem>,
+) -> Option<egui::Rect> {
+    items
+        .into_iter()
+        .map(CanvasItem::rect)
+        .reduce(egui::Rect::union)
 }
 
 /// Returns the pan such that `world_center` ends up at `area.center()`.
