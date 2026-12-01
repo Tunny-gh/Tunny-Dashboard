@@ -79,17 +79,45 @@ fn render_line_strokes(
     output
         .shapes
         .iter()
-        .filter_map(|shape| match &shape.shape {
-            egui::Shape::LineSegment { points, stroke }
-                if points[0].x != points[1].x
-                    && axis_x.contains(&points[0].x)
-                    && axis_x.contains(&points[1].x) =>
-            {
-                Some(*stroke)
-            }
-            _ => None,
+        .filter_map(|shape| {
+            let egui::Shape::Path(path) = &shape.shape else {
+                return None;
+            };
+            let egui::epaint::ColorMode::Solid(color) = path.stroke.color else {
+                return None;
+            };
+            path.points
+                .iter()
+                .all(|point| axis_x.contains(&point.x))
+                .then(|| {
+                    std::iter::repeat_n(
+                        egui::Stroke::new(path.stroke.width, color),
+                        path.points.len().saturating_sub(1),
+                    )
+                })
         })
+        .flatten()
         .collect()
+}
+
+#[test]
+fn canvas_preview_reduces_painted_lines_until_the_gesture_ends() {
+    let values: Vec<_> = (0..1_200)
+        .map(|row| [f64::from(row), f64::from(row % 4), 1.0])
+        .collect();
+    let view = color_test_view(&values);
+    let mut chart = ParallelCoordsChart {
+        canvas_preview: true,
+        ..Default::default()
+    };
+    let preview = render_line_strokes(&mut chart, &view).len();
+    assert!((1..=MAX_CANVAS_PREVIEW_POLYLINES * 2).contains(&preview));
+
+    chart.canvas_preview = false;
+    assert_eq!(
+        render_line_strokes(&mut chart, &view).len(),
+        values.len() * 2
+    );
 }
 
 #[test]

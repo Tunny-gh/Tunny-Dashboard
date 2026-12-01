@@ -687,7 +687,7 @@ mod tests {
         use std::sync::Arc;
         use tdashboard_analysis::dataframe::{DataFrame, TrialRow};
 
-        let make_row = |id, value| TrialRow {
+        let make_row = |id, value: serde_json::Value| TrialRow {
             trial_id: id,
             trial_number: id,
             param_display: HashMap::new(),
@@ -696,7 +696,7 @@ mod tests {
             objective_values: vec![],
             user_attrs_numeric: HashMap::new(),
             user_attrs_string: HashMap::new(),
-            user_attrs_json: HashMap::from([("items".to_string(), value)]),
+            user_attrs_json: HashMap::from([("items".to_string(), value.into())]),
             constraint_values: vec![],
         };
         let df = DataFrame::from_trials(

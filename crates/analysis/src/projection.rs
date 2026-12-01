@@ -2,6 +2,7 @@
 use crate::data::extras::{StudyExtras, TrialExtra};
 use crate::dataframe::{DataFrame, TrialRow};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use tdashboard_study::*;
 
 pub use tdashboard_study::Direction as OptimizationDirection;
@@ -19,21 +20,6 @@ pub struct StudyMeta {
     pub user_attr_names: Vec<String>,
     pub has_constraints: bool,
     pub param_bounds: std::collections::HashMap<String, (f64, f64)>,
-}
-
-fn insert_user_attr(
-    key: &str,
-    value: serde_json::Value,
-    numeric: &mut std::collections::HashMap<String, f64>,
-    text: &mut std::collections::HashMap<String, String>,
-    json: &mut std::collections::HashMap<String, serde_json::Value>,
-) {
-    if let Some(number) = value.as_f64() {
-        numeric.insert(key.to_string(), number);
-    } else if let Some(string) = value.as_str() {
-        text.insert(key.to_string(), string.to_string());
-    }
-    json.insert(key.to_string(), value);
 }
 
 #[derive(Clone, Debug)]
@@ -236,18 +222,21 @@ fn project_with_schema(input: &StudyInput, previous: Option<&DataFrame>) -> Proj
             .collect();
         for (name, value) in trial.user_attributes.iter() {
             attrs.insert(name.clone());
-            if let AttributeValue::Number(number) = value.as_ref() {
-                row.user_attrs_numeric.insert(name.clone(), number.0);
-                continue;
+            let json = match value.as_ref() {
+                AttributeValue::Number(number) => {
+                    row.user_attrs_numeric.insert(name.clone(), number.0);
+                    continue;
+                }
+                AttributeValue::Json(json) => Arc::clone(json),
+                value => Arc::new(value.json_view()),
+            };
+            if let Some(number) = json.as_f64() {
+                row.user_attrs_numeric.insert(name.clone(), number);
+            } else if let Some(string) = json.as_str() {
+                row.user_attrs_string
+                    .insert(name.clone(), string.to_owned());
             }
-            let value = value.json_view();
-            insert_user_attr(
-                name,
-                value,
-                &mut row.user_attrs_numeric,
-                &mut row.user_attrs_string,
-                &mut row.user_attrs_json,
-            );
+            row.user_attrs_json.insert(name.clone(), json);
         }
         numeric_attrs.extend(row.user_attrs_numeric.keys().cloned());
         string_attrs.extend(row.user_attrs_string.keys().cloned());

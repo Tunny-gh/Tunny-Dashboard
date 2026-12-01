@@ -322,7 +322,7 @@ pub fn parse_single_study_rows(
             let Ok(decoded) = crate::optuna_json::record(value_json) else {
                 return Ok(());
             };
-            let attribute = decoded.attribute(decoded.root());
+            let attribute = decoded.attribute(decoded.root().clone());
             let value = decoded.json;
             let Ok(trial_id) = u32::try_from(trial_id) else {
                 return Ok(());

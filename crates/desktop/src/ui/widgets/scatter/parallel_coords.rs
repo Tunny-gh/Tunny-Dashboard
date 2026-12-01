@@ -9,6 +9,7 @@ use crate::ui::widgets::scatter_matrix::downsample_indices_to_cap;
 
 mod brush;
 mod layout;
+mod line_texture;
 #[cfg(test)]
 mod tests;
 
@@ -20,12 +21,15 @@ pub use layout::{
     build_axis_order, feasible_color_range, fmt_tick_value, normalize_value,
     normalized_to_screen_y, visible_axis_indices,
 };
+use line_texture::{LineTexture, Polyline, TextureKey};
 
 /// Max number of PCP polylines to draw. Each trial draws (n_visible-1) line
 /// segments, which is more expensive than a scatter point, so we adopt the
 /// same cap as `MAX_SCATTER_POINTS` in scatter_matrix (trials currently
 /// selected by a brush are exempt from downsampling and are always drawn).
 const MAX_PCP_POLYLINES: usize = 1500;
+const MAX_CANVAS_PREVIEW_POLYLINES: usize = 160;
+const MAX_SOFTWARE_RESIZE_POLYLINES: usize = 48;
 const DEFAULT_LINE_WIDTH: f32 = 0.8;
 
 fn normalize_line_width(value: f32) -> f32 {
@@ -94,6 +98,16 @@ pub struct ParallelCoordsChart {
     /// Width in egui points for brush-passing rows, or all rows without brushes.
     #[serde(deserialize_with = "deserialize_line_width")]
     pub line_width: f32,
+    #[serde(skip)]
+    pub(crate) canvas_preview: bool,
+    #[serde(skip)]
+    pub(crate) software_resize_preview: bool,
+    #[serde(skip)]
+    pub(crate) software_canvas_zoom: Option<f32>,
+    #[serde(skip)]
+    line_texture: LineTexture,
+    #[serde(skip)]
+    draw_targets_revision: u64,
 }
 
 impl Default for ParallelCoordsChart {
@@ -116,11 +130,20 @@ impl Default for ParallelCoordsChart {
             show_infeasible: true,
             color_axis: None,
             line_width: DEFAULT_LINE_WIDTH,
+            canvas_preview: false,
+            software_resize_preview: false,
+            software_canvas_zoom: None,
+            line_texture: LineTexture::default(),
+            draw_targets_revision: 0,
         }
     }
 }
 
 impl ParallelCoordsChart {
+    pub(crate) fn release_offscreen_texture(&mut self) {
+        self.line_texture.release();
+    }
+
     fn line_width_control(&mut self, ui: &mut egui::Ui) -> egui::Response {
         ui.horizontal(|ui| {
             ui.spacing_mut().slider_width = ui
@@ -328,6 +351,7 @@ impl ParallelCoordsChart {
                         && ids.as_ref() == group_selection
                 });
         if !draw_targets_key_matches {
+            self.draw_targets_revision += 1;
             let targets: Vec<(usize, bool)> = if has_active_brush {
                 let downsampled_set: std::collections::HashSet<usize> =
                     downsampled.iter().map(|&i| i as usize).collect();
@@ -361,108 +385,158 @@ impl ParallelCoordsChart {
         }
         let draw_targets = self.draw_targets_cache.as_ref().unwrap();
 
-        let full_color_range = match cols.get(color_axis_idx).and_then(|c| c.as_ref()) {
-            Some(col) => feasible_color_range(col, feas, col_ranges[color_axis_idx]),
-            None => col_ranges[color_axis_idx],
-        };
-        // Brush-passing rows are never downsampled, so this includes every
-        // selected feasible value without changing the axis coordinate ranges.
-        let color_range = if has_active_brush {
-            cols.get(color_axis_idx).and_then(|col| {
-                layout::selected_color_range(col.unwrap_or(&[]), feas, draw_targets)
-            })
-        } else {
-            Some(full_color_range)
-        };
-
-        // Draw each trial as a (semi-transparent) polyline.
-        // Draw the out-of-selection (grayed-out) lines first, then overlay
-        // the in-selection lines on top. The scratch buffer is reused for
-        // lines drawn immediately (not selected) to avoid a per-trial
-        // allocation; only the in-selection lines drawn on top are cloned
-        // individually so they can be drawn together afterward.
-        let mut selected_polylines: Vec<(Vec<egui::Pos2>, egui::Color32)> = Vec::new();
-        let mut point_scratch: Vec<egui::Pos2> = Vec::with_capacity(n_visible);
-        for &(t_idx, in_selection) in draw_targets {
-            let feasible = feas.is_feasible(t_idx);
-
-            if feas.state(t_idx) == tdashboard_analysis::dataframe::FeasibilityState::Infeasible
-                && !show_infeasible
-            {
-                continue;
-            }
-
-            let color = if !in_selection {
-                COLOR_PARALLEL_LINE_UNSELECTED()
-            } else if feasible {
-                // Normalize the selected axis's value to [0,1] and look up the color via the colormap.
-                let base_color = cols
-                    .get(color_axis_idx)
-                    .and_then(|c| c.as_ref())
-                    .and_then(|c| c.get(t_idx))
-                    .copied()
-                    .map(|v| {
-                        // Nonfinite observations keep their existing rendering;
-                        // they neither define nor use the selected finite scale.
-                        let (mn, mx) = if !v.is_finite() {
-                            full_color_range
-                        } else {
-                            color_range.unwrap_or((f64::INFINITY, f64::NEG_INFINITY))
-                        };
-                        cmap.interpolate(normalize_value(v, mn, mx))
-                    })
-                    .unwrap_or(COLOR_PARALLEL_LINE_DEFAULT());
-                let [r, g, b, _] = rgba_key(base_color);
-                rgba_to_color32([r, g, b, 120])
-            } else if feas.state(t_idx)
-                == tdashboard_analysis::dataframe::FeasibilityState::Unverified
-            {
-                crate::theme::chart_colors::COLOR_UNVERIFIED()
+        let line_width = self.line_width;
+        let unselected = COLOR_PARALLEL_LINE_UNSELECTED();
+        let default_color = COLOR_PARALLEL_LINE_DEFAULT();
+        let unverified = crate::theme::chart_colors::COLOR_UNVERIFIED();
+        let infeasible = COLOR_INFEASIBLE();
+        let build_lines = |limit| {
+            let color_column = cols.get(color_axis_idx).copied().flatten();
+            let axis_range = col_ranges[color_axis_idx];
+            let full_color_range = color_column.map_or(axis_range, |col| {
+                feasible_color_range(col, feas, axis_range)
+            });
+            let color_range = if has_active_brush {
+                layout::selected_color_range(color_column.unwrap_or(&[]), feas, draw_targets)
             } else {
-                COLOR_INFEASIBLE()
+                Some(full_color_range)
             };
+            // Keep the brush-passing lines above the grayed-out lines.
+            let mut polylines = Vec::new();
+            let mut selected_polylines = Vec::new();
+            let step = draw_targets.len().div_ceil(limit).max(1);
+            for &(t_idx, in_selection) in draw_targets.iter().step_by(step) {
+                let feasible = feas.is_feasible(t_idx);
 
-            point_scratch.clear();
-            let mut valid = true;
-            for (disp, &orig) in visible.iter().enumerate() {
-                let val_opt = cols
-                    .get(orig)
-                    .and_then(|c| c.as_ref())
-                    .and_then(|c| c.get(t_idx))
-                    .copied();
-                let Some(val) = val_opt else {
-                    valid = false;
-                    break;
-                };
-                let (mn, mx) = col_ranges[orig];
-                let norm = normalize_value(val, mn, mx);
-                let y = normalized_to_screen_y(norm, axis_top, axis_bottom);
-                point_scratch.push(egui::pos2(axis_x[disp], y));
-            }
-            if valid && point_scratch.len() >= 2 {
-                if in_selection && has_active_brush {
-                    // Draw in-selection lines together on top afterward.
-                    selected_polylines.push((point_scratch.clone(), color));
+                if feas.state(t_idx) == tdashboard_analysis::dataframe::FeasibilityState::Infeasible
+                    && !show_infeasible
+                {
+                    continue;
+                }
+
+                let color = if !in_selection {
+                    unselected
+                } else if feasible {
+                    // Normalize the selected axis's value to [0,1] and look up the color via the colormap.
+                    let base_color = color_column
+                        .and_then(|c| c.get(t_idx))
+                        .copied()
+                        .map(|v| {
+                            // Nonfinite observations keep their existing rendering;
+                            // they neither define nor use the selected finite scale.
+                            let (mn, mx) = if !v.is_finite() {
+                                full_color_range
+                            } else {
+                                color_range.unwrap_or((f64::INFINITY, f64::NEG_INFINITY))
+                            };
+                            cmap.interpolate(normalize_value(v, mn, mx))
+                        })
+                        .unwrap_or(default_color);
+                    let [r, g, b, _] = rgba_key(base_color);
+                    rgba_to_color32([r, g, b, 120])
+                } else if feas.state(t_idx)
+                    == tdashboard_analysis::dataframe::FeasibilityState::Unverified
+                {
+                    unverified
                 } else {
+                    infeasible
+                };
+
+                let mut points = Vec::with_capacity(n_visible);
+                let mut valid = true;
+                for (disp, &orig) in visible.iter().enumerate() {
+                    let val_opt = cols
+                        .get(orig)
+                        .and_then(|c| c.as_ref())
+                        .and_then(|c| c.get(t_idx))
+                        .copied();
+                    let Some(val) = val_opt else {
+                        valid = false;
+                        break;
+                    };
+                    let (mn, mx) = col_ranges[orig];
+                    let norm = normalize_value(val, mn, mx);
+                    let y = normalized_to_screen_y(norm, axis_top, axis_bottom);
+                    points.push(egui::pos2(axis_x[disp], y));
+                }
+                if valid {
                     let width = if in_selection {
-                        self.line_width
+                        line_width
                     } else {
                         DEFAULT_LINE_WIDTH
                     };
-                    for pair in point_scratch.windows(2) {
-                        painter.line_segment([pair[0], pair[1]], egui::Stroke::new(width, color));
+                    let mut draw = |points| {
+                        let path = Polyline {
+                            points,
+                            width,
+                            color,
+                        };
+                        if in_selection && has_active_brush {
+                            selected_polylines.push(path);
+                        } else {
+                            polylines.push(path);
+                        }
+                    };
+                    if points.iter().all(|point| point.is_finite()) {
+                        draw(points);
+                    } else {
+                        // Missing numerical observations leave gaps between axes.
+                        for run in points
+                            .split(|point| !point.is_finite())
+                            .filter(|run| run.len() >= 2)
+                        {
+                            draw(run.to_vec());
+                        }
                     }
                 }
             }
-        }
-        // Overlay the in-selection lines on top.
-        for (points, color) in &selected_polylines {
-            for pair in points.windows(2) {
-                painter.line_segment(
-                    [pair[0], pair[1]],
-                    egui::Stroke::new(self.line_width, *color),
-                );
-            }
+            polylines.extend(selected_polylines);
+            polylines
+        };
+
+        let texture_key = self
+            .software_canvas_zoom
+            .filter(|_| {
+                !self.canvas_preview && draw_targets.len().saturating_mul(n_visible - 1) >= 2048
+            })
+            .and_then(|zoom| {
+                Some(TextureKey {
+                    size: line_texture::texture_size(ui, available, zoom)?,
+                    geometry: axis_x
+                        .iter()
+                        .map(|x| x - available.left())
+                        .chain([
+                            axis_top - available.top(),
+                            axis_bottom - available.top(),
+                            available.width(),
+                            available.height(),
+                        ])
+                        .collect(),
+                    axes: visible.clone(),
+                    draw_targets_revision: self.draw_targets_revision,
+                    color_axis_idx,
+                    color_stops: cmap.stops.clone(),
+                    colors: [unselected, default_color, unverified, infeasible],
+                    line_width,
+                    show_infeasible,
+                })
+            });
+        let preparing_texture = texture_key.is_some();
+        let drawn = texture_key.is_some_and(|key| {
+            self.line_texture
+                .show(&painter, available, key, || build_lines(draw_targets.len()))
+        });
+        if !drawn {
+            let limit = if self.software_resize_preview || preparing_texture {
+                MAX_SOFTWARE_RESIZE_POLYLINES
+            } else if self.canvas_preview {
+                MAX_CANVAS_PREVIEW_POLYLINES
+            } else {
+                draw_targets.len().max(1)
+            };
+            painter.extend(build_lines(limit).into_iter().map(|line| {
+                egui::Shape::line(line.points, egui::Stroke::new(line.width, line.color))
+            }));
         }
 
         // Draw the vertical axes, labels, and ticks on top.

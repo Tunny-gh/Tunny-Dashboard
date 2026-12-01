@@ -77,6 +77,47 @@ fn canvas_frames_with(
 }
 
 #[test]
+fn canvas_draws_a_widget_again_when_panned_into_view() {
+    let mut frame = canvas_frames();
+    let mut layout = LayoutState::default();
+    layout
+        .canvas
+        .add(PanelItem::TrialTable, 1_000.0, 50.0, 200.0, 150.0);
+    let has_table = |output: egui::FullOutput| {
+        output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "Trial Table")
+        })
+    };
+    assert!(!has_table(frame(&mut layout, vec![])));
+    layout.canvas.pan_x = -900.0;
+    frame(&mut layout, vec![]);
+    assert!(has_table(frame(&mut layout, vec![])));
+    layout.canvas.pan_x = 0.0;
+    assert!(!has_table(frame(&mut layout, vec![])));
+    layout.canvas.pan_x = -900.0;
+    assert!(has_table(frame(&mut layout, vec![])));
+}
+
+#[test]
+fn moving_a_widget_paints_it_at_the_new_position_in_the_same_frame() {
+    let mut frame = canvas_frames();
+    let mut layout = LayoutState::default();
+    layout
+        .canvas
+        .add(PanelItem::TrialTable, 70.0, 75.0, 210.0, 200.0);
+    frame(&mut layout, vec![]);
+    let before = text_position(&frame(&mut layout, vec![]), "Trial Table");
+    frame(
+        &mut layout,
+        vec![pointer_button(PointerButton::Primary, before, true)],
+    );
+    let delta = vec2(35.0, 12.0);
+    let dragged = frame(&mut layout, vec![Event::PointerMoved(before + delta)]);
+    assert_eq!(layout.canvas.items[0].rect().min, pos2(105.0, 87.0));
+    assert!((text_position(&dragged, "Trial Table") - before - delta).length() < 0.01);
+}
+
+#[test]
 fn brushing_filters_only_tables_in_the_same_canvas_group() {
     use crate::state::app_state::{Direction, StudyContext, StudyMeta, TrialRow};
     use crate::state::layout_state::ChartId;
@@ -300,10 +341,6 @@ fn canvas_groups_marquee_selection_via_shortcut_and_context_menu() {
     assert!(layout.canvas.is_selected(second));
     assert!(!layout.canvas.is_selected(third));
     assert_eq!((layout.canvas.pan_x, layout.canvas.pan_y), (40.0, 35.0));
-    // Widget areas fade in when first rendered.
-    for _ in 0..12 {
-        frame(&mut layout, vec![]);
-    }
     let output = frame(&mut layout, vec![]);
     let first_rect = egui::Rect::from_min_size(pos2(115.0, 95.0), vec2(150.0, 127.5));
     assert_selection_gradient(&output, first_rect, crate::theme::ACCENT_BLUE());

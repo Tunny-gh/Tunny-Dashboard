@@ -469,6 +469,12 @@ impl RenderChartCache {
 pub struct WidgetStates {
     #[serde(skip)]
     pub analysis_consumer: u64,
+    #[serde(skip)]
+    pub(crate) canvas_window_size: Option<egui::Vec2>,
+    #[serde(skip)]
+    pub(crate) canvas_resize_preview_until: f64,
+    #[serde(skip)]
+    pub(crate) canvas_software_renderer: Option<bool>,
     pub pareto_2d: ParetoScatter2D,
     pub pareto_3d: Pareto3dChart,
     pub opt_history: OptimizationHistoryChart,

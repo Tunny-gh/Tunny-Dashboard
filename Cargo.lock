@@ -6151,6 +6151,7 @@ dependencies = [
  "ico",
  "image",
  "open",
+ "rayon",
  "rfd",
  "rusqlite",
  "serde",
@@ -6160,6 +6161,7 @@ dependencies = [
  "tdashboard-optimization-runner",
  "tdashboard-study",
  "tempfile",
+ "tiny-skia",
  "winres",
 ]
 

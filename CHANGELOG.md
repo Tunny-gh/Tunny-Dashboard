@@ -30,6 +30,18 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Changed
 
+- Large Optuna Journal Studies load faster, and the canvas skips chart work
+  outside the viewport. Moving widgets, selecting groups, and resizing the
+  window do less work when charts contain many trials. Parallel Coordinates
+  uses a smaller rendering sample during these interactions. Trial Table
+  shows bounded previews of large user attributes, with full values available
+  in Trial Details and CSV exports.
+- Window resizing on software graphics adapters draws fewer
+  trial markers in Optimization History and Pareto Scatter 2D and fewer
+  lines in Parallel Coordinates. Normal chart detail returns when resizing ends.
+  Optimization History also draws flat stretches of Best Value as single segments.
+- Dense Parallel Coordinates canvas charts cache their line layers on software
+  graphics adapters, reducing the delay on the first window resize.
 - Trial brushing, highlighting, and parameter filters are shared by widgets in
   the same canvas group. Ungrouped widgets keep their own selection. Select a
   group or widget on the canvas to set its filters or export its selected trials.

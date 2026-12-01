@@ -155,17 +155,17 @@ fn trial_summary_keeps_json_attributes_and_omits_missing_keys() {
 
     let mut first = row(0, &[], &[1.0]);
     first.user_attrs_json = HashMap::from([
-        ("flag".to_string(), json!(true)),
-        ("nothing".to_string(), json!(null)),
-        ("list".to_string(), json!([1, false])),
-        ("details".to_string(), json!({"b": 2, "a": 1})),
-        ("literal".to_string(), json!("{\"a\":1}")),
-        ("mixed".to_string(), json!(1.25)),
+        ("flag".to_string(), json!(true).into()),
+        ("nothing".to_string(), json!(null).into()),
+        ("list".to_string(), json!([1, false]).into()),
+        ("details".to_string(), json!({"b": 2, "a": 1}).into()),
+        ("literal".to_string(), json!("{\"a\":1}").into()),
+        ("mixed".to_string(), json!(1.25).into()),
     ]);
     let mut second = row(1, &[], &[2.0]);
     second
         .user_attrs_json
-        .insert("mixed".to_string(), json!("text"));
+        .insert("mixed".to_string(), json!("text").into());
     let df = DataFrame::from_trials(&[first, second], &[], &["obj0".to_string()], &[], &[], 0);
     let mut meta = meta_single();
     meta.param_names.clear();

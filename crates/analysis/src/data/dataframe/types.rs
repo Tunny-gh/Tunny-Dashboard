@@ -18,6 +18,6 @@ pub struct TrialRow {
     pub objective_values: Vec<f64>,
     pub user_attrs_numeric: HashMap<String, f64>,
     pub user_attrs_string: HashMap<String, String>,
-    pub user_attrs_json: HashMap<String, serde_json::Value>,
+    pub user_attrs_json: HashMap<String, std::sync::Arc<serde_json::Value>>,
     pub constraint_values: Vec<f64>,
 }

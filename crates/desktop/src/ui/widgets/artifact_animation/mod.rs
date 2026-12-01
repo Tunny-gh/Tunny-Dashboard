@@ -238,6 +238,10 @@ impl ArtifactAnimation {
         self.runtime.next_tick = None;
     }
 
+    pub(crate) fn is_playing(&self) -> bool {
+        self.runtime.playing
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,

@@ -30,35 +30,45 @@ impl Record {
             }
         })
     }
-    pub fn attribute(&self, value: &Value) -> tdashboard_study::AttributeValue {
+    pub fn take(&mut self, field: &str) -> Option<Value> {
+        self.extended
+            .as_mut()
+            .unwrap_or(&mut self.json)
+            .as_object_mut()?
+            .remove(field)
+    }
+    pub fn attribute(&self, value: Value) -> tdashboard_study::AttributeValue {
         use tdashboard_study::{AttributeValue, Number};
-        if !self.marker.is_empty() && value.get(&self.marker).is_some() {
-            return AttributeValue::Number(Number(self.number(value).unwrap()));
+        if self.marker.is_empty() {
+            return value.into();
+        }
+        if value.get(&self.marker).is_some() {
+            return AttributeValue::Number(Number(self.number(&value).unwrap()));
         }
         match value {
-            Value::Array(values) => {
-                let values: Vec<_> = values.iter().map(|v| self.attribute(v)).collect();
-                if values.iter().all(|v| matches!(v, AttributeValue::Json(_))) {
-                    AttributeValue::Json(value.clone())
-                } else {
-                    AttributeValue::Array(values)
-                }
+            Value::Array(values) if values.iter().any(|v| self.contains_nonfinite(v)) => {
+                AttributeValue::Array(values.into_iter().map(|v| self.attribute(v)).collect())
             }
+            Value::Object(values) if values.values().any(|v| self.contains_nonfinite(v)) => {
+                AttributeValue::Object(
+                    values
+                        .into_iter()
+                        .map(|(key, value)| (key, self.attribute(value)))
+                        .collect(),
+                )
+            }
+            _ => value.into(),
+        }
+    }
+
+    fn contains_nonfinite(&self, value: &Value) -> bool {
+        match value {
+            Value::Array(values) => values.iter().any(|v| self.contains_nonfinite(v)),
             Value::Object(values) => {
-                let values: std::collections::BTreeMap<_, _> = values
-                    .iter()
-                    .map(|(k, v)| (k.clone(), self.attribute(v)))
-                    .collect();
-                if values
-                    .values()
-                    .all(|v| matches!(v, AttributeValue::Json(_)))
-                {
-                    AttributeValue::Json(value.clone())
-                } else {
-                    AttributeValue::Object(values)
-                }
+                values.contains_key(&self.marker)
+                    || values.values().any(|v| self.contains_nonfinite(v))
             }
-            _ => AttributeValue::Json(value.clone()),
+            _ => false,
         }
     }
 }

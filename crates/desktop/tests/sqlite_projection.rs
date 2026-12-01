@@ -61,7 +61,11 @@ fn project_rows(
             objective_values: r.objective_values,
             user_attrs_numeric: r.user_attrs_numeric,
             user_attrs_string: r.user_attrs_string,
-            user_attrs_json: r.user_attrs_json,
+            user_attrs_json: r
+                .user_attrs_json
+                .into_iter()
+                .map(|(k, v)| (k, v.into()))
+                .collect(),
             constraint_values: r.constraint_values,
         })
         .collect()

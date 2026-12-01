@@ -979,16 +979,16 @@ fn all_trials_csv_distinguishes_json_null_missing_and_literal_text() {
     };
     let mut first = make_row(0);
     first.user_attrs_json = HashMap::from([
-        ("flag".to_string(), json!(true)),
-        ("nullish".to_string(), json!(null)),
-        ("array".to_string(), json!([1, "a,b"])),
-        ("object".to_string(), json!({"b": 2, "a": 1})),
-        ("literal".to_string(), json!("{\"a\":1}")),
+        ("flag".to_string(), json!(true).into()),
+        ("nullish".to_string(), json!(null).into()),
+        ("array".to_string(), json!([1, "a,b"]).into()),
+        ("object".to_string(), json!({"b": 2, "a": 1}).into()),
+        ("literal".to_string(), json!("{\"a\":1}").into()),
     ]);
     let mut second = make_row(1);
     second
         .user_attrs_json
-        .insert("array".to_string(), json!("plain"));
+        .insert("array".to_string(), json!("plain").into());
     let df = DataFrame::from_trials(&[first, second], &[], &[], &[], &[], 0);
     let view = crate::state::types::StudyView::new(Arc::new(df), vec![]);
     let csv =

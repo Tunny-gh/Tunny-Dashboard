@@ -21,14 +21,14 @@ pub struct SourceInstanceId {
 /// Source attributes have one authority, including non-JSON numeric CSV cells.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AttributeValue {
-    Json(Value),
+    Json(Arc<Value>),
     Number(Number),
     Array(Vec<AttributeValue>),
     Object(BTreeMap<String, AttributeValue>),
 }
 impl From<Value> for AttributeValue {
     fn from(value: Value) -> Self {
-        Self::Json(value)
+        Self::Json(Arc::new(value))
     }
 }
 impl From<f64> for AttributeValue {
@@ -38,18 +38,18 @@ impl From<f64> for AttributeValue {
 }
 impl PartialEq<Value> for AttributeValue {
     fn eq(&self, other: &Value) -> bool {
-        matches!(self, Self::Json(value) if value == other)
+        matches!(self, Self::Json(value) if value.as_ref() == other)
     }
 }
 impl AttributeValue {
     pub fn is_null(&self) -> bool {
-        matches!(self, Self::Json(Value::Null))
+        matches!(self, Self::Json(value) if value.is_null())
     }
     /// JSON presentation cannot encode nonfinite numbers. The authoritative
     /// observation stays intact; existing JSON renderers retain their null policy.
     pub fn json_view(&self) -> Value {
         match self {
-            Self::Json(value) => value.clone(),
+            Self::Json(value) => value.as_ref().clone(),
             Self::Number(number) => Value::from(number.0),
             Self::Array(values) => Value::Array(values.iter().map(Self::json_view).collect()),
             Self::Object(values) => Value::Object(

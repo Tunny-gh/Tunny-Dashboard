@@ -44,7 +44,6 @@ const UNGROUP_SHORTCUT: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
 enum CanvasAction {
     Select(u64),
     ToggleSelection(u64),
-    Move(u64, egui::Vec2),
     /// Sets an absolute size (w, h) while keeping the top-left corner fixed
     Resize(u64, f32, f32),
     Remove(u64),
@@ -137,6 +136,45 @@ pub fn show_canvas_view(
 
     let zoom = to_screen.scaling;
     let marquee = update_background_drag(&bg, &mut layout.canvas, area, to_screen);
+    let dragged_widget = ui
+        .ctx()
+        .dragged_id()
+        .or_else(|| ui.ctx().drag_stopped_id())
+        .and_then(|id| ui.ctx().read_response(id));
+    let mut moving_item = false;
+    if let Some(response) = dragged_widget
+        .as_ref()
+        .filter(|response| response.dragged_by(egui::PointerButton::Primary))
+    {
+        // egui hit-tests the previous frame's bar. Apply its motion before
+        // painting so the widget and its group outline follow in this frame.
+        if let Some(id) = layout
+            .canvas
+            .items
+            .iter()
+            .find_map(|item| (item_bar_id(item.id) == response.id).then_some(item.id))
+        {
+            layout.canvas.move_item(id, response.drag_delta());
+            moving_item = true;
+        }
+    }
+    let window_size = ui.ctx().content_rect().size();
+    let now = ui.input(|input| input.time);
+    if widgets
+        .canvas_window_size
+        .replace(window_size)
+        .is_some_and(|previous| previous != window_size)
+    {
+        widgets.canvas_resize_preview_until = now + 0.12;
+    }
+    let resize_preview = widgets.canvas_resize_preview_until - now;
+    if resize_preview > 0.0 {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(resize_preview));
+    }
+    let canvas_preview = moving_item || bg.dragged() || resize_preview > 0.0;
+    let software_renderer = widgets.canvas_software_renderer == Some(true);
+    let software_resize = resize_preview > 0.0 && software_renderer;
     let draw_selection = !widgets.capture.screenshot_requested;
     let accent = crate::theme::ACCENT_BLUE();
 
@@ -180,10 +218,30 @@ pub fn show_canvas_view(
     // ── Item rendering (z-order is managed automatically by egui's Area) ────────────────
     let mut actions: Vec<CanvasAction> = Vec::new();
     let mut item_menu = None;
+    let viewport = to_screen.inverse().mul_rect(area);
+    // Menus and dialogs can extend beyond their owning widget.
+    let overlay_open =
+        ui.ctx().any_popup_open() || ui.ctx().memory(|memory| memory.top_modal_layer().is_some());
+    let dragged_layer = dragged_widget.map(|response| response.layer_id);
 
     for index in 0..layout.canvas.items.len() {
         let item = &layout.canvas.items[index];
-        let (id, item_rect, content) = (item.id, item.rect(), item.content.clone());
+        let item_rect = item.rect();
+        let area_id = egui::Id::new("canvas_item").with(item.id);
+        let layer_id = egui::LayerId::new(egui::Order::Middle, area_id);
+        if !viewport.intersects(item_rect.expand(SELECTION_FADE_WIDTH / zoom))
+            && !overlay_open
+            && dragged_layer != Some(layer_id)
+            && !item_widgets
+                .get(&item.id)
+                .is_some_and(|w| w.artifact_animation.is_playing())
+        {
+            if let Some(iw) = item_widgets.get_mut(&item.id) {
+                iw.parallel_coords.release_offscreen_texture();
+            }
+            continue;
+        }
+        let (id, content) = (item.id, item.content.clone());
         let widget_selected = layout.canvas.is_widget_selected(id);
         let selected = layout.canvas.is_selected(id);
         let selection = layout
@@ -196,9 +254,10 @@ pub fn show_canvas_view(
         // receive it inside the closure and propagate it to the global side after show.
         let mut item_capture: Option<(PanelItem, egui::Rect, CaptureDest)> = None;
 
-        let ir = egui::Area::new(egui::Id::new("canvas_item").with(id))
+        let ir = egui::Area::new(area_id)
             .order(egui::Order::Middle)
             .fixed_pos(item_rect.min)
+            .fade_in(false)
             // Disable clamping to the screen rect (allow placement anywhere on
             // the infinite canvas). If constrain were true, items whose world
             // coordinates (before the layer transform) fall outside the screen
@@ -209,7 +268,6 @@ pub fn show_canvas_view(
                 // Clip to the intersection of the frame and the viewport. This
                 // keeps internal content (chart/toolbar) from being drawn
                 // outside the frame.
-                let viewport = to_screen.inverse().mul_rect(area);
                 ui.set_clip_rect(item_rect.intersect(viewport));
 
                 // Allocate the frame area (Area's size / response region = brings to front on click, occludes background panning)
@@ -259,6 +317,14 @@ pub fn show_canvas_view(
                 let had_no_capture = iw.capture.pending_capture.is_none();
                 let ctx = content_ui.ctx().clone();
                 handle_toolbar_action(&ctx, &tb_action, iw, app_state, selection, tx);
+                let preview_allowed = draw_selection && iw.capture.pending_capture.is_none();
+                let software_preview = software_resize && preview_allowed;
+                iw.parallel_coords.canvas_preview = canvas_preview && preview_allowed;
+                iw.parallel_coords.software_resize_preview = software_preview;
+                iw.parallel_coords.software_canvas_zoom =
+                    (software_renderer && preview_allowed).then_some(zoom);
+                iw.opt_history.software_resize_preview = software_preview;
+                iw.pareto_2d.software_resize_preview = software_preview;
                 iw.analysis_consumer = id.checked_add(1).expect("Canvas consumer ID exhausted");
                 let body_rect = render_panel_item_body(
                     &mut content_ui,
@@ -345,14 +411,6 @@ pub fn show_canvas_view(
                 }
 
                 // Push interaction results directly onto actions (applied in bulk after borrows are released).
-                let move_delta = if bar.dragged_by(egui::PointerButton::Primary) {
-                    bar.drag_delta()
-                } else {
-                    egui::Vec2::ZERO
-                };
-                if move_delta != egui::Vec2::ZERO {
-                    actions.push(CanvasAction::Move(id, move_delta));
-                }
                 if let Some((w, h)) = resize_to {
                     actions.push(CanvasAction::Resize(id, w, h));
                 }
@@ -406,7 +464,6 @@ pub fn show_canvas_view(
         match action {
             CanvasAction::Select(id) => layout.canvas.select_item(id),
             CanvasAction::ToggleSelection(id) => layout.canvas.toggle_item_selection(id),
-            CanvasAction::Move(id, delta) => layout.canvas.move_item(id, delta),
             CanvasAction::Resize(id, w, h) => {
                 if let Some(it) = layout.canvas.items.iter_mut().find(|i| i.id == id) {
                     // Keep the top-left (x, y) unchanged and update only the size.
@@ -660,12 +717,12 @@ fn update_background_drag(
 }
 
 fn handle_group_shortcuts(ui: &mut egui::Ui, canvas: &mut CanvasLayout) {
-    if !(canvas.can_group_selection() || canvas.can_ungroup_selection())
+    if ui.input(|input| input.pointer.any_down() || !input.key_pressed(egui::Key::G))
+        || !(canvas.can_group_selection() || canvas.can_ungroup_selection())
         || ui.ctx().text_edit_focused()
         || !ui
             .ctx()
             .memory(|mem| mem.is_above_modal_layer(ui.layer_id()))
-        || ui.input(|input| input.pointer.any_down())
     {
         return;
     }
@@ -685,15 +742,20 @@ fn show_group_menu(
     clicked_member: Option<u64>,
     canvas: &mut CanvasLayout,
 ) {
+    let clicked = target.secondary_clicked();
+    let open = target.context_menu_opened();
+    if !(clicked || open) {
+        return;
+    }
     let can_group = canvas.can_group_selection();
     let can_ungroup = canvas.can_ungroup_selection();
     let can_add = canvas.can_add_selection_to_group();
     let can_remove = canvas.can_remove_selection_from_group();
-    if !can_group && !can_ungroup && !can_add && !can_remove && !target.context_menu_opened() {
+    if !can_group && !can_ungroup && !can_add && !can_remove && !open {
         return;
     }
     let member_key = target.id.with("group_menu_member");
-    if target.secondary_clicked() {
+    if clicked {
         target
             .ctx
             .data_mut(|data| data.insert_temp(member_key, clicked_member));
@@ -817,6 +879,10 @@ fn apply_item_button_visuals(vis: &mut egui::Visuals) {
     vis.widgets.active.bg_fill = TOOLBAR_BTN_ACTIVE();
 }
 
+fn item_bar_id(id: u64) -> egui::Id {
+    egui::Id::new("canvas_item_bar").with(id)
+}
+
 /// Draws the bar at the top of a canvas item.
 /// Returns the bar's response and the `…`/`×` action, which is the
 /// same `CellToolbarAction` as grid.
@@ -854,11 +920,7 @@ fn show_canvas_item_toolbar(
     );
 
     // Move via dragging the bar (registered before the buttons → button clicks take priority).
-    let drag_resp = ui.interact(
-        bar_rect,
-        egui::Id::new("canvas_item_bar").with(id),
-        egui::Sense::click_and_drag(),
-    );
+    let drag_resp = ui.interact(bar_rect, item_bar_id(id), egui::Sense::click_and_drag());
     if drag_resp.dragged_by(egui::PointerButton::Primary) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     } else if drag_resp.hovered() {

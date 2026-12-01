@@ -12,7 +12,7 @@ fn study(ids: &[u32]) -> StudyContext {
         .map(|&id| TrialRow {
             trial_id: id,
             trial_number: 100 + id,
-            user_attrs_json: [("list".into(), serde_json::json!([id]))].into(),
+            user_attrs_json: [("list".into(), serde_json::json!([id]).into())].into(),
             ..Default::default()
         })
         .collect::<Vec<_>>();

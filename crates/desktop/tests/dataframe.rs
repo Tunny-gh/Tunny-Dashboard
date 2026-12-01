@@ -539,26 +539,26 @@ fn json_user_attributes_keep_null_distinct_from_missing_and_append_matches_rebui
     let mut first = make_trial_n(0, &[], vec![1.0]);
     first
         .user_attrs_json
-        .insert("maybe".into(), serde_json::Value::Null);
+        .insert("maybe".into(), serde_json::Value::Null.into());
     first.user_attrs_numeric.insert("mixed".into(), 1.25);
     first
         .user_attrs_json
-        .insert("mixed".into(), serde_json::json!(1.25));
+        .insert("mixed".into(), serde_json::json!(1.25).into());
     let mut second = make_trial_n(1, &[], vec![2.0]);
     second.user_attrs_json.insert(
         "mixed".into(),
-        serde_json::json!({"z": [2, true], "a": null}),
+        serde_json::json!({"z": [2, true], "a": null}).into(),
     );
     second
         .user_attrs_json
-        .insert("late".into(), serde_json::json!([1, "x", false]));
+        .insert("late".into(), serde_json::json!([1, "x", false]).into());
     let mut third = make_trial_n(2, &[], vec![3.0]);
     third
         .user_attrs_string
         .insert("mixed".into(), "[1,2]".into());
     third
         .user_attrs_json
-        .insert("mixed".into(), serde_json::json!("[1,2]"));
+        .insert("mixed".into(), serde_json::json!("[1,2]").into());
 
     let mut appended = DataFrame::from_trials(
         &[first.clone()],
