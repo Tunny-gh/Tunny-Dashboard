@@ -12,6 +12,7 @@ use crate::theme::chart_colors::{
 };
 use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::plot_rendering::PlotRendering;
 use crate::ui::widgets::trial_detail_modal::{
     push_feasible_row, resolve_click_hover, show_hover_tooltip, TrialDetailModal, TrialDetailTarget,
 };
@@ -56,6 +57,8 @@ pub struct OptimizationHistoryChart {
     pub obj_idx: usize,
     /// REQ-008: Y-axis log scale toggle
     pub log_scale: bool,
+    #[serde(skip)]
+    pub(crate) software_resize_preview: bool,
     /// Trial detail modal opened by clicking a point (shared with the scatter plot).
     #[serde(skip)]
     detail_modal: TrialDetailModal,
@@ -71,6 +74,7 @@ impl Default for OptimizationHistoryChart {
             window_size: 10,
             obj_idx: 0,
             log_scale: false,
+            software_resize_preview: false,
             detail_modal: TrialDetailModal::new(),
             history_cache: None,
         }
@@ -149,6 +153,7 @@ impl OptimizationHistoryChart {
         });
 
         let log_scale = self.log_scale;
+        let preview = self.software_resize_preview;
         let show_moving_avg = self.show_moving_avg;
         let window_size = self.window_size;
         let row_count = view.row_count();
@@ -284,7 +289,8 @@ impl OptimizationHistoryChart {
                 if !cache.dimmed.is_empty() {
                     let pts: egui_plot::PlotPoints =
                         cache.dimmed.iter().copied().map(apply_log).collect();
-                    plot_ui.points(
+                    plot_ui.points_with_preview(
+                        preview,
                         egui_plot::Points::new("Unselected Trials", pts)
                             .color(crate::theme::chart_colors::COLOR_UNSELECTED_POINT())
                             .radius(1.5),
@@ -294,7 +300,8 @@ impl OptimizationHistoryChart {
                 if !unverified_vals.is_empty() {
                     let pts: egui_plot::PlotPoints =
                         unverified_vals.iter().copied().map(apply_log).collect();
-                    plot_ui.points(
+                    plot_ui.points_with_preview(
+                        preview,
                         egui_plot::Points::new("Feasibility unverified", pts)
                             .color(crate::theme::chart_colors::COLOR_UNVERIFIED())
                             .radius(1.5),
@@ -303,7 +310,8 @@ impl OptimizationHistoryChart {
                 if !infeasible_vals.is_empty() {
                     let pts: egui_plot::PlotPoints =
                         infeasible_vals.iter().copied().map(apply_log).collect();
-                    plot_ui.points(
+                    plot_ui.points_with_preview(
+                        preview,
                         egui_plot::Points::new("Infeasible", pts)
                             .color(COLOR_INFEASIBLE())
                             .radius(1.5),
@@ -313,7 +321,8 @@ impl OptimizationHistoryChart {
                 if !feasible_vals.is_empty() {
                     let pts: egui_plot::PlotPoints =
                         feasible_vals.iter().copied().map(apply_log).collect();
-                    plot_ui.points(
+                    plot_ui.points_with_preview(
+                        preview,
                         egui_plot::Points::new(
                             if filter.is_some() {
                                 "Selected Trials"
@@ -347,7 +356,7 @@ impl OptimizationHistoryChart {
                     };
                     let pts: egui_plot::PlotPoints =
                         best_values.iter().copied().map(apply_log_y).collect();
-                    plot_ui.line(
+                    plot_ui.best_value_line(
                         egui_plot::Line::new(base_label, pts)
                             .color(COLOR_OPT_PRUNED())
                             .width(1.5),
@@ -365,7 +374,7 @@ impl OptimizationHistoryChart {
                     .into_iter()
                     .map(apply_log_y)
                     .collect();
-                    plot_ui.line(
+                    plot_ui.best_value_line(
                         egui_plot::Line::new(&comp.name, pts)
                             .color(comp.color)
                             .width(1.5),

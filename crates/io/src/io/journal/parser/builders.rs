@@ -18,17 +18,11 @@ pub(crate) struct StudyBuilder {
 pub struct TrialBuilder {
     pub(super) attributes:
         std::collections::BTreeMap<String, std::sync::Arc<tdashboard_study::AttributeValue>>,
-    pub distribution_metadata: crate::decoded::DistributionMetadata,
     pub(super) study_id: u32,
     /// The 0-based trial.number within the study (creation order = order of op_code=4 occurrences within the study).
     pub(super) trial_number: u32,
     pub(super) state: u8,
     pub(super) values: Option<Vec<f64>>,
-    pub(super) param_display: HashMap<String, f64>,
-    pub(super) param_category_label: HashMap<String, String>,
-    pub(super) user_attrs_numeric: HashMap<String, f64>,
-    pub(super) user_attrs_string: HashMap<String, String>,
-    pub(super) user_attrs_json: HashMap<String, serde_json::Value>,
     pub(super) constraint_values: Vec<f64>,
     pub(super) has_constraints: bool,
     /// Start datetime. Naive unix seconds. Derived from `datetime_start` on op_code=4.

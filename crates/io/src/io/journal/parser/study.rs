@@ -161,7 +161,7 @@ pub(super) fn replay<'a>(
     let mut completions = 0;
     let mut first = true;
     for (line, created_trial_id) in records {
-        let Ok(record) = crate::optuna_json::record(line.trim()) else {
+        let Ok(mut record) = crate::optuna_json::record(line.trim()) else {
             continue;
         };
         let json = &record.json;
@@ -188,7 +188,8 @@ pub(super) fn replay<'a>(
         if op == 4 && state.next_trial_id == u32::MAX {
             return Err("Journal trial identity exhausted".into());
         }
-        state.process_record(op, &record);
+        state.process_record(op, &mut record);
+        let json = &record.json;
         if let Some(tid) = tid.filter(|t| state.trial_builders.contains_key(t)) {
             dirty.insert(tid);
             if op == 5 {

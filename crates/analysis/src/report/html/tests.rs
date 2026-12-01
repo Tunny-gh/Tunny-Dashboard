@@ -171,10 +171,10 @@ fn representative_trial_html_renders_structured_user_attributes() {
 
     let mut trial = row(0, &[], &[1.0]);
     trial.user_attrs_json = HashMap::from([
-        ("flag".to_string(), json!(true)),
-        ("nothing".to_string(), json!(null)),
-        ("list".to_string(), json!([1, false])),
-        ("details".to_string(), json!({"a": 1})),
+        ("flag".to_string(), json!(true).into()),
+        ("nothing".to_string(), json!(null).into()),
+        ("list".to_string(), json!([1, false]).into()),
+        ("details".to_string(), json!({"a": 1}).into()),
     ]);
     let df = DataFrame::from_trials(&[trial], &[], &["obj0".to_string()], &[], &[], 0);
     let mut meta = meta_single();

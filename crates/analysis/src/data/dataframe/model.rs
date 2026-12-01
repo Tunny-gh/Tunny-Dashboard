@@ -1,18 +1,21 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
 
 use serde_json::Value;
 
 use super::feasibility::FeasibilityState;
 use super::types::TrialRow;
 
+type JsonAttributeColumns = BTreeMap<String, Vec<(usize, Arc<Value>)>>;
+
 fn append_json_attrs(
-    columns: &mut BTreeMap<String, Vec<(usize, Value)>>,
+    columns: &mut JsonAttributeColumns,
     array_lengths: &mut BTreeMap<String, usize>,
     row_index: usize,
     row: &TrialRow,
 ) {
-    let mut push = |name: &str, value: Value| {
-        if let Value::Array(items) = &value {
+    let mut push = |name: &str, value: Arc<Value>| {
+        if let Value::Array(items) = value.as_ref() {
             let max_len = array_lengths.entry(name.to_string()).or_default();
             *max_len = (*max_len).max(items.len());
         }
@@ -29,7 +32,7 @@ fn append_json_attrs(
     for (name, &number) in &row.user_attrs_numeric {
         if !row.user_attrs_json.contains_key(name) {
             if let Some(number) = serde_json::Number::from_f64(number) {
-                push(name, Value::Number(number));
+                push(name, Arc::new(Value::Number(number)));
             }
         }
     }
@@ -40,7 +43,7 @@ fn append_json_attrs(
                 .get(name)
                 .is_some_and(|v| v.is_finite())
         {
-            push(name, Value::String(text.clone()));
+            push(name, Arc::new(Value::String(text.clone())));
         }
     }
 }
@@ -79,7 +82,7 @@ pub struct DataFrame {
     user_attr_numeric_col_indices: Vec<usize>,
     user_attr_string_col_indices: Vec<usize>,
     /// Present values only, in row order. Missing rows allocate no JSON value.
-    user_attr_json_cols: BTreeMap<String, Vec<(usize, Value)>>,
+    user_attr_json_cols: JsonAttributeColumns,
     /// Maximum array length for each attribute key that has an array value.
     user_attr_array_lengths: BTreeMap<String, usize>,
     constraint_col_names: Vec<String>,
@@ -250,7 +253,7 @@ impl DataFrame {
         let mut user_attr_string_col_names = Vec::new();
         let mut user_attr_numeric_col_indices = Vec::new();
         let mut user_attr_string_col_indices = Vec::new();
-        let mut user_attr_json_cols: BTreeMap<String, Vec<(usize, Value)>> = BTreeMap::new();
+        let mut user_attr_json_cols = JsonAttributeColumns::new();
         let mut user_attr_array_lengths = BTreeMap::new();
         let mut constraint_col_names = Vec::new();
         let mut derived_col_names = Vec::new();
@@ -1028,7 +1031,7 @@ impl DataFrame {
                 })
             })
             .collect();
-        let user_attr_json_cols: BTreeMap<String, Vec<(usize, Value)>> = self
+        let user_attr_json_cols: JsonAttributeColumns = self
             .user_attr_json_cols
             .iter()
             .map(|(name, values)| {

@@ -4,6 +4,34 @@ use crate::theme::chart_colors::COLOR_LINK;
 use crate::theme::colormap_name::colormap_from_name;
 use crate::ui::widgets::cluster_table::ClusterTable;
 use crate::ui::widgets::mcdm_chart::McdmTable;
+use serde_json::Value;
+
+fn user_attribute_preview(value: Option<&Value>) -> String {
+    const MAX_BYTES: usize = 256;
+
+    match value {
+        Some(Value::String(text)) if text.len() > MAX_BYTES => {
+            format!("{}…", &text[..text.floor_char_boundary(MAX_BYTES)])
+        }
+        Some(value @ (Value::Array(_) | Value::Object(_))) => {
+            // A fixed buffer stops JSON serialization as soon as the preview is full.
+            let mut bytes = [0; MAX_BYTES];
+            let mut writer = std::io::Cursor::new(bytes.as_mut_slice());
+            let truncated = serde_json::to_writer(&mut writer, value).is_err();
+            let len = writer.position() as usize;
+            let bytes = &bytes[..len];
+            let mut preview = match std::str::from_utf8(bytes) {
+                Ok(text) => text.to_owned(),
+                Err(error) => String::from_utf8_lossy(&bytes[..error.valid_up_to()]).into_owned(),
+            };
+            if truncated {
+                preview.push('…');
+            }
+            preview
+        }
+        _ => format_user_attribute(value),
+    }
+}
 
 /// Display mode of the trial table.
 /// Like the Artifact gallery, several related tables are unified into a single widget
@@ -293,7 +321,7 @@ impl TrialTable {
                         }
                         for column in &attr_cols {
                             row.col(|ui| {
-                                let value = format_user_attribute(column.value(&view.df, idx));
+                                let value = user_attribute_preview(column.value(&view.df, idx));
                                 ui.add(egui::Label::new(value.as_str()).truncate())
                                     .on_hover_text(value);
                             });
@@ -318,6 +346,22 @@ impl TrialTable {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attribute_preview_bounds_large_strings_and_json() {
+        let text = Value::String("あ".repeat(100));
+        let preview = user_attribute_preview(Some(&text));
+        assert_eq!(preview, format!("{}…", "あ".repeat(85)));
+        let array = serde_json::json!(["あ".repeat(1000), "end"]);
+        let preview = user_attribute_preview(Some(&array));
+        assert!(preview.starts_with("[\"あ"));
+        assert!(preview.ends_with('…'));
+        assert!(preview.len() <= 259);
+        assert_eq!(
+            user_attribute_preview(Some(&serde_json::json!([1, false]))),
+            "[1,false]"
+        );
+    }
 
     #[test]
     fn user_attributes_default_on_and_old_widget_state_loads_on() {

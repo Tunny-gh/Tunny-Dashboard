@@ -105,6 +105,25 @@ fn tc_201_05_maximize_direction() {
 }
 
 #[test]
+fn two_objective_ranking_handles_ties_infinities_and_invalid_rows() {
+    let objectives = vec![
+        vec![0.0, 0.0],
+        vec![2.0, f64::INFINITY],
+        vec![2.0, 0.0],
+        vec![2.0, -0.0],
+        vec![3.0, 0.0],
+        vec![3.0, f64::NEG_INFINITY],
+        vec![3.0, f64::NAN],
+        vec![3.0],
+    ];
+    assert_eq!(
+        nd_sort(&objectives, &[false, true]),
+        vec![3, 3, 2, 2, 1, 0, 4, 4]
+    );
+    assert_eq!(nd_sort(&[vec![0.0, f64::NAN]], &[]), vec![1]);
+}
+
+#[test]
 fn tc_201_06_hypervolume_2d_known_value() {
     let pts = vec![(1.0, 4.0), (2.0, 2.0), (3.0, 1.0)];
     let hv = hypervolume_2d(&pts, 5.0, 5.0);

@@ -11,8 +11,8 @@ use super::types::ParetoResult;
 /// sign-flipped to unify everything as minimization; rows containing NaN or
 /// with a mismatched number of objectives are excluded from domination
 /// checks and given the worst rank (max rank + 1). For single-objective
-/// input (m <= 1), every row gets rank 0. Pairwise domination checks are
-/// parallelized with rayon.
+/// input (m <= 1), every row gets rank 0. Two objectives use a sorted sweep.
+/// With more objectives, pairwise domination checks are parallelized with rayon.
 pub fn nd_sort(objectives: &[Vec<f64>], is_minimize: &[bool]) -> Vec<u32> {
     let n = objectives.len();
     if n == 0 {
@@ -43,6 +43,10 @@ pub fn nd_sort(objectives: &[Vec<f64>], is_minimize: &[bool]) -> Vec<u32> {
             }
         })
         .collect();
+    if m == 2 {
+        return nd_sort_2d(objectives, &signs, &nan_mask);
+    }
+
     // Flatten each row to exactly m elements (padding any shortfall with NaN).
     let mut norm_flat: Vec<f64> = Vec::with_capacity(n * m);
     for obj in objectives {
@@ -140,6 +144,41 @@ pub fn nd_sort(objectives: &[Vec<f64>], is_minimize: &[bool]) -> Vec<u32> {
         }
     }
 
+    ranks
+}
+
+fn nd_sort_2d(objectives: &[Vec<f64>], signs: &[f64], nan_mask: &[bool]) -> Vec<u32> {
+    let mut points: Vec<_> = objectives
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !nan_mask[*i])
+        .map(|(i, row)| ([signs[0] * row[0], signs[1] * row[1]], i))
+        .collect();
+    // All coordinates are non-NaN. Use numerical ordering so signed zeros tie.
+    points.sort_unstable_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+
+    let mut ranks = vec![0; objectives.len()];
+    let mut tails = Vec::new();
+    // Removing fronts assigns each point the length of its longest strict
+    // dominance chain minus one. In sorted order, a chain only needs a
+    // nondecreasing second coordinate. Identical points share a single step.
+    for duplicates in points.chunk_by(|a, b| a.0 == b.0) {
+        let y = duplicates[0].0[1];
+        let rank = tails.partition_point(|&tail| tail <= y);
+        if rank == tails.len() {
+            tails.push(y);
+        } else {
+            tails[rank] = y;
+        }
+        for &(_, row) in duplicates {
+            ranks[row] = rank as u32;
+        }
+    }
+    for (rank, &invalid) in ranks.iter_mut().zip(nan_mask) {
+        if invalid {
+            *rank = tails.len().max(1) as u32;
+        }
+    }
     ranks
 }
 

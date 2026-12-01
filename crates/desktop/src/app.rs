@@ -787,7 +787,15 @@ impl eframe::App for TunnyApp {
 
     // logic() handles the non-rendering phase (message pump, state updates, screenshot
     // capture). In egui 0.35, eframe::App's update() was split into ui()/logic().
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.widget_states
+            .canvas_software_renderer
+            .get_or_insert_with(|| {
+                frame.wgpu_render_state().is_some_and(|render| {
+                    render.adapter.get_info().device_type == eframe::wgpu::DeviceType::Cpu
+                })
+            });
+
         // Theme sync: regardless of what changed dark_mode (toolbar toggle, session
         // restore), keep the global flag and Visuals following it consistently from
         // here.

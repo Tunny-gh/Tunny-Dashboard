@@ -25,7 +25,7 @@ fn expanded_attribute_columns_follow_their_key_and_keep_scalar_rows() {
     use std::sync::Arc;
     use tdashboard_analysis::dataframe::{DataFrame, TrialRow};
 
-    let row = |id, value| TrialRow {
+    let row = |id, value: serde_json::Value| TrialRow {
         trial_id: id,
         trial_number: id,
         param_display: HashMap::new(),
@@ -34,7 +34,7 @@ fn expanded_attribute_columns_follow_their_key_and_keep_scalar_rows() {
         objective_values: vec![],
         user_attrs_numeric: HashMap::new(),
         user_attrs_string: HashMap::new(),
-        user_attrs_json: HashMap::from([("items".to_string(), value)]),
+        user_attrs_json: HashMap::from([("items".to_string(), value.into())]),
         constraint_values: vec![],
     };
     let df = DataFrame::from_trials(

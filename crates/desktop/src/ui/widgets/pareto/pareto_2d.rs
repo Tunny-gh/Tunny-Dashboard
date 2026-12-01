@@ -9,6 +9,7 @@ use crate::theme::chart_colors::{
 };
 use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::plot_rendering::PlotRendering;
 use crate::ui::widgets::trial_detail_modal::{
     axis_row, hit_test_nearest, push_feasible_row, TrialDetailModal, TrialDetailTarget,
     HIT_THRESHOLD,
@@ -38,6 +39,8 @@ pub struct ParetoScatter2D {
     pub detail_modal: TrialDetailModal,
     /// Whether to overlay the surrogate-predicted front points.
     pub show_surrogate_front: bool,
+    #[serde(skip)]
+    pub(crate) software_resize_preview: bool,
     /// Cache of column-extracted points (independent of selection/highlight - M-17).
     #[serde(skip)]
     point_cache: Option<PointCache>,
@@ -72,6 +75,7 @@ impl Default for ParetoScatter2D {
             brush_end: None,
             detail_modal: TrialDetailModal::new(),
             show_surrogate_front: true,
+            software_resize_preview: false,
             point_cache: None,
         }
     }
@@ -400,14 +404,16 @@ impl ParetoScatter2D {
 
                 {
                     if !unverified.is_empty() {
-                        plot_ui.points(
+                        plot_ui.points_with_preview(
+                            self.software_resize_preview,
                             egui_plot::Points::new("Feasibility unverified", unverified)
                                 .color(crate::theme::chart_colors::COLOR_UNVERIFIED())
                                 .radius(3.0),
                         );
                     }
                     if !infeasible.is_empty() {
-                        plot_ui.points(
+                        plot_ui.points_with_preview(
+                            self.software_resize_preview,
                             egui_plot::Points::new("Infeasible", infeasible)
                                 .color(COLOR_INFEASIBLE())
                                 .radius(2.5),
@@ -416,7 +422,8 @@ impl ParetoScatter2D {
                 }
                 // Outside the selection filter (gray, background, Pareto/non-Pareto combined)
                 if !unselected_pts.is_empty() {
-                    plot_ui.points(
+                    plot_ui.points_with_preview(
+                        self.software_resize_preview,
                         egui_plot::Points::new("Others (unselected)", unselected_pts)
                             .color(COLOR_UNSELECTED_POINT())
                             .radius(2.5),
@@ -424,7 +431,8 @@ impl ParetoScatter2D {
                 }
                 // Non-Pareto (blue points)
                 if !non_pareto_pts.is_empty() {
-                    plot_ui.points(
+                    plot_ui.points_with_preview(
+                        self.software_resize_preview,
                         egui_plot::Points::new("Others", non_pareto_pts)
                             .color(COLOR_NON_PARETO())
                             .radius(2.5),
