@@ -4,6 +4,7 @@ use crate::state::app_state::AppState;
 use crate::state::filter::{FilterMarks, TrialSelection, TrialSelectionChange};
 use crate::state::layout_state::{CanvasLayout, ChartId, PanelItem};
 use crate::state::messages::AppMessage;
+use crate::ui::chart::availability::unavailable_reason;
 use crate::ui::widget_states::WidgetStates;
 use crate::ui::widgets::region_selection::RegionTool;
 
@@ -28,13 +29,26 @@ pub(crate) fn show_actions_menu_button(
     ui: &mut egui::Ui,
     item: &PanelItem,
     csv_available: bool,
+    unavailable: Option<&str>,
 ) -> Option<CellToolbarAction> {
     let mut menu_action: Option<CellToolbarAction> = None;
     let menu_resp = ui.menu_button(egui::RichText::new("Actions").small(), |ui| {
-        if ui.button("Save as PNG").clicked() {
+        let image_available = unavailable.is_none();
+        if ui
+            .add_enabled(image_available, egui::Button::new("Save as PNG"))
+            .on_disabled_hover_text(unavailable.unwrap_or_default())
+            .clicked()
+        {
             menu_action = Some(CellToolbarAction::SaveAsPng(item.clone()));
         }
-        if ui.button("Copy image to clipboard").clicked() {
+        if ui
+            .add_enabled(
+                image_available,
+                egui::Button::new("Copy image to clipboard"),
+            )
+            .on_disabled_hover_text(unavailable.unwrap_or_default())
+            .clicked()
+        {
             menu_action = Some(CellToolbarAction::CopyImage(item.clone()));
         }
         ui.separator();
@@ -43,14 +57,14 @@ pub(crate) fn show_actions_menu_button(
             menu_action = Some(CellToolbarAction::SaveAsCsv(item.clone()));
         }
         if !csv_available {
-            csv_btn.on_hover_text("No data available");
+            csv_btn.on_disabled_hover_text(unavailable.unwrap_or("No data available"));
         }
         let copy_btn = ui.add_enabled(csv_available, egui::Button::new("Copy data to clipboard"));
         if copy_btn.clicked() {
             menu_action = Some(CellToolbarAction::CopyCsv(item.clone()));
         }
         if !csv_available {
-            copy_btn.on_hover_text("No data available");
+            copy_btn.on_disabled_hover_text(unavailable.unwrap_or("No data available"));
         }
         ui.separator();
         if ui.button("Help").clicked() {
@@ -61,6 +75,41 @@ pub(crate) fn show_actions_menu_button(
         .response
         .on_hover_text("Save, copy, or open help for this widget");
     menu_action
+}
+
+pub(crate) fn show_unavailable_item(
+    ui: &mut egui::Ui,
+    app_state: &AppState,
+    widgets: &mut WidgetStates,
+    item: &PanelItem,
+    reason: &str,
+) {
+    match item {
+        PanelItem::Chart(ChartId::ParallelCoordinates) => {
+            widgets.parallel_coords.release_offscreen_texture();
+        }
+        PanelItem::Chart(ChartId::ArtifactAnimation) => {
+            widgets
+                .artifact_animation
+                .release_unavailable_source(ui.ctx(), app_state);
+        }
+        _ => {}
+    }
+    let foreground = crate::theme::WIDGET_TILE_DISABLED_FG();
+    egui::Frame::default().inner_margin(12).show(ui, |ui| {
+        ui.vertical_centered(|ui| {
+            ui.label(
+                egui::RichText::new("Unavailable")
+                    .strong()
+                    .color(foreground),
+            );
+            ui.add(
+                egui::Label::new(egui::RichText::new(reason).color(foreground))
+                    .wrap()
+                    .selectable(false),
+            );
+        });
+    });
 }
 
 pub(crate) fn show_selection_menu_button(
@@ -298,42 +347,55 @@ pub(crate) fn show_maximized_modal(
         None => item.label().to_string(),
     };
     let win_rect = screen.shrink(40.0);
+    let unavailable = unavailable_reason(ctx, app_state, &item);
     let mut open = true;
-    egui::Window::new(win_title)
+    let mut window = egui::Window::new(win_title)
         .id(egui::Id::new("maximized_modal_window"))
         .order(egui::Order::Foreground)
         .collapsible(false)
         .resizable(false)
         .movable(false)
         .open(&mut open)
-        .fixed_rect(win_rect)
-        .show(ctx, |ui| {
-            let instance = if matches!(&item, PanelItem::Chart(chart)
+        .fixed_rect(win_rect);
+    if unavailable.is_some() {
+        window = window.frame(
+            egui::Frame::window(&ctx.global_style())
+                .fill(crate::theme::WIDGET_TILE_DISABLED_BG())
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    crate::theme::WIDGET_TILE_DISABLED_BORDER(),
+                )),
+        );
+    }
+    window.show(ctx, |ui| {
+        let instance = if matches!(&item, PanelItem::Chart(chart)
                 if *chart == ChartId::ArtifactAnimation || chart.supports_trial_filter())
-            {
-                let Some(instance) = canvas_widgets.get_mut(&owner) else {
-                    return;
-                };
-                instance
-            } else {
-                &mut *widgets
+        {
+            let Some(instance) = canvas_widgets.get_mut(&owner) else {
+                return;
             };
-            if app_state.current_study.is_some()
-                && matches!(&item, PanelItem::Chart(chart) if chart.supports_trial_filter())
-            {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    show_selection_menu_button(
-                        ui,
-                        &item,
-                        &mut instance.region_tool,
-                        selection,
-                        owner,
-                        shared,
-                    );
-                });
-            }
-            render_panel_item_body(ui, app_state, instance, &item, owner, selection, tx);
-        });
+            instance
+        } else {
+            &mut *widgets
+        };
+        if let Some(reason) = unavailable {
+            show_unavailable_item(ui, app_state, instance, &item, reason);
+            return;
+        }
+        if matches!(&item, PanelItem::Chart(chart) if chart.supports_trial_filter()) {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                show_selection_menu_button(
+                    ui,
+                    &item,
+                    &mut instance.region_tool,
+                    selection,
+                    owner,
+                    shared,
+                );
+            });
+        }
+        render_panel_item_body(ui, app_state, instance, &item, owner, selection, tx);
+    });
 
     if close || !open {
         widgets.maximized_item = None;

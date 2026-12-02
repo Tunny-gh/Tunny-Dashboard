@@ -13,6 +13,13 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Added
 
+- The widget list dims charts whose Study lacks the required objectives,
+  numeric parameters, trials, or recorded data. Unavailable tiles use a shaded
+  background and a muted border. Hover over one to see the requirement.
+  Only available widgets can be dragged onto the canvas.
+- Canvas charts show a shaded card with the missing requirement when the
+  current Study cannot display them. They resume in place when a compatible
+  Study is selected.
 - Drag across empty canvas space to select widgets, then group them with
   **Group Widgets** or **Ctrl+G**. Drag the tinted space inside a group to move
   all its widgets, or drag a widget's title bar to reposition it independently.
@@ -79,6 +86,10 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Fixed
 
+- Pareto Scatter 2D, Slice Chart, Optimization History, 1D PDP, and Observed
+  Contour 2D label their axes with the plotted objectives or parameters. Box
+  and violin plots show the grouping variable below their category labels.
+  Importance Charts, MCDM Ranking, and Dendrogram label their axes.
 - Windows source builds using Cargo 1.100 place the LightGBM DLL beside the
   executable so the app starts from `cargo run` and editor tasks.
 - Opening an Optuna Journal now restores Study IDs and trials correctly after a

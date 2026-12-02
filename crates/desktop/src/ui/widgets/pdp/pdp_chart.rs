@@ -155,16 +155,13 @@ pub fn r2_quality(r2: f64) -> &'static str {
 /// Pareto, is_feasible <= 0.5 -> Infeasible).
 pub fn extract_observed(
     view: &StudyView,
-    obj_names: &[String],
     param_name: &str,
-    obj_idx: usize,
+    objective_name: &str,
     selected_indices: crate::state::filter::TrialFilter<'_>,
     pinned: &[u32],
 ) -> Vec<([f64; 2], ObservedKind)> {
-    let param_col = view.numeric_column(param_name);
-    let obj_col = obj_names
-        .get(obj_idx)
-        .and_then(|name| view.numeric_column(name));
+    let param_col = view.df.numeric_parameter_column(param_name);
+    let obj_col = view.df.objective_column(objective_name);
 
     let (Some(params), Some(objs)) = (param_col, obj_col) else {
         return vec![];
@@ -365,13 +362,12 @@ impl PdpChart {
             return;
         };
 
-        // Pre-compute observed data (zero cost when show_observed == false)
+        // The controls can change before Run PDP replaces the displayed result.
         let observed = if self.show_observed {
             extract_observed(
                 view,
-                obj_names,
-                &self.selected_param,
-                self.selected_objective,
+                &result.param_name,
+                &result.objective_name,
                 selected_indices,
                 pinned,
             )
@@ -395,6 +391,8 @@ impl PdpChart {
 
         egui_plot::Plot::new("pdp_1d_plot")
             .unified_nav()
+            .x_axis_label(&result.param_name)
+            .y_axis_label(&result.objective_name)
             .show_with_auto_legend(ui, |plot_ui| {
                 apply_wheel_zoom(plot_ui);
                 // Confidence-interval band (drawn as a convex quad per grid interval).
@@ -502,6 +500,7 @@ mod tests {
                 ice_lines: vec![],
                 r2: Some(0.8),
                 param_name: "x".into(),
+                objective_name: "y".into(),
             },
         );
         chart.queue_compute("y");
@@ -543,6 +542,7 @@ mod tests {
                 ice_lines: vec![],
                 r2: Some(0.9),
                 param_name: "x0".to_string(),
+                objective_name: "obj0".into(),
             },
         );
         global.result = Some(global.cache.values().next().unwrap().clone());
@@ -580,7 +580,7 @@ mod tests {
         assert!(!chart.show_observed);
     }
 
-    fn make_view_xobj(x_vals: &[f64], y_vals: &[f64]) -> (StudyView, Vec<String>) {
+    fn make_view_xobj(x_vals: &[f64], y_vals: &[f64]) -> StudyView {
         use std::sync::Arc;
         use tdashboard_analysis::dataframe::{DataFrame, TrialRow as CoreRow};
         let n = x_vals.len();
@@ -600,20 +600,19 @@ mod tests {
             })
             .collect();
         let df = DataFrame::from_trials(&core_rows, &["x".to_string()], &obj_names, &[], &[], 0);
-        (StudyView::new(Arc::new(df), vec![0; n]), obj_names)
+        StudyView::new(Arc::new(df), vec![0; n])
     }
 
     #[test]
     fn extract_observed_normal() {
-        let (view, obj_names) = make_view_xobj(&[1.5], &[2.0]);
-        let pts = extract_observed(&view, &obj_names, "x", 0, None, &[]);
+        let view = make_view_xobj(&[1.5], &[2.0]);
+        let pts = extract_observed(&view, "x", "obj0", None, &[]);
         assert_eq!(pts.len(), 1);
         assert_eq!(pts[0].0, [1.5, 2.0]);
         // "y" does not exist in the view -> empty
-        let pts = extract_observed(&view, &obj_names, "y", 0, None, &[]);
+        let pts = extract_observed(&view, "y", "obj0", None, &[]);
         assert!(pts.is_empty());
-        // obj_idx=5 is out of range -> empty
-        let pts = extract_observed(&view, &obj_names, "x", 5, None, &[]);
+        let pts = extract_observed(&view, "x", "missing", None, &[]);
         assert!(pts.is_empty());
     }
 
@@ -652,23 +651,22 @@ mod tests {
 
     #[test]
     fn pdp_overlay_uses_filtered_rows_when_selection_exists() {
-        let (view, obj_names) = make_view_xobj(&[1.0, 2.0, 3.0], &[2.0, 3.0, 4.0]);
+        let view = make_view_xobj(&[1.0, 2.0, 3.0], &[2.0, 3.0, 4.0]);
         let selected = std::collections::HashSet::from([0u32, 1]);
-        let pts = extract_observed(&view, &obj_names, "x", 0, Some(&selected), &[]);
+        let pts = extract_observed(&view, "x", "obj0", Some(&selected), &[]);
         assert_eq!(pts.len(), 2);
         let xs: Vec<f64> = pts.iter().map(|(p, _)| p[0]).collect();
         assert!(xs.contains(&1.0));
         assert!(xs.contains(&2.0));
         assert!(!xs.contains(&3.0));
-        let (view, obj_names) = make_view_xobj(&[1.0, 2.0], &[2.0, 3.0]);
-        let pts = extract_observed(&view, &obj_names, "x", 0, None, &[]);
+        let view = make_view_xobj(&[1.0, 2.0], &[2.0, 3.0]);
+        let pts = extract_observed(&view, "x", "obj0", None, &[]);
         assert_eq!(pts.len(), 2, "all rows returned when no selection");
-        let (view, obj_names) = make_view_xobj(&[1.0, 2.0, 3.0], &[2.0, 3.0, 4.0]);
+        let view = make_view_xobj(&[1.0, 2.0, 3.0], &[2.0, 3.0, 4.0]);
         let pts = extract_observed(
             &view,
-            &obj_names,
             "x",
-            0,
+            "obj0",
             Some(&std::collections::HashSet::from([0])),
             &[2],
         );

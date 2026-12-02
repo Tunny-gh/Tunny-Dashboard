@@ -41,6 +41,7 @@ pub struct PdpResult1d {
     pub ice_lines: Vec<Vec<f64>>,
     pub r2: Option<f64>,
     pub param_name: String,
+    pub objective_name: String,
 }
 
 #[derive(Debug, Clone)]

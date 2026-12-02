@@ -139,7 +139,12 @@ pub fn axis_max(results: &[ObjectiveImportance]) -> f64 {
     }
 }
 
-pub fn paint_scores(ui: &mut egui::Ui, results: &[ObjectiveImportance], all: bool) {
+pub fn paint_scores(
+    ui: &mut egui::Ui,
+    results: &[ObjectiveImportance],
+    all: bool,
+    metric: ImportanceMetric,
+) {
     use crate::theme::chart_colors::{COLOR_GRID_STROKE, COLOR_IMPORTANCE_BAR};
     let groups = if all {
         parameter_groups(results)
@@ -181,16 +186,32 @@ pub fn paint_scores(ui: &mut egui::Ui, results: &[ObjectiveImportance], all: boo
     };
     egui::ScrollArea::vertical().show(ui, |ui| {
         let width = ui.available_width().max(300.0);
+        let title_height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+        let header_height = title_height + 26.0;
         let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(width, 26.0 + groups.len() as f32 * group_height),
+            egui::vec2(width, header_height + groups.len() as f32 * group_height),
             egui::Sense::hover(),
         );
         let painter = ui.painter();
         let left = rect.left() + label_width;
         let plot_width = (width - label_width - 100.0).max(50.0);
-        let top = rect.top() + 26.0;
+        let top = rect.top() + header_height;
         let font = egui::TextStyle::Body.resolve(ui.style());
         let text = ui.visuals().text_color();
+        painter.text(
+            rect.left_top(),
+            egui::Align2::LEFT_TOP,
+            "Parameter",
+            font.clone(),
+            text,
+        );
+        painter.text(
+            egui::pos2(left + plot_width / 2.0, rect.top()),
+            egui::Align2::CENTER_TOP,
+            format!("{} Score", metric.label()),
+            font.clone(),
+            text,
+        );
         let grid = egui::Stroke::new(0.6, COLOR_GRID_STROKE().gamma_multiply(0.55));
         let intervals = (plot_width / 65.0).floor().clamp(1.0, 4.0) as usize;
         for tick in 0..=intervals {
@@ -203,7 +224,7 @@ pub fn paint_scores(ui: &mut egui::Ui, results: &[ObjectiveImportance], all: boo
                 format!("{value:.3}")
             };
             painter.text(
-                egui::pos2(x, rect.top()),
+                egui::pos2(x, rect.top() + title_height),
                 egui::Align2::CENTER_TOP,
                 label,
                 font.clone(),
@@ -372,16 +393,16 @@ mod tests {
                         );
                     }
                 }
-                let first_bar = output
+                let header_top = output
                     .shapes
                     .iter()
                     .find_map(|s| match &s.shape {
-                        egui::Shape::Rect(r) if r.fill == objective_color(0) => Some(r.rect),
+                        egui::Shape::Text(t) if t.galley.text() == "Parameter" => Some(t.pos.y),
                         _ => None,
                     })
                     .unwrap();
                 assert!(
-                    first_bar.top() - rects.last().unwrap().bottom() < 40.0,
+                    header_top - rects.last().unwrap().bottom() < 12.0,
                     "Healthy legend entries must not leave empty status rows"
                 );
             }
@@ -447,7 +468,7 @@ mod tests {
                             .insert(egui::TextStyle::Body, egui::FontId::proportional(font_size));
                         row_height =
                             (ui.text_style_height(&egui::TextStyle::Body).ceil() + 1.0).max(18.0);
-                        paint_scores(ui, &results, true);
+                        paint_scores(ui, &results, true, ImportanceMetric::Spearman);
                     },
                 );
                 let bars = output
@@ -492,7 +513,12 @@ mod tests {
             let ctx = egui::Context::default();
             ctx.set_visuals(crate::theme::tunny_visuals(dark));
             let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                paint_scores(ui, &[result(0, &[("a", 0.8), ("b", 0.4)])], false)
+                paint_scores(
+                    ui,
+                    &[result(0, &[("a", 0.8), ("b", 0.4)])],
+                    false,
+                    ImportanceMetric::Spearman,
+                )
             });
             let bars = output
                 .shapes
@@ -572,8 +598,11 @@ mod tests {
                         )),
                         ..Default::default()
                     },
-                    |ui| paint_scores(ui, &results, true),
+                    |ui| paint_scores(ui, &results, true, ImportanceMetric::Shap),
                 );
+                assert!(output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "SHAP Score")
+                }));
                 let top = output
                     .shapes
                     .iter()
@@ -590,7 +619,7 @@ mod tests {
                     .iter()
                     .filter_map(|s| {
                         if let egui::Shape::Text(t) = &s.shape {
-                            (t.pos.y < top)
+                            (t.pos.y < top && t.galley.text().parse::<f64>().is_ok())
                                 .then_some(egui::Rect::from_min_size(t.pos, t.galley.size()))
                         } else {
                             None

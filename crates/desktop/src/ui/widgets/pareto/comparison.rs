@@ -134,6 +134,64 @@ mod tests {
     }
 
     #[test]
+    fn pareto_2d_draws_selected_objectives_on_both_axes() {
+        use crate::state::layout_state::{ChartId, PanelItem};
+        use crate::ui::canvas::chart_cell::render_panel_item_body;
+
+        let mut state = AppState {
+            current_study: Some(study(
+                1,
+                "Baseline",
+                ["Cost", "Weight", "Time"],
+                [1.0, 2.0, 3.0],
+            )),
+            ..AppState::default()
+        };
+        let mut widgets = WidgetStates::default();
+        let ctx = egui::Context::default();
+        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        let item = PanelItem::Chart(ChartId::ParetoScatter2D);
+        for [x, y] in [["Cost", "Weight"], ["Time", "Cost"]] {
+            widgets.pareto_2d.x_axis = x.into();
+            widgets.pareto_2d.y_axis = y.into();
+            let output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(640.0, 480.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    render_panel_item_body(
+                        ui,
+                        &mut state,
+                        &mut widgets,
+                        &item,
+                        1,
+                        &mut Default::default(),
+                        &tx,
+                    );
+                },
+            );
+            for (name, angle) in [(x, 0.0), (y, -std::f32::consts::FRAC_PI_2)] {
+                assert!(
+                    output.shapes.iter().any(|clipped| {
+                        let Shape::Text(text) = &clipped.shape else {
+                            return false;
+                        };
+                        text.galley.text() == name
+                            && text.angle == angle
+                            && (angle != 0.0 || text.pos.y > 240.0)
+                            && clipped.clip_rect.contains_rect(text.visual_bounding_rect())
+                    }),
+                    "Missing visible axis title {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn both_charts_draw_only_compatible_study_fronts() {
         let base = study(1, "Baseline", ["x", "y", "z"], [1.0, 2.0, 3.0]);
         let other = study(2, "Alternative", ["z", "x", "y"], [30.0, 10.0, 20.0]);

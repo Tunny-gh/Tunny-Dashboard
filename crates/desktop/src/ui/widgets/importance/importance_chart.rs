@@ -375,7 +375,7 @@ impl ImportanceChart {
         if all && results.iter().any(ObjectiveImportance::is_partial) {
             ui.label("Partial CSV export: only successful available scores are exported; failed, unavailable and unsupported results are omitted.");
         }
-        paint_scores(ui, results, all);
+        paint_scores(ui, results, all, self.metric);
     }
 }
 

@@ -1,5 +1,6 @@
 use crate::state::app_state::AppState;
 use crate::state::layout_state::{ChartId, DragPayload, PanelItem};
+use crate::ui::chart::availability::unavailable_reason;
 use crate::ui::widget_outline::{fading_outline, WIDGET_CORNER_RADIUS};
 
 /// Icon tile width (also the caption's wrap width).
@@ -135,16 +136,12 @@ fn chart_icon(id: &ChartId) -> egui::ImageSource<'static> {
     }
 }
 
-/// Draws the icon tile (icon + caption) for a single widget.
-/// The icon is tinted with the owning group's pastel color `icon_color`; when `enabled`
-/// is false (already placed), the tint is dimmed and interaction is disabled.
-fn tile_contents(ui: &mut egui::Ui, item: &PanelItem, enabled: bool, icon_color: egui::Color32) {
-    let (icon_tint, text_color) = if enabled {
-        (icon_color, crate::theme::TEXT_SECONDARY())
-    } else {
-        let dim = crate::theme::CLOSE_BTN_TEXT();
-        (dim, dim)
-    };
+fn tile_contents(
+    ui: &mut egui::Ui,
+    item: &PanelItem,
+    icon_tint: egui::Color32,
+    text_color: egui::Color32,
+) {
     ui.allocate_ui_with_layout(
         egui::vec2(TILE_W, TILE_H),
         egui::Layout::top_down(egui::Align::Center),
@@ -170,9 +167,29 @@ fn tile_contents(ui: &mut egui::Ui, item: &PanelItem, enabled: bool, icon_color:
     );
 }
 
-/// Draws a framed icon tile. The widget is always a drag source (the Canvas view allows
-/// multiple placements of the same widget, so it's always placeable).
-fn widget_tile(ui: &mut egui::Ui, item: &PanelItem, icon_color: egui::Color32) {
+fn widget_tile(
+    ui: &mut egui::Ui,
+    item: &PanelItem,
+    icon_color: egui::Color32,
+    unavailable: Option<&str>,
+) {
+    let frame = egui::Frame::default().corner_radius(WIDGET_CORNER_RADIUS);
+    if let Some(reason) = unavailable {
+        let foreground = crate::theme::WIDGET_TILE_DISABLED_FG();
+        let tile = frame
+            .fill(crate::theme::WIDGET_TILE_DISABLED_BG())
+            .stroke(egui::Stroke::new(
+                1.0,
+                crate::theme::WIDGET_TILE_DISABLED_BORDER(),
+            ))
+            .inner_margin(1)
+            .show(ui, |ui| tile_contents(ui, item, foreground, foreground));
+        tile.response
+            .on_hover_cursor(egui::CursorIcon::NotAllowed)
+            .on_hover_text(reason);
+        return;
+    }
+
     let drag_id = egui::Id::new("right_panel_item").with(item.label());
     let hovered = ui
         .ctx()
@@ -184,16 +201,17 @@ fn widget_tile(ui: &mut egui::Ui, item: &PanelItem, icon_color: egui::Color32) {
         (1, crate::theme::WIDGET_TILE_BORDER())
     };
 
-    let frame = egui::Frame::default()
+    let frame = frame
         .fill(crate::theme::WIDGET_BG())
         .stroke(egui::Stroke::new(f32::from(border_width), border_color))
-        .corner_radius(WIDGET_CORNER_RADIUS)
         // Keep the tile bounds and content position stable as the stroke grows.
         .inner_margin(egui::Margin::same(2 - border_width));
 
     let resp = ui
         .dnd_drag_source(drag_id, DragPayload::NewWidget(item.clone()), |ui| {
-            let tile = frame.show(ui, |ui| tile_contents(ui, item, true, icon_color));
+            let tile = frame.show(ui, |ui| {
+                tile_contents(ui, item, icon_color, crate::theme::TEXT_SECONDARY())
+            });
             if hovered {
                 ui.painter().add(egui::Shape::mesh(fading_outline(
                     tile.response.rect,
@@ -209,7 +227,7 @@ fn widget_tile(ui: &mut egui::Ui, item: &PanelItem, icon_color: egui::Color32) {
 
 /// Draws the right panel (the widget list).
 /// The panel's open/close is auto-controlled by hover, so no toggle button is needed.
-pub fn show_right_panel(ui: &mut egui::Ui, _app_state: &AppState) {
+pub fn show_right_panel(ui: &mut egui::Ui, app_state: &AppState) {
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.heading("Widgets");
         ui.add_space(4.0);
@@ -327,9 +345,104 @@ pub fn show_right_panel(ui: &mut egui::Ui, _app_state: &AppState) {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(4.0, 3.0);
                 for item in *items {
-                    widget_tile(ui, item, icon_color);
+                    let unavailable = unavailable_reason(ui.ctx(), app_state, item);
+                    widget_tile(ui, item, icon_color, unavailable);
                 }
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::types::{Direction, StudyContext, StudyMeta, TrialRow};
+
+    #[test]
+    fn pareto_3d_tile_becomes_draggable_when_the_study_has_three_objectives() {
+        let ctx = egui::Context::default();
+        let item = PanelItem::Chart(ChartId::ParetoScatter3D);
+        let mut state = AppState::default();
+        let origin = egui::pos2(20.0, 20.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: origin,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let render = |state: &AppState, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(320.0, 240.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let reason = unavailable_reason(ui.ctx(), state, &item);
+                    widget_tile(ui, &item, crate::theme::GROUP_PARETO(), reason);
+                },
+            )
+        };
+        for n in [1, 2, 3] {
+            state.current_study = Some(StudyContext::from_rows_for_test(
+                StudyMeta {
+                    study_id: n as u32,
+                    name: format!("Study {n}"),
+                    directions: vec![Direction::Minimize; n],
+                    objective_names: (0..n).map(|i| format!("Objective {i}")).collect(),
+                    completed_trials: 1,
+                    param_names: vec![],
+                    param_bounds: Default::default(),
+                },
+                vec![TrialRow {
+                    objectives: vec![1.0; n],
+                    ..Default::default()
+                }],
+            ));
+            let output = render(
+                &state,
+                vec![press(false), egui::Event::PointerMoved(origin)],
+            );
+            let caption_color = output.shapes.iter().find_map(|shape| {
+                let egui::Shape::Text(text) = &shape.shape else {
+                    return None;
+                };
+                (text.galley.text() == item.label()).then(|| {
+                    text.override_text_color
+                        .unwrap_or(text.galley.job.sections[0].format.color)
+                })
+            });
+            let expected_color = if n < 3 {
+                crate::theme::WIDGET_TILE_DISABLED_FG()
+            } else {
+                crate::theme::TEXT_SECONDARY()
+            };
+            assert_eq!(caption_color, Some(expected_color));
+            let expected_background = if n < 3 {
+                crate::theme::WIDGET_TILE_DISABLED_BG()
+            } else {
+                crate::theme::WIDGET_BG()
+            };
+            assert!(output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect)
+                    if rect.rect.width() >= TILE_W && rect.fill == expected_background)
+            }));
+            assert_eq!(
+                unavailable_reason(&ctx, &state, &item),
+                (n < 3).then_some("Requires at least 3 objectives.")
+            );
+            render(&state, vec![press(true)]);
+            render(
+                &state,
+                vec![egui::Event::PointerMoved(origin + egui::vec2(28.0, 0.0))],
+            );
+            assert_eq!(
+                egui::DragAndDrop::payload::<DragPayload>(&ctx).is_some(),
+                n == 3
+            );
+        }
+    }
 }

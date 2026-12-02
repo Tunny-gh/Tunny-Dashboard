@@ -99,6 +99,98 @@ fn canvas_draws_a_widget_again_when_panned_into_view() {
 }
 
 #[test]
+fn placed_chart_shows_the_requirement_until_a_compatible_study_is_selected() {
+    use crate::state::app_state::{Direction, StudyContext, StudyMeta, TrialRow};
+    use crate::state::layout_state::ChartId;
+
+    let mut app = AppState::new();
+    let mut layout = LayoutState::default();
+    let mut widgets = WidgetStates::default();
+    let mut item_widgets = HashMap::new();
+    let ctx = egui::Context::default();
+    let (tx, _rx) = mpsc::sync_channel(1);
+    let item = PanelItem::Chart(ChartId::ParetoScatter3D);
+    let id = layout.canvas.add(item.clone(), 70.0, 75.0, 520.0, 320.0);
+    let bounds = layout.canvas.items[0].rect();
+    let input = || egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(800.0, 650.0))),
+        ..Default::default()
+    };
+    let has_text = |output: &egui::FullOutput, label: &str| {
+        output.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == label)
+        })
+    };
+    const REASON: &str = "Requires at least 3 objectives.";
+
+    for count in [3, 1, 3] {
+        app.current_study = Some(StudyContext::from_rows_for_test(
+            StudyMeta {
+                study_id: count as u32,
+                name: format!("Study {count}"),
+                directions: vec![Direction::Minimize; count],
+                objective_names: (0..count).map(|i| format!("Objective {i}")).collect(),
+                completed_trials: 1,
+                param_names: vec![],
+                param_bounds: Default::default(),
+            },
+            vec![TrialRow {
+                objectives: vec![1.0; count],
+                ..Default::default()
+            }],
+        ));
+        let mut render = || {
+            ctx.run_ui(input(), |ui| {
+                show_canvas_view(
+                    ui,
+                    &mut app,
+                    &mut layout,
+                    &mut widgets,
+                    &mut item_widgets,
+                    &tx,
+                );
+            })
+        };
+        render();
+        let output = render();
+        assert!(has_text(&output, item.label()));
+        assert_eq!(has_text(&output, "Z:"), count == 3);
+        assert_eq!(has_text(&output, REASON), count == 1);
+        assert_eq!(
+            output.shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Rect(shape) if shape.rect == bounds
+                    && shape.fill == crate::theme::WIDGET_TILE_DISABLED_BG())
+            }),
+            count == 1,
+        );
+        assert_eq!(layout.canvas.items.len(), 1);
+        assert_eq!(layout.canvas.items[0].id, id);
+        assert_eq!(layout.canvas.items[0].rect(), bounds);
+
+        if count == 1 {
+            widgets.maximized_item = Some((item.clone(), id));
+            let mut render_modal = || {
+                ctx.run_ui(input(), |ui| {
+                    crate::ui::chart_cell::show_maximized_modal(
+                        ui.ctx(),
+                        &mut app,
+                        &mut widgets,
+                        &mut layout.canvas,
+                        &mut item_widgets,
+                        &tx,
+                    );
+                })
+            };
+            render_modal();
+            let output = render_modal();
+            assert!(has_text(&output, REASON));
+            assert!(!has_text(&output, "Z:"));
+            widgets.maximized_item = None;
+        }
+    }
+}
+
+#[test]
 fn moving_a_widget_paints_it_at_the_new_position_in_the_same_frame() {
     let mut frame = canvas_frames();
     let mut layout = LayoutState::default();

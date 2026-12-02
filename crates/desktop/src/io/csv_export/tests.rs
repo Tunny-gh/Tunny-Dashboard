@@ -554,6 +554,7 @@ fn pdp_csv_has_correct_header() {
         ice_lines: vec![],
         r2: None,
         param_name: "x".to_string(),
+        objective_name: "y".into(),
     });
     let state = AppState::default();
     let csv = build_pdp_csv(&state, &widgets).unwrap();

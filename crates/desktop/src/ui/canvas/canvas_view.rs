@@ -11,9 +11,11 @@ use crate::state::messages::AppMessage;
 use crate::theme::chart_colors::COLOR_SELECTION_HIGHLIGHT;
 use crate::ui::canvas::minimap::{show_minimap, BTN_MARGIN, BTN_SIZE};
 use crate::ui::canvas::viewport::{fit_view, items_bbox, ZOOM_MAX, ZOOM_MIN};
+use crate::ui::chart::availability::unavailable_reason;
 use crate::ui::chart_cell::{
     handle_toolbar_action, render_panel_item_body, show_actions_menu_button,
-    show_selection_menu_button, CellToolbarAction, CLOSE_BUTTON_SIZE, DRAG_HANDLE_HEIGHT,
+    show_selection_menu_button, show_unavailable_item, CellToolbarAction, CLOSE_BUTTON_SIZE,
+    DRAG_HANDLE_HEIGHT,
 };
 use crate::ui::widget_outline::{fading_outline, WIDGET_CORNER_RADIUS};
 use crate::ui::widget_states::{CaptureDest, WidgetStates};
@@ -242,6 +244,12 @@ pub fn show_canvas_view(
             continue;
         }
         let (id, content) = (item.id, item.content.clone());
+        let unavailable = unavailable_reason(ui.ctx(), app_state, &content);
+        let border_color = if unavailable.is_some() {
+            crate::theme::WIDGET_TILE_DISABLED_BORDER()
+        } else {
+            crate::theme::BORDER_COLOR()
+        };
         let widget_selected = layout.canvas.is_widget_selected(id);
         let selected = layout.canvas.is_selected(id);
         let shared = layout.canvas.shares_filters(id);
@@ -276,7 +284,11 @@ pub fn show_canvas_view(
                 ui.painter().rect_filled(
                     item_rect,
                     WIDGET_CORNER_RADIUS,
-                    crate::theme::CENTRAL_BG(),
+                    if unavailable.is_some() {
+                        crate::theme::WIDGET_TILE_DISABLED_BG()
+                    } else {
+                        crate::theme::CENTRAL_BG()
+                    },
                 );
 
                 // Child UI constrained to item_rect (same new_child approach used by grid to constrain size)
@@ -286,23 +298,23 @@ pub fn show_canvas_view(
                         .layout(egui::Layout::top_down(egui::Align::LEFT)),
                 );
 
-                let csv_available = match &content {
-                    PanelItem::Chart(chart_id) => {
-                        crate::io::csv_export::has_csv_data(chart_id, app_state, iw)
-                    }
-                    PanelItem::TrialTable => {
-                        crate::io::csv_export::has_trial_table_csv(app_state, iw)
-                    }
-                };
+                let csv_available = unavailable.is_none()
+                    && match &content {
+                        PanelItem::Chart(chart_id) => {
+                            crate::io::csv_export::has_csv_data(chart_id, app_state, iw)
+                        }
+                        PanelItem::TrialTable => {
+                            crate::io::csv_export::has_trial_table_csv(app_state, iw)
+                        }
+                    };
                 let (bar, tb_action) = show_canvas_item_toolbar(
                     &mut content_ui,
                     id,
                     &content,
-                    content.label(),
-                    content.subtitle(),
+                    unavailable,
                     csv_available,
                     |ui| {
-                        if app_state.current_study.is_some() {
+                        if unavailable.is_none() {
                             show_selection_menu_button(
                                 ui,
                                 &content,
@@ -317,7 +329,7 @@ pub fn show_canvas_view(
                 ui.painter().rect_stroke(
                     item_rect,
                     WIDGET_CORNER_RADIUS,
-                    egui::Stroke::new(1.0, crate::theme::BORDER_COLOR()),
+                    egui::Stroke::new(1.0, border_color),
                     egui::StrokeKind::Inside,
                 );
                 if bar.clicked_by(egui::PointerButton::Primary) && shift {
@@ -333,33 +345,36 @@ pub fn show_canvas_view(
                 let had_no_capture = iw.capture.pending_capture.is_none();
                 let ctx = content_ui.ctx().clone();
                 handle_toolbar_action(&ctx, &tb_action, iw, app_state, selection, tx);
-                let preview_allowed = draw_selection && iw.capture.pending_capture.is_none();
-                let software_preview = software_resize && preview_allowed;
-                iw.parallel_coords.canvas_preview = canvas_preview && preview_allowed;
-                iw.parallel_coords.software_resize_preview = software_preview;
-                iw.parallel_coords.software_canvas_zoom =
-                    (software_renderer && preview_allowed).then_some(zoom);
-                iw.opt_history.software_resize_preview = software_preview;
-                iw.pareto_2d.software_resize_preview = software_preview;
                 iw.analysis_consumer = id.checked_add(1).expect("Canvas consumer ID exhausted");
-                let body_rect = render_panel_item_body(
-                    &mut content_ui,
-                    app_state,
-                    iw,
-                    &content,
-                    id,
-                    selection,
-                    tx,
-                );
-                // If a capture request was newly raised, record the screen-coordinate
-                // rect to hand off to the global side (take it out of the per-item iw and clear it).
-                if had_no_capture && iw.capture.pending_capture.is_some() {
-                    if let Some(pc) = iw.capture.pending_capture.take() {
-                        item_capture = Some((
-                            pc,
-                            to_screen.mul_rect(body_rect),
-                            iw.capture.pending_capture_dest,
-                        ));
+                if let Some(reason) = unavailable {
+                    show_unavailable_item(&mut content_ui, app_state, iw, &content, reason);
+                } else {
+                    let preview_allowed = draw_selection && iw.capture.pending_capture.is_none();
+                    let software_preview = software_resize && preview_allowed;
+                    iw.parallel_coords.canvas_preview = canvas_preview && preview_allowed;
+                    iw.parallel_coords.software_resize_preview = software_preview;
+                    iw.parallel_coords.software_canvas_zoom =
+                        (software_renderer && preview_allowed).then_some(zoom);
+                    iw.opt_history.software_resize_preview = software_preview;
+                    iw.pareto_2d.software_resize_preview = software_preview;
+                    let body_rect = render_panel_item_body(
+                        &mut content_ui,
+                        app_state,
+                        iw,
+                        &content,
+                        id,
+                        selection,
+                        tx,
+                    );
+                    // Hand off newly requested captures in screen coordinates.
+                    if had_no_capture {
+                        if let Some(pc) = iw.capture.pending_capture.take() {
+                            item_capture = Some((
+                                pc,
+                                to_screen.mul_rect(body_rect),
+                                iw.capture.pending_capture_dest,
+                            ));
+                        }
                     }
                 }
 
@@ -456,7 +471,10 @@ pub fn show_canvas_view(
 
     // ── New drop from the right panel (judged by area, independent of layer) ──────────
     let mut pending_add: Option<(PanelItem, egui::Pos2)> = None;
-    if let Some(payload) = egui::DragAndDrop::payload::<DragPayload>(ui.ctx()) {
+    if let Some(payload) = egui::DragAndDrop::payload::<DragPayload>(ui.ctx()).filter(|payload| {
+        crate::ui::chart::availability::unavailable_reason(ui.ctx(), app_state, payload.item())
+            .is_none()
+    }) {
         let new_item = payload.item();
         // Highlight indicating a drop is possible
         ui.painter().rect_stroke(
@@ -943,8 +961,7 @@ fn show_canvas_item_toolbar(
     ui: &mut egui::Ui,
     id: u64,
     item: &PanelItem,
-    title: &str,
-    subtitle: Option<&'static str>,
+    unavailable: Option<&str>,
     csv_available: bool,
     show_selection_menu: impl FnOnce(&mut egui::Ui),
 ) -> (egui::Response, CellToolbarAction) {
@@ -954,6 +971,7 @@ fn show_canvas_item_toolbar(
     let bar_h = DRAG_HANDLE_HEIGHT + 8.0;
     let bar_rect =
         egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), bar_h));
+    let enabled = unavailable.is_none();
 
     ui.allocate_rect(bar_rect, egui::Sense::hover());
     ui.painter().rect_filled(
@@ -963,12 +981,23 @@ fn show_canvas_item_toolbar(
             ne: WIDGET_CORNER_RADIUS,
             ..egui::CornerRadius::ZERO
         },
-        crate::theme::CELL_TOOLBAR_BG(),
+        if enabled {
+            crate::theme::CELL_TOOLBAR_BG()
+        } else {
+            crate::theme::WIDGET_TILE_DISABLED_BG()
+        },
     );
     ui.painter().hline(
         bar_rect.x_range(),
         bar_rect.bottom() - 0.5,
-        egui::Stroke::new(1.0, crate::theme::BORDER_COLOR()),
+        egui::Stroke::new(
+            1.0,
+            if enabled {
+                crate::theme::BORDER_COLOR()
+            } else {
+                crate::theme::WIDGET_TILE_DISABLED_BORDER()
+            },
+        ),
     );
 
     // Move via dragging the bar (registered before the buttons → button clicks take priority).
@@ -999,8 +1028,12 @@ fn show_canvas_item_toolbar(
             &mut bar_ui,
             |ui| {
                 // Selectable labels intercept the title bar's drag and context menu.
-                ui.add(egui::Label::new(egui::RichText::new(title).strong()).selectable(false));
-                if let Some(subtitle) = subtitle {
+                let mut title = egui::RichText::new(item.label()).strong();
+                if !enabled {
+                    title = title.color(crate::theme::WIDGET_TILE_DISABLED_FG());
+                }
+                ui.add(egui::Label::new(title).selectable(false));
+                if let Some(subtitle) = item.subtitle().filter(|_| enabled) {
                     ui.add(
                         egui::Label::new(egui::RichText::new(subtitle).weak().size(11.0))
                             .selectable(false),
@@ -1022,13 +1055,20 @@ fn show_canvas_item_toolbar(
                 if close_resp.clicked() {
                     action = CellToolbarAction::Close;
                 }
-                if let Some(menu_action) = show_actions_menu_button(ui, item, csv_available) {
+                if let Some(menu_action) =
+                    show_actions_menu_button(ui, item, csv_available, unavailable)
+                {
                     action = menu_action;
                 }
                 show_selection_menu(ui);
             },
         );
 
+    let drag_resp = if let Some(reason) = unavailable {
+        drag_resp.on_hover_text(reason)
+    } else {
+        drag_resp
+    };
     (drag_resp, action)
 }
 

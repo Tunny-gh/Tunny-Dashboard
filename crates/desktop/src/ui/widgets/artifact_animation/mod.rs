@@ -1,6 +1,7 @@
 //! Standalone trial-artifact playback. Analysis never depends on image availability.
 mod cache;
 mod data;
+pub(crate) use data::png_jpeg;
 pub mod export;
 #[cfg(test)]
 #[allow(dead_code, reason = "Opt-in main-thread workload harness")]
@@ -242,6 +243,24 @@ impl ArtifactAnimation {
         self.runtime.playing
     }
 
+    pub(crate) fn release_unavailable_source(&mut self, ctx: &egui::Context, app: &AppState) {
+        if self.runtime.key.is_none() || self.runtime.exporting {
+            return;
+        }
+        self.runtime = Runtime {
+            loading: self.runtime.cancelled_prefix(),
+            mapping: self.runtime.mapping.take().and_then(Job::cancelled),
+            error: self.runtime.error.take(),
+            status: self.runtime.status.take(),
+            ..Default::default()
+        };
+        cache::shared(ctx).lock().unwrap().invalidate((
+            0,
+            app.source_generation,
+            app.artifact_revision,
+        ));
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -259,38 +278,12 @@ impl ArtifactAnimation {
             return;
         }
         let Some(study) = app.current_study.as_ref() else {
-            let had_source = self.runtime.key.is_some();
-            self.runtime = Runtime {
-                loading: self.runtime.cancelled_prefix(),
-                mapping: self.runtime.mapping.take().and_then(Job::cancelled),
-                ..Default::default()
-            };
-            if had_source {
-                cache::shared(ui.ctx()).lock().unwrap().invalidate((
-                    0,
-                    app.source_generation,
-                    app.artifact_revision,
-                ));
-            }
+            self.release_unavailable_source(ui.ctx(), app);
             ui.label("Select a Study to animate its PNG/JPEG artifacts.");
             return;
         };
         if app.study_streaming {
-            let had_source = self.runtime.key.is_some();
-            self.runtime = Runtime {
-                loading: self.runtime.cancelled_prefix(),
-                mapping: self.runtime.mapping.take().and_then(Job::cancelled),
-                error: self.runtime.error.take(),
-                status: self.runtime.status.take(),
-                ..Default::default()
-            };
-            if had_source {
-                cache::shared(ui.ctx()).lock().unwrap().invalidate((
-                    0,
-                    app.source_generation,
-                    app.artifact_revision,
-                ));
-            }
+            self.release_unavailable_source(ui.ctx(), app);
             ui.label("Loading Study… Animation becomes available after loading completes.");
             return;
         }
