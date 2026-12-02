@@ -137,6 +137,12 @@ themed_color!(
 );
 
 themed_color!(
+    WIDGET_TILE_BORDER,
+    Color32::from_rgb(124, 132, 147), // #7C8493
+    Color32::from_rgb(107, 114, 128)  // #6B7280
+);
+
+themed_color!(
     /// Grid cell close button text color
     CLOSE_BTN_TEXT,
     Color32::from_gray(180),

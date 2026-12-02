@@ -15,6 +15,7 @@ use crate::ui::chart_cell::{
     handle_toolbar_action, render_panel_item_body, show_actions_menu_button,
     show_selection_menu_button, CellToolbarAction, CLOSE_BUTTON_SIZE, DRAG_HANDLE_HEIGHT,
 };
+use crate::ui::widget_outline::{fading_outline, WIDGET_CORNER_RADIUS};
 use crate::ui::widget_states::{CaptureDest, WidgetStates};
 use crate::ui::widgets::ModalScaffold;
 
@@ -29,7 +30,6 @@ const MIN_W: f32 = 160.0;
 const MIN_H: f32 = 120.0;
 /// Side length of the resize handle
 const RESIZE_HANDLE: f32 = 14.0;
-const ITEM_CORNER_RADIUS: u8 = 10;
 const GROUP_PADDING: f32 = 6.0;
 const GROUP_TITLE_HEIGHT: f32 = 18.0;
 const SELECTION_FADE_WIDTH: f32 = 8.0;
@@ -273,8 +273,11 @@ pub fn show_canvas_view(
 
                 // Allocate the frame area (Area's size / response region = brings to front on click, occludes background panning)
                 ui.allocate_rect(item_rect, egui::Sense::click());
-                ui.painter()
-                    .rect_filled(item_rect, ITEM_CORNER_RADIUS, crate::theme::CENTRAL_BG());
+                ui.painter().rect_filled(
+                    item_rect,
+                    WIDGET_CORNER_RADIUS,
+                    crate::theme::CENTRAL_BG(),
+                );
 
                 // Child UI constrained to item_rect (same new_child approach used by grid to constrain size)
                 let mut content_ui = ui.new_child(
@@ -313,7 +316,7 @@ pub fn show_canvas_view(
                 );
                 ui.painter().rect_stroke(
                     item_rect,
-                    ITEM_CORNER_RADIUS,
+                    WIDGET_CORNER_RADIUS,
                     egui::Stroke::new(1.0, crate::theme::BORDER_COLOR()),
                     egui::StrokeKind::Inside,
                 );
@@ -415,9 +418,9 @@ pub fn show_canvas_view(
                     // Keep the outline on the widget's layer so it shares the widget's stacking order.
                     let mut painter = ui.painter().clone();
                     painter.set_clip_rect(viewport);
-                    painter.add(egui::Shape::mesh(selection_gradient(
+                    painter.add(egui::Shape::mesh(fading_outline(
                         item_rect,
-                        f32::from(ITEM_CORNER_RADIUS),
+                        f32::from(WIDGET_CORNER_RADIUS),
                         SELECTION_FADE_WIDTH / zoom,
                         accent,
                     )));
@@ -588,7 +591,7 @@ fn show_groups(ui: &mut egui::Ui, canvas: &mut CanvasLayout, to_screen: TSTransf
         let outline_color = color.lerp_to_gamma(egui::Color32::WHITE, 0.4);
         if selected {
             painter.rect_filled(rect, GROUP_PADDING, color.gamma_multiply(0.22));
-            painter.add(egui::Shape::mesh(selection_gradient(
+            painter.add(egui::Shape::mesh(fading_outline(
                 rect,
                 GROUP_PADDING,
                 SELECTION_FADE_WIDTH,
@@ -684,34 +687,6 @@ fn group_display_color(color: Option<[u8; 3]>) -> egui::Color32 {
     color.map_or_else(crate::theme::CANVAS_GROUP_COLOR, |[r, g, b]| {
         egui::Color32::from_rgb(r, g, b)
     })
-}
-
-fn selection_gradient(
-    rect: egui::Rect,
-    corner_radius: f32,
-    fade_width: f32,
-    color: egui::Color32,
-) -> egui::Mesh {
-    use egui::epaint::{tessellator::path::rounded_rectangle, CornerRadiusF32};
-
-    let radius = corner_radius.min(rect.size().min_elem() / 2.0);
-    let mut outline = Vec::new();
-    rounded_rectangle(&mut outline, rect, CornerRadiusF32::same(radius));
-    let corner_centers = rect.shrink(radius);
-    let mut mesh = egui::Mesh::default();
-    for point in outline {
-        // A shared normal keeps the fade the same width on the sides and rounded corners.
-        let outward = (point - corner_centers.clamp(point)).normalized();
-        mesh.colored_vertex(point, color);
-        mesh.colored_vertex(point + outward * fade_width, egui::Color32::TRANSPARENT);
-    }
-    let vertex_count = mesh.vertices.len() as u32;
-    for inner in (0..vertex_count).step_by(2) {
-        let next = (inner + 2) % vertex_count;
-        mesh.add_triangle(inner, inner + 1, next);
-        mesh.add_triangle(next, inner + 1, next + 1);
-    }
-    mesh
 }
 
 fn group_regions(
@@ -984,8 +959,8 @@ fn show_canvas_item_toolbar(
     ui.painter().rect_filled(
         bar_rect,
         egui::CornerRadius {
-            nw: ITEM_CORNER_RADIUS,
-            ne: ITEM_CORNER_RADIUS,
+            nw: WIDGET_CORNER_RADIUS,
+            ne: WIDGET_CORNER_RADIUS,
             ..egui::CornerRadius::ZERO
         },
         crate::theme::CELL_TOOLBAR_BG(),
