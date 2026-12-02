@@ -41,7 +41,7 @@ directions and parameter ranges; it does not support Reload.
 - **Self-contained report export** — one-file HTML / Markdown / JSON reports with key findings, charts (SVG), statistics, and MCDM rankings; light/dark, English/Japanese
 - **MCP server for AI agents** — `tunny-mcp` exposes studies, reports, and trial data to LLM agents (Claude Code, etc.) via the Model Context Protocol
 - **Dark mode** — light/dark theme toggle, persisted with the session
-- **Brushing & Linking** — trial selections and highlights synchronize within each canvas group
+- **Brushing & Linking** — combine trial filters across widgets with filter sharing enabled
 - **Free layout** — drag-and-drop chart arrangement
 - **Multi-study comparison** — overlay Pareto fronts, optimization histories, EDF curves,
   and convergence indicators for studies with matching objectives and optimization directions
@@ -136,9 +136,18 @@ the group, then press **Ctrl+Shift+G** or choose **Ungroup Widgets** to dissolve
 it. Scroll over the canvas background to zoom around the pointer. Use a
 right or middle drag on empty canvas space to pan.
 
-Ungrouped widgets keep their own trial selection. Click a group's tinted area
-or a widget's title bar to set its parameter filters in the left panel or use
-**Export → CSV: Selected Only**. A widget in a group uses its group's selection.
+Open **Selection** in a supported 2D chart's title bar and choose **Rectangle**
+or **Lasso**, then left-drag around the trials. Scroll to zoom and right-drag to
+pan. Drawing again replaces that chart's filter. Use **Clear This Filter** to
+remove its condition from a shared selection. The adjacent **Actions** menu
+contains save, copy, and help commands.
+
+Use the filter icon on a group tab for **Undo**, **Redo**, **Clear Selection**,
+and **Share Filters**. Sharing is on by default and keeps trials that match
+every active widget filter in the group. Widgets that filter independently
+offer **Undo**, **Redo**, and **Clear Selection** in their **Selection** menu.
+Switching modes restores the selection for that mode. Select a group with
+sharing enabled or a widget title before using **Export → CSV: Selected Only**.
 
 ### Optimization results
 

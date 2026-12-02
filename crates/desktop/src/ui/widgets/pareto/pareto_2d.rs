@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::state::app_state::AppState;
-use crate::state::filter::{includes_trial, TrialSelectionChange};
+use crate::state::filter::includes_trial;
 use crate::state::messages::SurrogateMultiOptUiResult;
 use crate::theme::chart_colors::{
     COLOR_HIGHLIGHT_PT, COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO, COLOR_SURROGATE_FRONT,
@@ -10,6 +10,7 @@ use crate::theme::chart_colors::{
 use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use crate::ui::widgets::common::plot_rendering::PlotRendering;
+use crate::ui::widgets::region_selection::RegionSelection;
 use crate::ui::widgets::trial_detail_modal::{
     axis_row, hit_test_nearest, push_feasible_row, TrialDetailModal, TrialDetailTarget,
     HIT_THRESHOLD,
@@ -23,17 +24,6 @@ use super::comparison::comparison_fronts;
 pub struct ParetoScatter2D {
     pub x_axis: String,
     pub y_axis: String,
-    // TASK-2241: rectangular brush state (screen coordinates).
-    // Brush selection is Shift + left drag. Unmodified left drag is assigned to unified
-    // navigation (box zoom), so Shift is required for the start detection.
-    // egui_plot's crosshair is drawn by applying the final transform to the raw screen
-    // coordinates. Keeping the rectangle in screen coordinates too, and handling both
-    // drawing and selection via `PlotResponse.transform` (the same final transform used
-    // for point drawing), avoids drift caused by a frame's worth of transform lag.
-    #[serde(skip)]
-    pub brush_start: Option<egui::Pos2>,
-    #[serde(skip)]
-    pub brush_end: Option<egui::Pos2>,
     /// Trial detail modal opened by clicking a point.
     #[serde(skip)]
     pub detail_modal: TrialDetailModal,
@@ -71,8 +61,6 @@ impl Default for ParetoScatter2D {
         Self {
             x_axis: "obj0".to_string(),
             y_axis: "obj1".to_string(),
-            brush_start: None,
-            brush_end: None,
             detail_modal: TrialDetailModal::new(),
             show_surrogate_front: true,
             software_resize_preview: false,
@@ -178,12 +166,13 @@ pub fn surrogate_front_points(
 }
 
 impl ParetoScatter2D {
-    pub fn show(
+    pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         app_state: &mut AppState,
-        selection: &mut crate::state::filter::TrialSelection,
+        selection: &crate::state::filter::TrialSelection,
         surrogate_front: Option<&SurrogateMultiOptUiResult>,
+        region: &mut RegionSelection,
     ) {
         let Some(ctx) = &app_state.current_study else {
             ui.centered_and_justified(|ui| {
@@ -331,76 +320,25 @@ impl ParetoScatter2D {
             Vec::new()
         };
 
-        // Capture brush events inside the closure using mutable local vars (screen coords)
-        let mut new_brush_start: Option<egui::Pos2> = None;
-        let mut new_brush_end: Option<egui::Pos2> = None;
-        let mut drag_finished = false;
-        let mut blank_clicked = false;
-        // The target (trial_id, row index) of the detail modal opened by a point click.
-        let mut clicked_detail: Option<(u32, usize)> = None;
-        // The point currently under the mouse hover (trial_id, row index). Used for tooltip display.
-        let mut hovered_detail: Option<(u32, usize)> = None;
-        let current_brush_start = self.brush_start;
-        let current_brush_end = self.brush_end;
-
-        // While Shift is held, disable box zoom and yield left-drag to brush selection.
-        let shift_down = ui.input(|i| i.modifiers.shift);
-
-        let plot_response = egui_plot::Plot::new("pareto_2d_plot")
+        let mut clicked_detail = None;
+        let mut hovered_detail = None;
+        let plot_name = "pareto_2d_plot";
+        let plot_response = egui_plot::Plot::new(plot_name)
             .unified_nav()
-            .allow_boxed_zoom(!shift_down)
+            .allow_boxed_zoom(false)
             .show_with_auto_legend(ui, |plot_ui| {
                 apply_wheel_zoom(plot_ui);
-                // Brush interaction detection.
-                // The rectangle is kept in screen coordinates. Since egui_plot's crosshair
-                // is drawn by applying the final transform to the raw screen pointer
-                // position, handling this in screen coordinates as well lets both drawing
-                // and selection be processed consistently with the final transform after
-                // the closure, completely avoiding drift caused by a frame's worth of
-                // transform lag.
                 let resp = plot_ui.response();
-                // Uses the same `hover_pos()` as the crosshair (ruler) as the basis, and
-                // falls back to interact / latest for cases where it can become None
-                // during a drag.
-                let ptr = resp
-                    .hover_pos()
-                    .or_else(|| resp.interact_pointer_pos())
-                    .or_else(|| resp.ctx.input(|i| i.pointer.latest_pos()));
-
-                // Brush selection starts only with Shift + left drag. Unmodified left
-                // drag is handled by egui_plot's box zoom (unified navigation).
-                if shift_down && resp.drag_started_by(egui::PointerButton::Primary) {
-                    new_brush_start = ptr;
-                }
-                // While the brush operation is active, update the end point with the
-                // live pointer coordinates every frame as long as the primary button is
-                // held. `dragged_by()` only fires on frames where the pointer moved, so
-                // relying on it would leave the end point stuck at the previous frame's
-                // stale coordinates, making the rectangle appear to drift from the cursor.
-                let brush_active = current_brush_start.is_some() || new_brush_start.is_some();
-                let primary_down = resp.ctx.input(|i| i.pointer.primary_down());
-                if brush_active && primary_down {
-                    new_brush_end = ptr;
-                }
-                if resp.drag_stopped() {
-                    drag_finished = true;
-                }
                 if resp.clicked_by(egui::PointerButton::Primary) {
-                    // Clicking near a point opens the detail modal; clicking blank space clears the selection.
                     clicked_detail = resp.interact_pointer_pos().and_then(|pos| {
                         hit_test_nearest(plot_ui, displayed_points, pos, HIT_THRESHOLD)
                     });
-                    blank_clicked = clicked_detail.is_none();
                 }
-
-                // Detect the hovered point (suppressed during rectangular brush operations).
-                if current_brush_start.is_none() && !resp.dragged_by(egui::PointerButton::Primary) {
+                if !resp.dragged() {
                     hovered_detail = resp.hover_pos().and_then(|pos| {
                         hit_test_nearest(plot_ui, displayed_points, pos, HIT_THRESHOLD)
                     });
                 }
-
-                // The selection rectangle is overlaid in screen coordinates after the Plot is drawn (see below).
 
                 {
                     if !unverified.is_empty() {
@@ -478,24 +416,38 @@ impl ParetoScatter2D {
                 }
             });
 
-        let plot_transform = plot_response.transform;
-
-        // Overlay the selection rectangle in screen coordinates. Since it's clipped to
-        // the drawing area (frame) of the same final transform used for point drawing,
-        // the rectangle always accurately tracks the real cursor.
-        let draw_start = new_brush_start.or(current_brush_start);
-        let draw_end = new_brush_end.or(current_brush_end);
-        if let (Some(s), Some(e)) = (draw_start, draw_end) {
-            let rect = egui::Rect::from_two_pos(s, e);
-            let painter = ui.painter().with_clip_rect(*plot_transform.frame());
-            painter.rect(
-                rect,
-                0.0,
-                egui::Color32::from_rgba_unmultiplied(100, 150, 255, 40),
-                egui::Stroke::new(1.0, egui::Color32::from_rgb(100, 150, 255)),
-                egui::StrokeKind::Inside,
-            );
-        }
+        region.interact_visible(
+            ui,
+            &plot_response,
+            Some(plot_name),
+            displayed_points.iter().copied(),
+            |trial, row, hidden| {
+                use tdashboard_analysis::dataframe::FeasibilityState;
+                let visible = |name| !hidden.hidden_items.contains(&egui::Id::new(name));
+                if let Some(comparison) = &comparison {
+                    return visible(comparison.base.name)
+                        || (highlighted == Some(trial) && visible("Highlighted"));
+                }
+                let state = feas.state(row);
+                let name = if state == FeasibilityState::Feasible && highlighted == Some(trial) {
+                    "Highlighted"
+                } else if !includes_trial(selected.as_deref(), trial) {
+                    "Others (unselected)"
+                } else {
+                    match state {
+                        FeasibilityState::Infeasible => "Infeasible",
+                        FeasibilityState::Unverified => "Feasibility unverified",
+                        FeasibilityState::Feasible
+                            if view.pareto_rank.get(row).copied().unwrap_or(0) == 0 =>
+                        {
+                            "Pareto Front"
+                        }
+                        FeasibilityState::Feasible => "Others",
+                    }
+                };
+                visible(name)
+            },
+        );
 
         // If there's a hovered point, show a summary tooltip at the pointer position.
         // This is done using only immutable borrows of view / feas, before the mutable
@@ -530,39 +482,6 @@ impl ParetoScatter2D {
             });
         }
 
-        // Update brush state and selection after closure
-        if let Some(start) = new_brush_start {
-            self.brush_start = Some(start);
-            self.brush_end = None;
-        }
-        if let Some(end) = new_brush_end {
-            self.brush_end = Some(end);
-        }
-        if drag_finished {
-            if let (Some(start), Some(end)) = (self.brush_start, self.brush_end) {
-                // Convert each point to screen coordinates with the same final transform
-                // used for drawing, and judge inclusion by the rectangle (screen). This
-                // guarantees the visible rectangle always matches the selection result.
-                let rect = egui::Rect::from_two_pos(start, end);
-                let new_selection: Vec<u32> = displayed_points
-                    .iter()
-                    .filter(|(_, _, pt)| {
-                        let screen = plot_transform
-                            .position_from_point(&egui_plot::PlotPoint::new(pt[0], pt[1]));
-                        rect.contains(screen)
-                    })
-                    .map(|(id, _, _)| *id)
-                    .collect();
-                selection.replace(ui, TrialSelectionChange::Select(new_selection));
-            }
-            self.brush_start = None;
-            self.brush_end = None;
-        }
-        if blank_clicked && self.brush_start.is_none() {
-            // Empty click outside drag = clear selection
-            selection.replace(ui, TrialSelectionChange::Clear);
-        }
-
         // Draw the detail modal (re-borrows current_study / artifact_map).
         if self.detail_modal.is_open() {
             if let Some(ctx) = app_state.current_study.as_ref() {
@@ -587,8 +506,6 @@ mod tests {
         let widget = ParetoScatter2D::default();
         assert_eq!(widget.x_axis, "obj0");
         assert_eq!(widget.y_axis, "obj1");
-        assert!(widget.brush_start.is_none());
-        assert!(widget.brush_end.is_none());
         assert!(widget.show_surrogate_front);
     }
 

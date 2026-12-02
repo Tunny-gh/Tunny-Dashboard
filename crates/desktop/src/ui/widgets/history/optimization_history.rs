@@ -1,3 +1,4 @@
+use crate::ui::widgets::region_selection::RegionSelection;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -90,7 +91,7 @@ impl OptimizationHistoryChart {
     /// scatter plot. Only base Study points are targeted (comparison Study trials
     /// don't exist in the base Study's `view`).
     #[allow(clippy::too_many_arguments)]
-    pub fn show_with_comparisons(
+    pub(crate) fn show_with_comparisons(
         &mut self,
         ui: &mut egui::Ui,
         view: &StudyView,
@@ -101,6 +102,7 @@ impl OptimizationHistoryChart {
         comparisons: &[OptHistoryComparison],
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
         selection: &TrialSelection,
+        region: &mut RegionSelection,
     ) {
         let filter = selection.filter();
         let comparisons = if filter.is_some() { &[] } else { comparisons };
@@ -266,8 +268,10 @@ impl OptimizationHistoryChart {
         // tooltip display.
         let mut hovered_detail: Option<(u32, usize)> = None;
 
-        let mut plot = egui_plot::Plot::new("optimization_history_plot")
+        let plot_name = "optimization_history_plot";
+        let mut plot = egui_plot::Plot::new(plot_name)
             .unified_nav()
+            .allow_boxed_zoom(false)
             .x_axis_label("Trial Number");
 
         // Since values are drawn with a log10 transform under log scale, the Y-axis
@@ -276,7 +280,7 @@ impl OptimizationHistoryChart {
             plot = crate::ui::widgets::common::log_scale::apply_log_y_axis(plot, ui);
         }
 
-        plot.show_with_auto_legend(ui, |plot_ui| {
+        let plot_response = plot.show_with_auto_legend(ui, |plot_ui| {
             apply_wheel_zoom(plot_ui);
             // Detect click/hover targets (base Study trials only).
             (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, base_hit_points);
@@ -404,6 +408,27 @@ impl OptimizationHistoryChart {
                 );
             }
         });
+
+        region.interact_visible(
+            ui,
+            &plot_response,
+            Some(plot_name),
+            base_hit_points.iter().copied(),
+            |trial, row, hidden| {
+                use tdashboard_analysis::dataframe::FeasibilityState;
+                let name = if !includes_trial(filter, trial) {
+                    "Unselected Trials"
+                } else {
+                    match feas.state(row) {
+                        FeasibilityState::Infeasible => "Infeasible",
+                        FeasibilityState::Unverified => "Feasibility unverified",
+                        FeasibilityState::Feasible if filter.is_some() => "Selected Trials",
+                        FeasibilityState::Feasible => "All Trials",
+                    }
+                };
+                !hidden.hidden_items.contains(&egui::Id::new(name))
+            },
+        );
 
         // If there's a hovered point, show a summary tooltip at the pointer position.
         if let Some((_, row)) = hovered_detail {
@@ -563,7 +588,7 @@ mod tests {
             let mut change = Some(change);
             let _ = ui_context.run_ui(egui::RawInput::default(), |ui| {
                 if let Some(change) = change.take() {
-                    selection.replace(ui, change);
+                    selection.update(0, change, crate::state::filter::FilterMarks::Region);
                 }
                 chart.show_with_comparisons(
                     ui,
@@ -575,6 +600,7 @@ mod tests {
                     &[],
                     &HashMap::new(),
                     &selection,
+                    &mut Default::default(),
                 );
             });
             let history = chart.history_cache.as_ref().unwrap();

@@ -1,11 +1,11 @@
 use std::sync::mpsc;
 
 use crate::state::app_state::AppState;
-use crate::state::filter::TrialSelection;
+use crate::state::filter::{FilterMarks, TrialSelection, TrialSelectionChange};
 use crate::state::layout_state::{CanvasLayout, ChartId, PanelItem};
 use crate::state::messages::AppMessage;
-use crate::theme::CLOSE_BTN_TEXT;
 use crate::ui::widget_states::WidgetStates;
+use crate::ui::widgets::region_selection::RegionTool;
 
 pub(crate) const CLOSE_BUTTON_SIZE: f32 = 16.0;
 pub(crate) const DRAG_HANDLE_HEIGHT: f32 = 24.0;
@@ -23,47 +23,83 @@ pub enum CellToolbarAction {
     CopyImage(PanelItem),
 }
 
-/// Draws the chart cell's "…" (options) menu button and returns the selected action.
-/// Shared by the canvas view's toolbar and the maximize modal.
-pub(crate) fn show_chart_menu_button(
+/// Draws the widget's Actions menu and returns the selected action.
+pub(crate) fn show_actions_menu_button(
     ui: &mut egui::Ui,
     item: &PanelItem,
     csv_available: bool,
 ) -> Option<CellToolbarAction> {
     let mut menu_action: Option<CellToolbarAction> = None;
-    let menu_resp = ui.menu_button(
-        egui::RichText::new("…").small().color(CLOSE_BTN_TEXT()),
-        |ui| {
-            if ui.button("Save as PNG").clicked() {
-                menu_action = Some(CellToolbarAction::SaveAsPng(item.clone()));
-            }
-            if ui.button("Copy image to clipboard").clicked() {
-                menu_action = Some(CellToolbarAction::CopyImage(item.clone()));
-            }
-            ui.separator();
-            let csv_btn = ui.add_enabled(csv_available, egui::Button::new("Save as CSV"));
-            if csv_btn.clicked() {
-                menu_action = Some(CellToolbarAction::SaveAsCsv(item.clone()));
-            }
-            if !csv_available {
-                csv_btn.on_hover_text("No data available");
-            }
-            let copy_btn =
-                ui.add_enabled(csv_available, egui::Button::new("Copy data to clipboard"));
-            if copy_btn.clicked() {
-                menu_action = Some(CellToolbarAction::CopyCsv(item.clone()));
-            }
-            if !csv_available {
-                copy_btn.on_hover_text("No data available");
-            }
-            ui.separator();
-            if ui.button("Help").clicked() {
-                menu_action = Some(CellToolbarAction::Help(item.clone()));
-            }
-        },
-    );
-    menu_resp.response.on_hover_text("Options");
+    let menu_resp = ui.menu_button(egui::RichText::new("Actions").small(), |ui| {
+        if ui.button("Save as PNG").clicked() {
+            menu_action = Some(CellToolbarAction::SaveAsPng(item.clone()));
+        }
+        if ui.button("Copy image to clipboard").clicked() {
+            menu_action = Some(CellToolbarAction::CopyImage(item.clone()));
+        }
+        ui.separator();
+        let csv_btn = ui.add_enabled(csv_available, egui::Button::new("Save as CSV"));
+        if csv_btn.clicked() {
+            menu_action = Some(CellToolbarAction::SaveAsCsv(item.clone()));
+        }
+        if !csv_available {
+            csv_btn.on_hover_text("No data available");
+        }
+        let copy_btn = ui.add_enabled(csv_available, egui::Button::new("Copy data to clipboard"));
+        if copy_btn.clicked() {
+            menu_action = Some(CellToolbarAction::CopyCsv(item.clone()));
+        }
+        if !csv_available {
+            copy_btn.on_hover_text("No data available");
+        }
+        ui.separator();
+        if ui.button("Help").clicked() {
+            menu_action = Some(CellToolbarAction::Help(item.clone()));
+        }
+    });
+    menu_resp
+        .response
+        .on_hover_text("Save, copy, or open help for this widget");
     menu_action
+}
+
+pub(crate) fn show_selection_menu_button(
+    ui: &mut egui::Ui,
+    item: &PanelItem,
+    tool: &mut RegionTool,
+    selection: &mut TrialSelection,
+    member: u64,
+    shared: bool,
+) {
+    let PanelItem::Chart(chart) = item else {
+        return;
+    };
+    if !chart.supports_trial_filter() {
+        return;
+    }
+
+    ui.menu_button(egui::RichText::new("Selection").small(), |ui| {
+        if chart.supports_region_selection() {
+            tool.controls(ui);
+            ui.separator();
+        }
+        if shared {
+            if ui
+                .add_enabled(
+                    selection.filters.contains_key(&member),
+                    egui::Button::new("Clear This Filter"),
+                )
+                .clicked()
+            {
+                selection.update(member, TrialSelectionChange::Clear, FilterMarks::Region);
+                ui.ctx().request_repaint();
+            }
+        } else {
+            show_selection_history(ui, selection, true);
+        }
+    })
+    .response
+    .on_hover_text("Select trials or manage this widget's selection");
 }
 
 /// Records a PNG capture request into `ChartCaptureState`.
@@ -146,9 +182,7 @@ pub(crate) fn handle_toolbar_action(
 }
 
 /// Shared function that draws the body (chart/table) of a `PanelItem`.
-/// Called from both the canvas view and the maximize modal. `id_salt` avoids
-/// egui ID collisions between instances (canvas passes item.id, the maximize
-/// modal passes a fixed string).
+/// Called from both the canvas view and the maximize modal.
 /// Returns the drawn rect of the body only (excluding the toolbar), used for
 /// cropping the PNG/image capture.
 pub(crate) fn render_panel_item_body(
@@ -156,7 +190,7 @@ pub(crate) fn render_panel_item_body(
     app_state: &mut AppState,
     widgets: &mut WidgetStates,
     item: &PanelItem,
-    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    member: u64,
     selection: &mut TrialSelection,
     tx: &mpsc::SyncSender<AppMessage>,
 ) -> egui::Rect {
@@ -164,10 +198,10 @@ pub(crate) fn render_panel_item_body(
     let body_resp = egui::Frame::default()
         .inner_margin(egui::Margin::same(8))
         .show(ui, |ui| {
-            ui.push_id(id_salt, |ui| match item {
+            ui.push_id(member, |ui| match item {
                 PanelItem::Chart(chart_id) => {
                     crate::ui::chart_registry::show_chart(
-                        ui, app_state, widgets, chart_id, selection, tx,
+                        ui, app_state, widgets, chart_id, selection, member, tx,
                     );
                 }
                 PanelItem::TrialTable => {
@@ -177,6 +211,43 @@ pub(crate) fn render_panel_item_body(
             });
         });
     body_resp.response.rect
+}
+
+pub(crate) fn show_selection_history(
+    ui: &mut egui::Ui,
+    selection: &mut TrialSelection,
+    enabled: bool,
+) {
+    if ui
+        .add_enabled(
+            enabled && !selection.undo.is_empty(),
+            egui::Button::new("Undo"),
+        )
+        .clicked()
+    {
+        selection.undo();
+        ui.ctx().request_repaint();
+    }
+    if ui
+        .add_enabled(
+            enabled && !selection.redo.is_empty(),
+            egui::Button::new("Redo"),
+        )
+        .clicked()
+    {
+        selection.redo();
+        ui.ctx().request_repaint();
+    }
+    if ui
+        .add_enabled(
+            enabled && !selection.filters.is_empty(),
+            egui::Button::new("Clear Selection"),
+        )
+        .clicked()
+    {
+        selection.clear();
+        ui.ctx().request_repaint();
+    }
 }
 
 /// Draws the maximize modal.
@@ -197,6 +268,7 @@ pub(crate) fn show_maximized_modal(
         return;
     };
 
+    let shared = canvas.shares_filters(owner);
     let Some(selection) = canvas.trial_selection_mut(owner) else {
         widgets.maximized_item = None;
         return;
@@ -236,7 +308,9 @@ pub(crate) fn show_maximized_modal(
         .open(&mut open)
         .fixed_rect(win_rect)
         .show(ctx, |ui| {
-            let instance = if item == PanelItem::Chart(ChartId::ArtifactAnimation) {
+            let instance = if matches!(&item, PanelItem::Chart(chart)
+                if *chart == ChartId::ArtifactAnimation || chart.supports_trial_filter())
+            {
                 let Some(instance) = canvas_widgets.get_mut(&owner) else {
                     return;
                 };
@@ -244,15 +318,21 @@ pub(crate) fn show_maximized_modal(
             } else {
                 &mut *widgets
             };
-            render_panel_item_body(
-                ui,
-                app_state,
-                instance,
-                &item,
-                ("maximized_modal", owner),
-                selection,
-                tx,
-            );
+            if app_state.current_study.is_some()
+                && matches!(&item, PanelItem::Chart(chart) if chart.supports_trial_filter())
+            {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    show_selection_menu_button(
+                        ui,
+                        &item,
+                        &mut instance.region_tool,
+                        selection,
+                        owner,
+                        shared,
+                    );
+                });
+            }
+            render_panel_item_body(ui, app_state, instance, &item, owner, selection, tx);
         });
 
     if close || !open {

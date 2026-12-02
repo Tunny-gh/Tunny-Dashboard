@@ -373,7 +373,11 @@ mod tests {
         canvas.toggle_item_selection(peer);
         canvas.group_selection();
         let selection = canvas.trial_selection_mut(first).unwrap();
-        selection.selected = Some(std::sync::Arc::new(HashSet::from([10, 11])));
+        selection.update(
+            first,
+            crate::state::filter::TrialSelectionChange::Select(vec![10, 11]),
+            crate::state::filter::FilterMarks::Region,
+        );
         selection.highlighted_trial = Some(11);
         app.pending_reload = Some(restore);
         app.finish_reload();

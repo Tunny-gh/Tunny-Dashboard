@@ -208,6 +208,198 @@ fn brushing_filters_only_tables_in_the_same_canvas_group() {
     );
 }
 
+#[test]
+fn group_tab_toggles_filter_sharing_and_restores_selection_history() {
+    use crate::state::filter::{FilterMarks, TrialSelectionChange};
+
+    let mut frame = canvas_frames();
+    let mut layout = LayoutState::default();
+    let first = layout
+        .canvas
+        .add(PanelItem::TrialTable, 80.0, 80.0, 200.0, 170.0);
+    let second = layout
+        .canvas
+        .add(PanelItem::TrialTable, 320.0, 80.0, 200.0, 170.0);
+    layout.canvas.select_item(first);
+    layout.canvas.toggle_item_selection(second);
+    layout.canvas.group_selection();
+    let selection = layout.canvas.trial_selection_mut(first).unwrap();
+    selection.update(
+        first,
+        TrialSelectionChange::Select(vec![1, 2]),
+        FilterMarks::Region,
+    );
+    selection.update(
+        second,
+        TrialSelectionChange::Select(vec![2]),
+        FilterMarks::Region,
+    );
+
+    let output = frame(&mut layout, vec![]);
+    let group_name = output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.text() == "Group 1" => Some(text),
+            _ => None,
+        })
+        .unwrap();
+    let filter_icon = group_name.pos
+        + vec2(
+            group_name.galley.size().x + 19.0,
+            group_name.galley.size().y / 2.0,
+        );
+    let mut click = |layout: &mut LayoutState, pos| {
+        frame(layout, vec![Event::PointerMoved(pos)]);
+        frame(
+            layout,
+            vec![pointer_button(PointerButton::Primary, pos, true)],
+        );
+        frame(
+            layout,
+            vec![pointer_button(PointerButton::Primary, pos, false)],
+        );
+        frame(layout, vec![])
+    };
+
+    let menu = click(&mut layout, filter_icon);
+    let menu = click(&mut layout, text_position(&menu, "Share Filters"));
+    assert!(!layout.canvas.shares_filters(first));
+    assert!(layout
+        .canvas
+        .trial_selection(first)
+        .unwrap()
+        .filter()
+        .is_none());
+    assert!(layout
+        .canvas
+        .trial_selection(second)
+        .unwrap()
+        .filter()
+        .is_none());
+    layout.canvas.trial_selection_mut(second).unwrap().update(
+        second,
+        TrialSelectionChange::Select(vec![3]),
+        FilterMarks::Region,
+    );
+
+    let menu = click(&mut layout, text_position(&menu, "Clear Selection"));
+    let menu = click(&mut layout, text_position(&menu, "Share Filters"));
+    assert!(layout.canvas.shares_filters(first));
+    assert_eq!(
+        layout
+            .canvas
+            .trial_selection(second)
+            .unwrap()
+            .filter()
+            .unwrap(),
+        &std::collections::HashSet::from([2])
+    );
+    click(&mut layout, text_position(&menu, "Undo"));
+    assert_eq!(
+        layout
+            .canvas
+            .trial_selection(second)
+            .unwrap()
+            .filter()
+            .unwrap(),
+        &std::collections::HashSet::from([1, 2])
+    );
+
+    layout.canvas.group_for_mut(first).unwrap().share_filters = false;
+    assert_eq!(
+        layout
+            .canvas
+            .trial_selection(second)
+            .unwrap()
+            .filter()
+            .unwrap(),
+        &std::collections::HashSet::from([3])
+    );
+}
+
+#[test]
+fn narrow_widget_title_bar_keeps_selection_and_actions_accessible() {
+    use crate::state::app_state::{Direction, StudyContext, StudyMeta, TrialRow};
+    use crate::state::filter::{FilterMarks, TrialSelectionChange};
+    use crate::state::layout_state::ChartId;
+
+    let mut app = AppState::new();
+    app.current_study = Some(StudyContext::from_rows_for_test(
+        StudyMeta {
+            study_id: 0,
+            name: "Selection menu fixture".into(),
+            directions: vec![Direction::Minimize],
+            completed_trials: 1,
+            objective_names: vec!["y".into()],
+            param_names: vec![],
+            param_bounds: Default::default(),
+        },
+        vec![TrialRow {
+            trial_id: 20,
+            trial_number: 0,
+            params: HashMap::new(),
+            objectives: vec![2.0],
+            pareto_rank: 0,
+            cluster_id: None,
+        }],
+    ));
+    let mut layout = LayoutState::default();
+    let chart = layout.canvas.add(
+        PanelItem::Chart(ChartId::OptimizationHistory),
+        80.0,
+        80.0,
+        MIN_W,
+        DEFAULT_H,
+    );
+    layout.canvas.trial_selection_mut(chart).unwrap().update(
+        chart,
+        TrialSelectionChange::Select(vec![20]),
+        FilterMarks::Region,
+    );
+
+    let mut frame = canvas_frames_with(app, HashMap::new());
+    frame(&mut layout, vec![]);
+    let output = frame(&mut layout, vec![]);
+    let selection = text_position(&output, "Selection");
+    let actions = text_position(&output, "Actions");
+    let close = text_position(&output, "×");
+    assert!(selection.x < actions.x && actions.x < close.x);
+    assert!(egui::Rect::from_min_size(pos2(80.0, 80.0), vec2(MIN_W, 32.0)).contains(selection));
+    assert!(!output.shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == "Rectangle")
+    }));
+
+    let mut click = |layout: &mut LayoutState, pos| {
+        frame(layout, vec![Event::PointerMoved(pos)]);
+        frame(
+            layout,
+            vec![pointer_button(PointerButton::Primary, pos, true)],
+        );
+        frame(
+            layout,
+            vec![pointer_button(PointerButton::Primary, pos, false)],
+        );
+        frame(layout, vec![])
+    };
+    let menu = click(&mut layout, selection);
+    text_position(&menu, "Rectangle");
+    text_position(&menu, "Lasso");
+    text_position(&menu, "Undo");
+    text_position(&menu, "Redo");
+    click(&mut layout, text_position(&menu, "Clear Selection"));
+    assert!(layout
+        .canvas
+        .trial_selection(chart)
+        .unwrap()
+        .filter()
+        .is_none());
+
+    let menu = click(&mut layout, actions);
+    text_position(&menu, "Save as PNG");
+    text_position(&menu, "Copy image to clipboard");
+}
+
 fn assert_selection_gradient(output: &egui::FullOutput, rect: egui::Rect, color: egui::Color32) {
     assert!(output.shapes.iter().any(|clipped| {
         if let egui::Shape::Mesh(mesh) = &clipped.shape {

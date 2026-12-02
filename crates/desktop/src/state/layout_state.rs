@@ -250,7 +250,7 @@ pub struct CanvasItem {
     /// Size in world coordinates
     pub w: f32,
     pub h: f32,
-    #[serde(default, skip_serializing_if = "TrialSelection::has_no_filters")]
+    #[serde(skip)]
     pub(crate) trial_selection: TrialSelection,
 }
 
@@ -293,8 +293,33 @@ pub(crate) struct CanvasGroup {
     pub members: BTreeSet<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 3]>,
-    #[serde(default, skip_serializing_if = "TrialSelection::has_no_filters")]
-    trial_selection: TrialSelection,
+    #[serde(default = "filters_shared_by_default")]
+    pub share_filters: bool,
+    #[serde(skip)]
+    pub trial_selection: TrialSelection,
+}
+
+impl ChartId {
+    pub(crate) fn supports_region_selection(&self) -> bool {
+        matches!(
+            self,
+            Self::ParetoScatter2D
+                | Self::OptimizationHistory
+                | Self::ClusterScatter
+                | Self::RankPlot2D
+                | Self::PcaBiplot
+                | Self::McdmScatterChart
+                | Self::SliceChart
+        )
+    }
+
+    pub(crate) fn supports_trial_filter(&self) -> bool {
+        self.supports_region_selection() || matches!(self, Self::ParallelCoordinates | Self::SomMap)
+    }
+}
+
+fn filters_shared_by_default() -> bool {
+    true
 }
 
 #[derive(Debug, Clone)]
@@ -350,7 +375,9 @@ impl CanvasLayout {
         self.selected_widgets.remove(&id);
         self.selected_group_members.remove(&id);
         self.groups.retain_mut(|group| {
-            group.members.remove(&id);
+            if group.members.remove(&id) {
+                group.trial_selection.remove_sources(|member| member != id);
+            }
             !group.members.is_empty()
         });
     }
@@ -365,8 +392,13 @@ impl CanvasLayout {
             .find(|group| group.members.contains(&member))
     }
 
+    pub(crate) fn shares_filters(&self, member: u64) -> bool {
+        self.group_for(member)
+            .is_some_and(|group| group.share_filters)
+    }
+
     pub(crate) fn trial_selection(&self, member: u64) -> Option<&TrialSelection> {
-        if let Some(group) = self.group_for(member) {
+        if let Some(group) = self.group_for(member).filter(|group| group.share_filters) {
             return Some(&group.trial_selection);
         }
         self.items
@@ -379,7 +411,7 @@ impl CanvasLayout {
         if let Some(group) = self
             .groups
             .iter_mut()
-            .find(|group| group.members.contains(&member))
+            .find(|group| group.share_filters && group.members.contains(&member))
         {
             return Some(&mut group.trial_selection);
         }
@@ -390,16 +422,22 @@ impl CanvasLayout {
     }
 
     pub(crate) fn selected_trial_scope(&self) -> Option<u64> {
+        let shared_scope = |member| {
+            self.group_for(member)
+                .filter(|group| group.share_filters)
+                .and_then(|group| group.members.first().copied())
+        };
         let mut scopes = self
             .selected_widgets
-            .union(&self.selected_group_members)
-            .map(|&member| {
-                self.group_for(member)
-                    .and_then(|group| group.members.first().copied())
-                    .unwrap_or(member)
-            });
-        let first = scopes.next()?;
-        scopes.all(|scope| scope == first).then_some(first)
+            .iter()
+            .map(|&member| Some(shared_scope(member).unwrap_or(member)))
+            .chain(
+                self.selected_group_members
+                    .iter()
+                    .map(|&member| shared_scope(member)),
+            );
+        let first = scopes.next().flatten()?;
+        scopes.all(|scope| scope == Some(first)).then_some(first)
     }
 
     fn trial_selections_mut(&mut self) -> impl Iterator<Item = &mut TrialSelection> {
@@ -416,16 +454,14 @@ impl CanvasLayout {
     }
 
     pub(crate) fn refresh_trial_selections(&mut self, view: &StudyView) {
-        let live = if self.trial_selections_mut().any(|selection| {
-            selection.filter().is_some_and(|ids| !ids.is_empty())
-                || selection.highlighted_trial.is_some()
-        }) {
-            view.trial_ids.iter().copied().collect()
-        } else {
-            Default::default()
-        };
-        for selection in self.trial_selections_mut() {
-            selection.refresh(view, &live);
+        if self
+            .trial_selections_mut()
+            .any(|selection| selection.needs_refresh())
+        {
+            let live = view.trial_ids.iter().copied().collect();
+            for selection in self.trial_selections_mut() {
+                selection.refresh(&live);
+            }
         }
     }
 
@@ -445,7 +481,7 @@ impl CanvasLayout {
         }
     }
 
-    fn group_for_mut(&mut self, member: u64) -> Option<&mut CanvasGroup> {
+    pub(crate) fn group_for_mut(&mut self, member: u64) -> Option<&mut CanvasGroup> {
         self.groups
             .iter_mut()
             .find(|group| group.members.contains(&member))
@@ -573,9 +609,6 @@ impl CanvasLayout {
         };
         let additions: Vec<_> = self.ungrouped_selection().collect();
         for id in additions {
-            if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
-                item.trial_selection = TrialSelection::default();
-            }
             self.groups[index].members.insert(id);
             self.selected_widgets.remove(&id);
             self.selected_group_members.insert(id);
@@ -598,6 +631,9 @@ impl CanvasLayout {
         group
             .members
             .retain(|id| !self.selected_widgets.contains(id));
+        group
+            .trial_selection
+            .remove_sources(|id| group.members.contains(&id));
         self.selected_group_members
             .retain(|id| group.members.contains(id));
         if group.members.is_empty() {
@@ -612,10 +648,11 @@ impl CanvasLayout {
                 .groups
                 .iter_mut()
                 .find(|group| !group.members.is_disjoint(&selection));
-            let (name, color, trial_selection) = match first_group {
+            let (name, color, share_filters, trial_selection) = match first_group {
                 Some(group) => (
                     group.name.clone(),
                     group.color,
+                    group.share_filters,
                     std::mem::take(&mut group.trial_selection),
                 ),
                 None => (
@@ -624,24 +661,19 @@ impl CanvasLayout {
                         .find(|name| self.groups.iter().all(|group| group.name != *name))
                         .expect("An unused group name exists"),
                     None,
+                    filters_shared_by_default(),
                     TrialSelection::default(),
                 ),
             };
             self.groups
                 .retain(|group| group.members.is_disjoint(&selection));
-            for item in self
-                .items
-                .iter_mut()
-                .filter(|item| selection.contains(&item.id))
-            {
-                item.trial_selection = TrialSelection::default();
-            }
             self.selected_widgets.clear();
             self.selected_group_members.clone_from(&selection);
             self.groups.push(CanvasGroup {
                 name,
                 members: selection,
                 color,
+                share_filters,
                 trial_selection,
             });
         }
@@ -687,28 +719,13 @@ impl CanvasLayout {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct LayoutState {
-    pub left_panel_width: f32,
     /// Layout of the freely-placed canvas
     #[serde(default)]
     pub canvas: CanvasLayout,
     /// State of the right panel
     pub right_panel: RightPanelState,
-    /// Open/closed state of the left panel (auto-controlled by hover)
-    #[serde(default)]
-    pub left_panel_open: bool,
-}
-
-impl Default for LayoutState {
-    fn default() -> Self {
-        Self {
-            left_panel_width: 240.0,
-            canvas: CanvasLayout::default(),
-            right_panel: RightPanelState::default(),
-            left_panel_open: false,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -729,7 +746,6 @@ mod tests {
     #[test]
     fn layout_state_default_values() {
         let layout = LayoutState::default();
-        assert_eq!(layout.left_panel_width, 240.0);
         assert!(!layout.right_panel.is_open); // hover-reveal: default closed
         assert_eq!(layout.right_panel.width, 200.0);
     }

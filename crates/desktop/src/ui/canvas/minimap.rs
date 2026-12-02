@@ -34,13 +34,6 @@ pub(crate) fn fit_button_footprint() -> egui::Vec2 {
     egui::vec2(s, s)
 }
 
-/// Maximum area size (screen px) the minimap (bottom-left) can occupy.
-/// Referenced by the layout side to exclude this corner from the left
-/// panel's hover open/close detection.
-pub(crate) fn minimap_footprint() -> egui::Vec2 {
-    egui::vec2(MAX_W + MARGIN * 2.0, MAX_H + MARGIN * 2.0)
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Pure computation — unit-testable
 // ─────────────────────────────────────────────────────────────────────────────

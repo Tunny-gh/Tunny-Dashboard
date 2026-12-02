@@ -109,8 +109,7 @@ pub struct SomMapChart {
     /// Feature name displayed in ComponentPlane mode.
     pub selected_feature: String,
     pub space: SomSpace,
-    /// Nodes whose trials are currently selected. Node indices only mean anything for
-    /// one trained map, so this is cleared whenever the map is retrained.
+    /// Nodes whose trials are currently selected on this trained map.
     #[serde(skip)]
     selected_nodes: Vec<usize>,
     /// Selection to publish to the canvas scope, taken by the caller
@@ -232,7 +231,15 @@ impl SomMapChart {
             .collect()
     }
 
-    pub fn show(
+    pub(crate) fn filter_marks(&self) -> crate::state::filter::FilterMarks {
+        crate::state::filter::FilterMarks::Som {
+            map: egui::util::hash(self.cache.as_ref().map(|cache| cache.key)),
+            nodes: self.selected_nodes.clone(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         view: &StudyView,
@@ -240,6 +247,7 @@ impl SomMapChart {
         obj_names: &[String],
         cmap: &ColorMap,
         filter: crate::state::filter::TrialFilter<'_>,
+        marks: Option<&crate::state::filter::FilterMarks>,
     ) {
         ui.horizontal(|ui| {
             ui.label("Grid size:");
@@ -326,13 +334,6 @@ impl SomMapChart {
                         result,
                     })
                 });
-            // Node indices are meaningless against the new map, so the selection goes
-            // too — including the copy the rest of the app is holding, which would
-            // otherwise keep highlighting trials that no cell is marked with anymore.
-            if !self.selected_nodes.is_empty() {
-                self.selected_nodes.clear();
-                self.pending_selection = Some(crate::state::filter::TrialSelectionChange::Clear);
-            }
         }
 
         let Some(cache) = &self.cache else {
@@ -342,6 +343,14 @@ impl SomMapChart {
             );
             return;
         };
+        match marks {
+            Some(crate::state::filter::FilterMarks::Som { map, nodes })
+                if *map == egui::util::hash(Some(key)) =>
+            {
+                self.selected_nodes.clone_from(nodes)
+            }
+            _ => self.selected_nodes.clear(),
+        }
 
         let (values, value_label): (Vec<f64>, String) = match self.view_mode {
             SomViewMode::UMatrix => (

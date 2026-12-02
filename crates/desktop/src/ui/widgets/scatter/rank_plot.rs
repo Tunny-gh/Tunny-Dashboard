@@ -1,3 +1,4 @@
+use crate::ui::widgets::region_selection::RegionSelection;
 use std::collections::HashMap;
 
 use crate::io::artifacts::ArtifactEntry;
@@ -87,7 +88,7 @@ struct RankPoint {
 impl RankPlot2D {
     /// Draws the Rank Plot.
     #[allow(clippy::too_many_arguments)]
-    pub fn show(
+    pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         view: &StudyView,
@@ -97,6 +98,7 @@ impl RankPlot2D {
         cmap: &ColorMap,
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
         selection: &crate::state::filter::TrialSelection,
+        region: &mut RegionSelection,
     ) {
         if view.row_count() == 0 {
             ui.centered_and_justified(|ui| {
@@ -233,12 +235,13 @@ impl RankPlot2D {
 
             let plot = egui_plot::Plot::new("rank_plot")
                 .unified_nav()
+                .allow_boxed_zoom(false)
                 .width(plot_w)
                 .height(available_height)
                 .x_axis_label(&x_name)
                 .y_axis_label(&y_name);
 
-            plot.show(ui, |plot_ui| {
+            let response = plot.show(ui, |plot_ui| {
                 apply_wheel_zoom(plot_ui);
                 (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, hit_candidates);
                 for (key, pts) in color_groups {
@@ -250,6 +253,8 @@ impl RankPlot2D {
                     );
                 }
             });
+
+            region.interact(ui, &response, hit_candidates.iter().copied());
 
             ui.add_space(4.0);
             ui.vertical(|ui| {

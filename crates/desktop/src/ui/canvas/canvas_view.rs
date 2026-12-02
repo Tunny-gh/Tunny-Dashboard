@@ -12,8 +12,8 @@ use crate::theme::chart_colors::COLOR_SELECTION_HIGHLIGHT;
 use crate::ui::canvas::minimap::{show_minimap, BTN_MARGIN, BTN_SIZE};
 use crate::ui::canvas::viewport::{fit_view, items_bbox, ZOOM_MAX, ZOOM_MIN};
 use crate::ui::chart_cell::{
-    handle_toolbar_action, render_panel_item_body, CellToolbarAction, CLOSE_BUTTON_SIZE,
-    DRAG_HANDLE_HEIGHT,
+    handle_toolbar_action, render_panel_item_body, show_actions_menu_button,
+    show_selection_menu_button, CellToolbarAction, CLOSE_BUTTON_SIZE, DRAG_HANDLE_HEIGHT,
 };
 use crate::ui::widget_states::{CaptureDest, WidgetStates};
 use crate::ui::widgets::ModalScaffold;
@@ -212,7 +212,7 @@ pub fn show_canvas_view(
         painter.add(egui::Shape::mesh(mesh));
     }
     if draw_selection {
-        paint_groups(&painter, &layout.canvas, to_screen);
+        show_groups(ui, &mut layout.canvas, to_screen);
     }
 
     // ── Item rendering (z-order is managed automatically by egui's Area) ────────────────
@@ -244,6 +244,7 @@ pub fn show_canvas_view(
         let (id, content) = (item.id, item.content.clone());
         let widget_selected = layout.canvas.is_widget_selected(id);
         let selected = layout.canvas.is_selected(id);
+        let shared = layout.canvas.shares_filters(id);
         let selection = layout
             .canvas
             .trial_selection_mut(id)
@@ -297,6 +298,18 @@ pub fn show_canvas_view(
                     content.label(),
                     content.subtitle(),
                     csv_available,
+                    |ui| {
+                        if app_state.current_study.is_some() {
+                            show_selection_menu_button(
+                                ui,
+                                &content,
+                                &mut iw.region_tool,
+                                selection,
+                                id,
+                                shared,
+                            );
+                        }
+                    },
                 );
                 ui.painter().rect_stroke(
                     item_rect,
@@ -554,10 +567,15 @@ pub fn show_canvas_view(
     show_group_rename(ui.ctx(), &mut layout.canvas);
 }
 
-fn paint_groups(painter: &egui::Painter, canvas: &CanvasLayout, to_screen: TSTransform) {
+fn show_groups(ui: &mut egui::Ui, canvas: &mut CanvasLayout, to_screen: TSTransform) {
+    let painter = ui.painter().clone();
     let text_color = crate::theme::TEXT_PRIMARY();
-    for (member, group, rect) in group_regions(canvas, to_screen) {
+    let regions: Vec<_> = group_regions(canvas, to_screen)
+        .map(|(member, _, rect)| (member, rect))
+        .collect();
+    for (member, rect) in regions {
         let selected = canvas.is_group_selected(member);
+        let group = canvas.group_for_mut(member).expect("Canvas group exists");
         let painted_rect = if selected {
             rect.expand(SELECTION_FADE_WIDTH)
         } else {
@@ -586,17 +604,79 @@ fn paint_groups(painter: &egui::Painter, canvas: &CanvasLayout, to_screen: TSTra
             );
         }
         let inset = 8.0;
+        let button_width = 22.0;
         let mut title = egui::text::LayoutJob::simple_singleline(
             group.name.clone(),
             egui::FontId::proportional(13.0),
             text_color,
         );
         title.wrap.max_rows = 1;
-        title.wrap.max_width = rect.width() - 2.0 * inset;
+        title.wrap.max_width = (rect.width() - 2.0 * inset - button_width).max(0.0);
         title.wrap.break_anywhere = true;
         let galley = painter.layout_job(title);
-        let y = (GROUP_TITLE_HEIGHT + GROUP_PADDING - galley.size().y) / 2.0;
+        let tab_height = GROUP_TITLE_HEIGHT + GROUP_PADDING;
+        let tab_width = galley.size().x + 2.0 * inset + button_width;
+        let tab = egui::Rect::from_min_size(rect.min, egui::vec2(tab_width, tab_height));
+        painter.rect_filled(tab, 5.0, crate::theme::CELL_TOOLBAR_BG());
+        let y = (tab_height - galley.size().y) / 2.0;
         painter.galley(rect.left_top() + egui::vec2(inset, y), galley, text_color);
+        let button_rect = egui::Rect::from_min_max(
+            egui::pos2(tab.right() - button_width, tab.top()),
+            tab.right_bottom(),
+        );
+        let button = ui
+            .interact(
+                button_rect,
+                egui::Id::new("group_filter_menu").with(member),
+                egui::Sense::click(),
+            )
+            .on_hover_text("Group filters");
+        button.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Group filters")
+        });
+        if button.hovered() {
+            painter.rect_filled(
+                button_rect.shrink(2.0),
+                4.0,
+                ui.visuals().widgets.hovered.bg_fill,
+            );
+        }
+        let center = button_rect.center();
+        let icon_color = if group.share_filters {
+            crate::theme::ACCENT_BLUE()
+        } else {
+            text_color
+        };
+        painter.add(egui::Shape::closed_line(
+            [
+                (-5.0, -4.0),
+                (5.0, -4.0),
+                (1.5, 0.0),
+                (1.5, 3.0),
+                (-1.5, 4.0),
+                (-1.5, 0.0),
+            ]
+            .into_iter()
+            .map(|(x, y)| center + egui::vec2(x, y))
+            .collect(),
+            egui::Stroke::new(1.25, icon_color),
+        ));
+        egui::Popup::menu(&button)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                if ui
+                    .checkbox(&mut group.share_filters, "Share Filters")
+                    .changed()
+                {
+                    ui.ctx().request_repaint();
+                }
+                ui.separator();
+                crate::ui::chart_cell::show_selection_history(
+                    ui,
+                    &mut group.trial_selection,
+                    group.share_filters,
+                );
+            });
     }
 }
 
@@ -865,7 +945,7 @@ fn show_group_rename(ctx: &egui::Context, canvas: &mut CanvasLayout) {
     }
 }
 
-/// Applies the same light-blue style used by the top bar to the item's top bar buttons (… / ×).
+/// Applies the toolbar colors to the item buttons.
 fn apply_item_button_visuals(vis: &mut egui::Visuals) {
     use crate::theme::{TOOLBAR_BG, TOOLBAR_BTN_ACTIVE, TOOLBAR_BTN_HOVER, TOOLBAR_TEXT};
     vis.override_text_color = Some(TOOLBAR_TEXT());
@@ -884,10 +964,6 @@ fn item_bar_id(id: u64) -> egui::Id {
 }
 
 /// Draws the bar at the top of a canvas item.
-/// Returns the bar's response and the `…`/`×` action, which is the
-/// same `CellToolbarAction` as grid.
-/// Buttons are shown in the same light blue as the top bar so they stand out
-/// from the bar background.
 fn show_canvas_item_toolbar(
     ui: &mut egui::Ui,
     id: u64,
@@ -895,6 +971,7 @@ fn show_canvas_item_toolbar(
     title: &str,
     subtitle: Option<&'static str>,
     csv_available: bool,
+    show_selection_menu: impl FnOnce(&mut egui::Ui),
 ) -> (egui::Response, CellToolbarAction) {
     let mut action = CellToolbarAction::None;
 
@@ -939,43 +1016,43 @@ fn show_canvas_item_toolbar(
             .max_rect(inner_rect)
             .layout(egui::Layout::left_to_right(egui::Align::Center)),
     );
-    // Selectable labels intercept the title bar's drag and context menu.
-    bar_ui.add(egui::Label::new(egui::RichText::new(title).strong()).selectable(false));
-    // Show chart-specific supplementary text (legend) next to the title in a faint font
-    if let Some(subtitle) = subtitle {
-        bar_ui.add_space(8.0);
-        bar_ui.add(
-            egui::Label::new(egui::RichText::new(subtitle).weak().size(11.0)).selectable(false),
+    egui::containers::Sides::new()
+        .height(DRAG_HANDLE_HEIGHT)
+        .shrink_left()
+        .truncate()
+        .show(
+            &mut bar_ui,
+            |ui| {
+                // Selectable labels intercept the title bar's drag and context menu.
+                ui.add(egui::Label::new(egui::RichText::new(title).strong()).selectable(false));
+                if let Some(subtitle) = subtitle {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(subtitle).weak().size(11.0))
+                            .selectable(false),
+                    );
+                }
+            },
+            |ui| {
+                apply_item_button_visuals(ui.visuals_mut());
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let close_resp = ui
+                    .add_sized(
+                        egui::vec2(CLOSE_BUTTON_SIZE + 8.0, DRAG_HANDLE_HEIGHT),
+                        egui::Button::new(egui::RichText::new("×").small()),
+                    )
+                    .on_hover_text("Close");
+                if close_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if close_resp.clicked() {
+                    action = CellToolbarAction::Close;
+                }
+                if let Some(menu_action) = show_actions_menu_button(ui, item, csv_available) {
+                    action = menu_action;
+                }
+                show_selection_menu(ui);
+            },
         );
-    }
-
-    // Right-align the button group (× / …) in light blue.
-    bar_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        apply_item_button_visuals(ui.visuals_mut());
-
-        let close_resp = ui
-            .add_sized(
-                egui::vec2(CLOSE_BUTTON_SIZE + 8.0, DRAG_HANDLE_HEIGHT),
-                egui::Button::new(
-                    egui::RichText::new("×")
-                        .small()
-                        .color(crate::theme::TOOLBAR_TEXT()),
-                ),
-            )
-            .on_hover_text("Close");
-        if close_resp.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if close_resp.clicked() {
-            action = CellToolbarAction::Close;
-        }
-
-        ui.add_space(4.0);
-
-        if let Some(a) = crate::ui::chart_cell::show_chart_menu_button(ui, item, csv_available) {
-            action = a;
-        }
-    });
 
     (drag_resp, action)
 }

@@ -17,8 +17,9 @@ pub fn show_chart(
     widgets: &mut WidgetStates,
     chart_id: &ChartId,
     selection: &mut TrialSelection,
+    member: u64,
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
-    crate::ui::render_chart::render_chart(ui, app_state, widgets, chart_id, selection);
+    crate::ui::render_chart::render_chart(ui, app_state, widgets, chart_id, selection, member);
     crate::ui::poll_chart::poll_chart_work(app_state, widgets, chart_id, tx);
 }

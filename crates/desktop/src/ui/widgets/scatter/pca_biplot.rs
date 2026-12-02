@@ -9,6 +9,7 @@
 //! together under a separate key.
 //! See `theory/{en,ja}/clustering/pca-biplot.md` for details.
 
+use crate::ui::widgets::region_selection::RegionSelection;
 use std::collections::BTreeMap;
 
 use crate::state::types::StudyView;
@@ -123,13 +124,14 @@ impl PcaBiplotChart {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn show(
+    pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         view: &StudyView,
         obj_names: &[String],
         cmap: &ColorMap,
         selection: &crate::state::filter::TrialSelection,
+        region: &mut RegionSelection,
     ) {
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("pca_biplot_space")
@@ -230,8 +232,10 @@ impl PcaBiplotChart {
 
         let draw = &cache.draw;
         let show_loadings = self.show_loadings;
-        egui_plot::Plot::new("pca_biplot")
+        let plot_name = "pca_biplot";
+        let response = egui_plot::Plot::new(plot_name)
             .unified_nav()
+            .allow_boxed_zoom(false)
             .x_axis_label(&draw.x_label)
             .y_axis_label(&draw.y_label)
             .data_aspect(1.0)
@@ -266,6 +270,17 @@ impl PcaBiplotChart {
                     }
                 }
             });
+        let points = result
+            .projections
+            .iter()
+            .zip(&result.row_indices)
+            .filter_map(|(projection, &row)| {
+                let trial = *view.trial_ids.get(row)?;
+                Some((trial, row, [*projection.first()?, *projection.get(1)?]))
+            });
+        region.interact_visible(ui, &response, Some(plot_name), points, |_, _, hidden| {
+            !hidden.hidden_items.contains(&egui::Id::new("Trials"))
+        });
     }
 }
 

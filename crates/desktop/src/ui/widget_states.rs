@@ -468,6 +468,8 @@ impl RenderChartCache {
 #[serde(default)]
 pub struct WidgetStates {
     #[serde(skip)]
+    pub(crate) region_tool: crate::ui::widgets::region_selection::RegionTool,
+    #[serde(skip)]
     pub analysis_consumer: u64,
     #[serde(skip)]
     pub(crate) canvas_window_size: Option<egui::Vec2>,

@@ -1,5 +1,6 @@
 //! MCDM Scatter Chart Widget
 
+use crate::ui::widgets::region_selection::RegionSelection;
 mod hit_test;
 mod points;
 mod render;
@@ -133,7 +134,7 @@ impl McdmScatterChart {
 
     /// Renders the widget
     #[allow(clippy::too_many_arguments)]
-    pub fn show(
+    pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         mcdm_result: Option<&SharedResult<McdmResult>>,
@@ -144,6 +145,7 @@ impl McdmScatterChart {
         colormap_name: &ColormapName,
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
         selected_indices: crate::state::filter::TrialFilter<'_>,
+        region: &mut RegionSelection,
     ) {
         if !self.controls.show_controls(ui, obj_names, "mcdm_scatter") {
             return;
@@ -260,6 +262,7 @@ impl McdmScatterChart {
                 colormap,
                 top_n,
                 selected_indices,
+                region,
             );
         }
 

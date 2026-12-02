@@ -41,7 +41,6 @@ impl MessageHandler {
         } else {
             None
         };
-        let history = journal.analysis.borrow_mut().history(input.clone()).ok();
         let view = StudyView::from_projection(projection, input.clone(), front);
         #[cfg(test)]
         let pareto_indices = view
@@ -92,7 +91,6 @@ impl MessageHandler {
             app_state.journal_display = Some(stamp);
             app_state.current_study = Some(context);
             app_state.study_streaming = !complete;
-            app_state.best_trial_history = history;
             app_state.convergence_history = None;
             app_state.comparison_convergence_histories.clear();
             widget_states.convergence.computing = false;
