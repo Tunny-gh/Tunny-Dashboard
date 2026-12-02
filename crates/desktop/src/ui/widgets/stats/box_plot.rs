@@ -64,8 +64,9 @@ impl BoxPlotChart {
             .data(|d| d.get_temp::<f32>(width_memo_id))
             .filter(|w| *w > 0.0)
             .unwrap_or_else(|| (avail.x - Y_AXIS_WIDTH_GUESS).max(1.0));
-        let plan = plot_x_label_band(ui, &labels, plot_width);
-        let plot_height = (avail.y - plan.height).max(MIN_PLOT_HEIGHT);
+        let plan = plot_x_label_band(ui, &labels, plot_width, self.selection.group_by.as_deref());
+        let plot_height =
+            (avail.y - plan.height - ui.spacing().item_spacing.y).max(MIN_PLOT_HEIGHT);
         let resp = egui_plot::Plot::new("box_plot_plot")
             .unified_nav()
             .show_axes([false, true])
@@ -77,7 +78,6 @@ impl BoxPlotChart {
                     .map(|v| v.label())
                     .unwrap_or_default(),
             )
-            .x_axis_label(self.selection.group_by.as_deref().unwrap_or(""))
             .show_with_auto_legend(ui, |plot_ui| {
                 apply_wheel_zoom(plot_ui);
                 plot_ui.box_plot(box_plot);

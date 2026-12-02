@@ -143,6 +143,24 @@ themed_color!(
 );
 
 themed_color!(
+    WIDGET_TILE_DISABLED_BG,
+    Color32::from_rgb(227, 231, 237), // #E3E7ED
+    Color32::from_rgb(20, 28, 41)     // #141C29
+);
+
+themed_color!(
+    WIDGET_TILE_DISABLED_BORDER,
+    Color32::from_rgb(181, 189, 202), // #B5BDCA
+    Color32::from_rgb(64, 80, 103)    // #405067
+);
+
+themed_color!(
+    WIDGET_TILE_DISABLED_FG,
+    Color32::from_rgb(91, 100, 115),  // #5B6473
+    Color32::from_rgb(144, 155, 174)  // #909BAE
+);
+
+themed_color!(
     /// Grid cell close button text color
     CLOSE_BTN_TEXT,
     Color32::from_gray(180),

@@ -119,8 +119,14 @@ evaluates the objective — **no Python or Optuna at runtime**.
 
 ## Available Widgets
 
-Move the pointer to the right edge to open **Widgets**. Hover over a tile to
-see its blue outline, then drag it onto the canvas.
+Move the pointer to the right edge to open **Widgets**. Hover over an available
+tile to see its blue outline, then drag it onto the canvas. Hover over a gray
+tile to see what the active Study needs to use that widget.
+
+Placed charts turn gray and show the missing requirement when you switch to an
+incompatible Study. For example, **Pareto Scatter 3D** requires at least three
+objectives. Switch to a compatible Study to restore the chart at its current
+position and size.
 
 Start a left drag on empty canvas space outside groups to select widgets.
 Right-click the canvas or a selected widget's title bar and choose **Group

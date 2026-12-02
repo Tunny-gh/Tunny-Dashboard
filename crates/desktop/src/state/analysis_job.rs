@@ -2440,6 +2440,7 @@ pub(crate) mod tests {
             ice_lines: vec![],
             r2: Some(value),
             param_name: "x".into(),
+            objective_name: "y".into(),
         }
     }
 

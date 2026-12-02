@@ -393,6 +393,7 @@ fn poll_pdp_chart(
                     ice_lines: vec![],
                     r2: Some(r.r_squared),
                     param_name: r.param_name,
+                    objective_name: r.objective_name,
                 },
             }
         },

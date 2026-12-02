@@ -124,7 +124,9 @@ impl SliceChart {
         let plot_name = "slice_chart_plot";
         let mut plot = egui_plot::Plot::new(plot_name)
             .unified_nav()
-            .allow_boxed_zoom(false);
+            .allow_boxed_zoom(false)
+            .x_axis_label(param_name)
+            .y_axis_label(&obj_names[obj_idx]);
         if log_scale {
             plot = crate::ui::widgets::common::log_scale::apply_log_y_axis(plot, ui);
         }

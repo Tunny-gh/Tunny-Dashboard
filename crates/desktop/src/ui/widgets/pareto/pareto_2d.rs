@@ -326,6 +326,8 @@ impl ParetoScatter2D {
         let plot_response = egui_plot::Plot::new(plot_name)
             .unified_nav()
             .allow_boxed_zoom(false)
+            .x_axis_label(&self.x_axis)
+            .y_axis_label(&self.y_axis)
             .show_with_auto_legend(ui, |plot_ui| {
                 apply_wheel_zoom(plot_ui);
                 let resp = plot_ui.response();

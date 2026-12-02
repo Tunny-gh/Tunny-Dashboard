@@ -73,6 +73,7 @@ impl McdmRankChart {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let available_width = ui.available_width() - label_width - value_text_width - 8.0;
                 let bar_max_width = (available_width / 2.0).max(25.0);
+                show_axis_titles(ui, label_width, "Positive and Negative Flow");
                 for (_, row) in entries {
                     let idx = row as usize;
                     let trial_number = view.df.get_trial_number(idx).unwrap_or(idx as u32);
@@ -166,6 +167,7 @@ impl McdmRankChart {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let available_width = ui.available_width() - label_width - value_text_width - 8.0;
                 let bar_max_width = available_width.max(50.0);
+                show_axis_titles(ui, label_width, "Net Flow Magnitude");
                 for (_, row) in entries {
                     let idx = row as usize;
                     let trial_number = view.df.get_trial_number(idx).unwrap_or(idx as u32);
@@ -222,6 +224,7 @@ impl McdmRankChart {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let available_width = ui.available_width() - label_width - value_text_width - 8.0;
             let bar_max_width = available_width.max(50.0);
+            show_axis_titles(ui, label_width, "Score");
 
             for entry in &entries {
                 let trial_number = view
@@ -261,4 +264,12 @@ impl McdmRankChart {
             }
         });
     }
+}
+
+fn show_axis_titles(ui: &mut egui::Ui, label_width: f32, value_title: &str) {
+    ui.horizontal(|ui| {
+        let height = ui.text_style_height(&egui::TextStyle::Body);
+        ui.add_sized([label_width, height], egui::Label::new("Trial"));
+        ui.label(value_title);
+    });
 }

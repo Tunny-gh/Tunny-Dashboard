@@ -105,18 +105,13 @@ impl OptimizationHistoryChart {
         region: &mut RegionSelection,
     ) {
         let filter = selection.filter();
-        let comparisons = if filter.is_some() { &[] } else { comparisons };
         // Clamp the objective function index to a valid range
         if obj_names.is_empty() {
             self.obj_idx = 0;
         } else {
             self.obj_idx = self.obj_idx.min(obj_names.len() - 1);
         }
-
-        let is_minimize = directions
-            .get(self.obj_idx)
-            .map(|d| matches!(d, Direction::Minimize))
-            .unwrap_or(true);
+        let previous_obj_idx = self.obj_idx;
 
         let feas = view.feasibility();
 
@@ -154,6 +149,21 @@ impl OptimizationHistoryChart {
             }
         });
 
+        // The caller prepares comparison series before the objective selector runs.
+        let objective_changed = self.obj_idx != previous_obj_idx;
+        if objective_changed {
+            ui.ctx().request_repaint();
+        }
+        let comparisons = if objective_changed || filter.is_some() {
+            &[]
+        } else {
+            comparisons
+        };
+        let objective_name = obj_names.get(self.obj_idx);
+        let is_minimize = directions
+            .get(self.obj_idx)
+            .map(|d| matches!(d, Direction::Minimize))
+            .unwrap_or(true);
         let log_scale = self.log_scale;
         let preview = self.software_resize_preview;
         let show_moving_avg = self.show_moving_avg;
@@ -178,8 +188,7 @@ impl OptimizationHistoryChart {
             .as_ref()
             .is_none_or(|c| c.key != cache_key || c.selection != selection.selected)
         {
-            let values: Vec<f64> = obj_names
-                .get(self.obj_idx)
+            let values: Vec<f64> = objective_name
                 .and_then(|name| view.numeric_column(name))
                 .map(|col| col.to_vec())
                 .unwrap_or_default();
@@ -272,7 +281,8 @@ impl OptimizationHistoryChart {
         let mut plot = egui_plot::Plot::new(plot_name)
             .unified_nav()
             .allow_boxed_zoom(false)
-            .x_axis_label("Trial Number");
+            .x_axis_label("Trial Number")
+            .y_axis_label(objective_name.map_or("", String::as_str));
 
         // Since values are drawn with a log10 transform under log scale, the Y-axis
         // labels show the original pre-transform values (restored via 10^mark).

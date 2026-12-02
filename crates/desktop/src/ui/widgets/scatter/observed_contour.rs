@@ -16,6 +16,7 @@ use crate::state::types::StudyView;
 use crate::theme::color_compute::{rgba_key, rgba_to_color32};
 use crate::theme::colormap::ColorMap;
 use crate::ui::widget_states::{ObservedContourComputeRequest, ObservedContourState};
+use crate::ui::widgets::common::axis_labels::allocate_plot_with_axis_titles;
 use crate::ui::widgets::common::heatmap::{
     draw_colorbar_simple, draw_heatmap_masked, normalize, value_range_masked,
 };
@@ -280,7 +281,12 @@ fn render_2d(
         (available.width() - COLORBAR_RESERVE).max(120.0),
         (available.height() - CAPTION_RESERVE).clamp(120.0, 360.0),
     );
-    let (rect, response) = ui.allocate_exact_size(plot_size, egui::Sense::click());
+    let (rect, response) = allocate_plot_with_axis_titles(
+        ui,
+        plot_size,
+        [&result.x_name, &result.y_name],
+        egui::Sense::click(),
+    );
     let painter = ui.painter_at(rect);
 
     painter.rect_stroke(

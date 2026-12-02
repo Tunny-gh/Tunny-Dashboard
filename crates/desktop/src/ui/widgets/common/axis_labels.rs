@@ -1,7 +1,5 @@
-//! Shared helpers for placing categorical axis labels, including the 45°-rotated
-//! layout used when horizontal labels would overlap.
+//! Shared helpers for placing axis titles and categorical tick labels.
 //!
-//! Two things live here:
 //! - [`rotated_label_corners`], the corner math shared by the PCP's vertical axis
 //!   labels, the scatter matrix's row/column labels, and the correlation matrix's
 //!   column headers (D-12).
@@ -9,6 +7,47 @@
 //!   an `egui_plot` chart in a band reserved below the plot. `egui_plot` picks its own
 //!   tick spacing from the available width and cannot rotate tick labels, so a chart
 //!   with many categories has to hide its own x axis and paint the names here instead.
+//! - [`allocate_plot_with_axis_titles`], which reserves room for titles on custom plots.
+
+use std::sync::Arc;
+
+fn axis_title_galley(ui: &egui::Ui, title: &str, span: f32) -> Arc<egui::Galley> {
+    egui::WidgetText::from(title).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        span,
+        egui::TextStyle::Body,
+    )
+}
+
+pub fn allocate_plot_with_axis_titles(
+    ui: &mut egui::Ui,
+    size: egui::Vec2,
+    [x_title, y_title]: [&str; 2],
+    sense: egui::Sense,
+) -> (egui::Rect, egui::Response) {
+    let (outer, slot) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let title_space = ui.text_style_height(&egui::TextStyle::Body) + BAND_PADDING;
+    let plot = egui::Rect::from_min_max(
+        outer.min + egui::vec2(title_space, 0.0),
+        outer.max - egui::vec2(0.0, title_space),
+    );
+    let painter = ui.painter_at(outer);
+    let color = ui.visuals().text_color();
+    let x_label = axis_title_galley(ui, x_title, plot.width());
+    let x_pos = egui::pos2(
+        plot.center().x - x_label.size().x / 2.0,
+        plot.bottom() + BAND_PADDING,
+    );
+    painter.galley(x_pos, x_label, color);
+    let y_label = axis_title_galley(ui, y_title, plot.height());
+    let y_pos = egui::pos2(outer.left(), plot.center().y + y_label.size().x / 2.0);
+    painter.add(
+        egui::epaint::TextShape::new(y_pos, y_label, color)
+            .with_angle(-std::f32::consts::FRAC_PI_2),
+    );
+    (plot, ui.interact(plot, slot.id.with("plot"), sense))
+}
 
 /// The result of computing rotated-corner offsets, used to position 45°-rotated labels.
 pub struct RotatedLabelCorners {
@@ -89,6 +128,7 @@ pub struct PlotXLabelBand {
     max_label_w: f32,
     /// Height of a single line of label text, in points.
     label_h: f32,
+    title: Option<Arc<egui::Galley>>,
 }
 
 /// Plans the label band for `labels` spread across a plot `plot_width` points wide.
@@ -96,7 +136,12 @@ pub struct PlotXLabelBand {
 /// Labels stay horizontal while the widest one fits within a category's share of the
 /// width, and switch to 45° otherwise — the same test the correlation matrix uses for
 /// its column headers, so the two charts agree on when names start to slant.
-pub fn plot_x_label_band(ui: &egui::Ui, labels: &[String], plot_width: f32) -> PlotXLabelBand {
+pub fn plot_x_label_band(
+    ui: &egui::Ui,
+    labels: &[String],
+    plot_width: f32,
+    axis_title: Option<&str>,
+) -> PlotXLabelBand {
     let font = egui::FontId::proportional(LABEL_FONT_SIZE);
     let (mut max_label_w, mut label_h) = (0.0_f32, ui.text_style_height(&egui::TextStyle::Small));
     for label in labels {
@@ -116,12 +161,14 @@ pub fn plot_x_label_band(ui: &egui::Ui, labels: &[String], plot_width: f32) -> P
         label_h
     } + BAND_PADDING;
 
+    let title = axis_title.map(|title| axis_title_galley(ui, title, plot_width));
     PlotXLabelBand {
-        height,
+        height: height + title.as_ref().map_or(0.0, |g| g.size().y + BAND_PADDING),
         rotated,
         font,
         max_label_w,
         label_h,
+        title,
     }
 }
 
@@ -176,7 +223,16 @@ pub fn draw_plot_x_labels(
     let color = ui.visuals().text_color();
     // Rotated labels trail down and to the left of their anchor, past the plot's left
     // edge, so the clip covers the full band rather than just the frame's x range.
-    let painter = ui.painter().with_clip_rect(band);
+    let mut tick_band = band;
+    if let Some(title) = &plan.title {
+        let pos = egui::pos2(
+            frame.center().x - title.size().x / 2.0,
+            band.bottom() - title.size().y,
+        );
+        ui.painter_at(band).galley(pos, Arc::clone(title), color);
+        tick_band.max.y = pos.y - BAND_PADDING;
+    }
+    let painter = ui.painter_at(tick_band);
     // One category step in screen points, read off the live transform so the thinning
     // relaxes as the user zooms in.
     let spacing =
@@ -242,6 +298,7 @@ mod tests {
             font: egui::FontId::proportional(LABEL_FONT_SIZE),
             max_label_w,
             label_h,
+            title: None,
         }
     }
 

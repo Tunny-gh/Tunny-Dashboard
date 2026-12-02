@@ -11,6 +11,7 @@
 use crate::state::types::StudyView;
 use crate::theme::chart_colors::COLOR_EMPTY_STATE;
 use crate::theme::colormap::ColorMap;
+use crate::ui::widgets::common::axis_labels::allocate_plot_with_axis_titles;
 use tdashboard_analysis::clustering::{
     cut_tree, dendrogram_nodes, ward_linkage, HierarchicalResult, Merge,
 };
@@ -239,7 +240,12 @@ impl DendrogramChart {
             avail.x.max(240.0),
             (avail.y - caption_h).clamp(160.0, 420.0),
         );
-        let (rect, _resp) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let (rect, _) = allocate_plot_with_axis_titles(
+            ui,
+            size,
+            ["Trial Leaf Order", "Linkage Distance"],
+            egui::Sense::hover(),
+        );
         let painter = ui.painter_at(rect);
 
         for (i, node) in nodes.iter().enumerate() {

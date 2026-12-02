@@ -16,7 +16,7 @@ pub(super) struct Frame {
 }
 
 /// Metadata recognizes stored images; the decoder verifies the actual file format.
-pub(super) fn png_jpeg(entry: &ArtifactEntry) -> bool {
+pub(crate) fn png_jpeg(entry: &ArtifactEntry) -> bool {
     let mime = entry
         .mimetype
         .split(';')
