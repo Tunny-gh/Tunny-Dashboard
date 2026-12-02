@@ -61,7 +61,7 @@ pub struct ParallelCoordsChart {
     pub axis_order: Vec<String>,
     pub show_params: bool,
     pub show_objectives: bool,
-    pub brush_ranges: std::collections::HashMap<String, Option<(f32, f32)>>,
+    pub brush_ranges: crate::state::filter::BrushRanges,
     #[serde(skip)]
     pub drag_start: Option<(String, f32)>,
     /// Kind of drag in progress (creating a new range or moving an existing
@@ -158,6 +158,19 @@ impl ParallelCoordsChart {
             )
         })
         .inner
+    }
+
+    pub(crate) fn sync_brush(&mut self, marks: Option<&crate::state::filter::FilterMarks>) {
+        if self.brush_drag.is_none() {
+            match marks {
+                Some(crate::state::filter::FilterMarks::ParallelCoordinates(ranges)) => {
+                    if &self.brush_ranges != ranges {
+                        self.brush_ranges.clone_from(ranges);
+                    }
+                }
+                _ => self.brush_ranges.clear(),
+            }
+        }
     }
 
     /// Draws the parallel coordinates plot.

@@ -1,3 +1,4 @@
+use crate::ui::widgets::region_selection::RegionSelection;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 
@@ -83,7 +84,7 @@ impl ClusterScatter {
 
     /// Draws the cluster scatter plot.
     #[allow(clippy::too_many_arguments)]
-    pub fn show(
+    pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         view: &StudyView,
@@ -93,6 +94,7 @@ impl ClusterScatter {
         colormap: &ColorMap,
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
         selected: TrialFilter<'_>,
+        region: &mut RegionSelection,
     ) {
         let n_trials = view.row_count();
         // The clustering target is the Pareto front (pareto_rank == 0).
@@ -200,20 +202,17 @@ impl ClusterScatter {
         let mut unverified_pts = Vec::new();
         let mut other_pts: Vec<[f64; 2]> = Vec::new();
         for (i, &[x, y]) in plot_points.iter().enumerate() {
+            let trial_id = view.trial_ids.get(i).copied().unwrap_or(i as u32);
+            if !includes_trial(selected, trial_id) {
+                unselected_pts.push([x as f64, y as f64]);
+                continue;
+            }
             if feas.state(i) == tdashboard_analysis::dataframe::FeasibilityState::Unverified {
                 unverified_pts.push([x as f64, y as f64]);
                 continue;
             }
             if !feas.is_feasible(i) {
                 infeasible_pts.push([x as f64, y as f64]);
-                continue;
-            }
-            let trial_id = view.trial_ids.get(i).copied().unwrap_or(i as u32);
-            let selected = includes_trial(selected, trial_id);
-            // Points outside the selection filter are grouped in gray, regardless of
-            // whether they're a cluster point or a dominated solution (label < 0).
-            if !selected {
-                unselected_pts.push([x as f64, y as f64]);
                 continue;
             }
             let label = cr.labels.get(i).copied().unwrap_or(-1);
@@ -231,8 +230,10 @@ impl ClusterScatter {
         let x_label = obj_names.first().map(|s| s.as_str()).unwrap_or("Obj 1");
         let y_label = obj_names.get(1).map(|s| s.as_str()).unwrap_or("Obj 2");
         let mut clicked_detail: Option<(u32, usize)> = None;
-        egui_plot::Plot::new("cluster_scatter")
+        let plot_name = "cluster_scatter";
+        let response = egui_plot::Plot::new(plot_name)
             .unified_nav()
+            .allow_boxed_zoom(false)
             .x_axis_label(x_label)
             .y_axis_label(y_label)
             .show_with_auto_legend(ui, |plot_ui| {
@@ -254,20 +255,18 @@ impl ClusterScatter {
                 }
                 if !infeasible_pts.is_empty() {
                     plot_ui.points(
-                        egui_plot::Points::new("", infeasible_pts)
+                        egui_plot::Points::new("Infeasible", infeasible_pts)
                             .color(COLOR_INFEASIBLE())
-                            .radius(3.0)
-                            .name("Infeasible"),
+                            .radius(3.0),
                     );
                 }
                 // Draw non-Pareto-front points (outside the clustering target) in a
                 // dim color behind everything else.
                 if !other_pts.is_empty() {
                     plot_ui.points(
-                        egui_plot::Points::new("", other_pts)
+                        egui_plot::Points::new("Others", other_pts)
                             .color(COLOR_NON_PARETO_DIM())
-                            .radius(2.0)
-                            .name("Others"),
+                            .radius(2.0),
                     );
                 }
                 // Draw unselected cluster points first in gray to clearly
@@ -276,21 +275,47 @@ impl ClusterScatter {
                 // "Others (unselected)".
                 if !unselected_pts.is_empty() {
                     plot_ui.points(
-                        egui_plot::Points::new("", unselected_pts)
+                        egui_plot::Points::new("Others (unselected)", unselected_pts)
                             .color(COLOR_UNSELECTED_POINT())
-                            .radius(2.0)
-                            .name("Others (unselected)"),
+                            .radius(2.0),
                     );
                 }
                 for (label, pts) in cluster_points {
                     let color = cluster_color(label);
-                    let points = egui_plot::Points::new("", pts)
+                    let points = egui_plot::Points::new(format!("Cluster {label}"), pts)
                         .color(color)
-                        .radius(3.0)
-                        .name(format!("Cluster {}", label));
+                        .radius(3.0);
                     plot_ui.points(points);
                 }
             });
+
+        region.interact_visible(
+            ui,
+            &response,
+            Some(plot_name),
+            hit_candidates.iter().copied(),
+            |trial, row, hidden| {
+                use tdashboard_analysis::dataframe::FeasibilityState;
+                let visible = |name| !hidden.hidden_items.contains(&egui::Id::new(name));
+                if !includes_trial(selected, trial) {
+                    return visible("Others (unselected)");
+                }
+                match feas.state(row) {
+                    FeasibilityState::Unverified => visible("Feasibility unverified"),
+                    FeasibilityState::Infeasible => visible("Infeasible"),
+                    FeasibilityState::Feasible => {
+                        let label = cr.labels.get(row).copied().unwrap_or(-1);
+                        if label < 0 {
+                            visible("Others")
+                        } else {
+                            !hidden
+                                .hidden_items
+                                .contains(&egui::Id::new(format!("Cluster {label}")))
+                        }
+                    }
+                }
+            },
+        );
 
         // Clicking a point opens the trial detail modal (scatter info = cluster number).
         if let Some((trial_id, row)) = clicked_detail {

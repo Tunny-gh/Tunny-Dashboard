@@ -1,7 +1,11 @@
 use crate::state::app_state::{AppState, Direction};
-use crate::state::{filter::TrialSelection, layout_state::ChartId};
+use crate::state::{
+    filter::{FilterMarks, TrialSelection, TrialSelectionChange},
+    layout_state::ChartId,
+};
 use crate::theme::colormap_name::colormap_from_name;
 use crate::ui::widget_states::WidgetStates;
+use crate::ui::widgets::region_selection::RegionSelection;
 
 pub(crate) fn render_chart(
     ui: &mut egui::Ui,
@@ -9,6 +13,40 @@ pub(crate) fn render_chart(
     widgets: &mut WidgetStates,
     chart_id: &ChartId,
     selection: &mut TrialSelection,
+    member: u64,
+) {
+    let mut region = RegionSelection {
+        tool: widgets.region_tool,
+        ..Default::default()
+    };
+    render_chart_inner(
+        ui,
+        app_state,
+        widgets,
+        chart_id,
+        selection,
+        member,
+        &mut region,
+    );
+    if let Some(ids) = region.selected {
+        if selection.update(
+            member,
+            TrialSelectionChange::Select(ids),
+            FilterMarks::Region,
+        ) {
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+fn render_chart_inner(
+    ui: &mut egui::Ui,
+    app_state: &mut AppState,
+    widgets: &mut WidgetStates,
+    chart_id: &ChartId,
+    selection: &mut TrialSelection,
+    member: u64,
+    region: &mut RegionSelection,
 ) {
     if matches!(chart_id, ChartId::ArtifactAnimation) {
         widgets.artifact_animation.show(ui, app_state, selection);
@@ -32,6 +70,7 @@ pub(crate) fn render_chart(
             app_state,
             selection,
             surrogate_opt.multi_result.as_ref(),
+            region,
         );
         return;
     }
@@ -169,6 +208,7 @@ pub(crate) fn render_chart(
                 comparisons,
                 &app_state.artifact_map,
                 selection,
+                region,
             );
         }
         ChartId::ConvergenceIndicators => {
@@ -310,11 +350,17 @@ pub(crate) fn render_chart(
             );
         }
         ChartId::ParallelCoordinates => {
+            let marks = selection.filters.get(&member).map(|filter| &filter.marks);
+            widgets.parallel_coords.sync_brush(marks);
             widgets
                 .parallel_coords
                 .show(ui, &ctx.view, param_names, obj_names, &cmap, selection);
             if let Some(sel) = widgets.parallel_coords.pending_selection.take() {
-                selection.replace(ui, sel);
+                let marks =
+                    FilterMarks::ParallelCoordinates(widgets.parallel_coords.brush_ranges.clone());
+                if selection.update(member, sel, marks) {
+                    ui.ctx().request_repaint();
+                }
             }
         }
         ChartId::ScatterMatrix => {
@@ -343,6 +389,7 @@ pub(crate) fn render_chart(
                 &cmap,
                 &app_state.artifact_map,
                 selection.filter(),
+                region,
             );
         }
         ChartId::McdmRankChart => {
@@ -367,6 +414,7 @@ pub(crate) fn render_chart(
                 &app_state.selected_colormap,
                 &app_state.artifact_map,
                 selection.filter(),
+                region,
             );
         }
         ChartId::McdmScatterChart3D => {
@@ -386,7 +434,7 @@ pub(crate) fn render_chart(
         ChartId::SliceChart => {
             widgets
                 .slice_chart
-                .show(ui, ctx, &app_state.artifact_map, selection.filter());
+                .show(ui, ctx, &app_state.artifact_map, selection.filter(), region);
         }
         ChartId::ObservedContour => {
             // The numeric filter on axis candidates is done on the widget side (the
@@ -532,7 +580,7 @@ pub(crate) fn render_chart(
         ChartId::PcaBiplot => {
             widgets
                 .pca_biplot
-                .show(ui, &ctx.view, obj_names, &cmap, selection);
+                .show(ui, &ctx.view, obj_names, &cmap, selection, region);
         }
         ChartId::SomMap => {
             widgets.som_map.show(
@@ -542,9 +590,13 @@ pub(crate) fn render_chart(
                 obj_names,
                 &cmap,
                 selection.filter(),
+                selection.filters.get(&member).map(|filter| &filter.marks),
             );
             if let Some(sel) = widgets.som_map.pending_selection.take() {
-                selection.replace(ui, sel);
+                let marks = widgets.som_map.filter_marks();
+                if selection.update(member, sel, marks) {
+                    ui.ctx().request_repaint();
+                }
             }
         }
         ChartId::Dendrogram => {
@@ -669,6 +721,7 @@ pub(crate) fn render_chart(
                 &cmap,
                 &app_state.artifact_map,
                 selection,
+                region,
             );
         }
         ChartId::RankPlot3D => {

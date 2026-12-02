@@ -1,3 +1,4 @@
+use crate::ui::widgets::region_selection::RegionSelection;
 use std::collections::HashMap;
 
 use crate::io::artifacts::ArtifactEntry;
@@ -28,12 +29,13 @@ pub struct SliceChart {
 }
 
 impl SliceChart {
-    pub fn show(
+    pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         study: &StudyContext,
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
         filter: crate::state::filter::TrialFilter<'_>,
+        region: &mut RegionSelection,
     ) {
         let view = &study.view;
         let param_names = &study.meta.param_names;
@@ -96,7 +98,7 @@ impl SliceChart {
 
         let is_single = directions.len() == 1;
         let minimize = is_single && matches!(directions.first(), Some(Direction::Minimize));
-        let (highlighted_pts, normal_pts, dimmed) = plot_points(
+        let (highlighted_pts, normal_pts, dimmed, best) = plot_points(
             view, param_name, obj_names, obj_idx, is_single, minimize, filter,
         );
 
@@ -119,7 +121,10 @@ impl SliceChart {
         let hit_candidates =
             compute_hit_candidates(view, param_name, obj_names, obj_idx, log_scale);
 
-        let mut plot = egui_plot::Plot::new("slice_chart_plot").unified_nav();
+        let plot_name = "slice_chart_plot";
+        let mut plot = egui_plot::Plot::new(plot_name)
+            .unified_nav()
+            .allow_boxed_zoom(false);
         if log_scale {
             plot = crate::ui::widgets::common::log_scale::apply_log_y_axis(plot, ui);
         }
@@ -127,7 +132,7 @@ impl SliceChart {
         let mut clicked_detail: Option<(u32, usize)> = None;
         // The point currently under the mouse hover (trial_id, row index). Used for tooltip display.
         let mut hovered_detail: Option<(u32, usize)> = None;
-        plot.show_with_auto_legend(ui, |plot_ui| {
+        let response = plot.show_with_auto_legend(ui, |plot_ui| {
             apply_wheel_zoom(plot_ui);
             // Detects the target of a point click/hover.
             (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, &hit_candidates);
@@ -157,6 +162,33 @@ impl SliceChart {
                 );
             }
         });
+
+        let objective = view.numeric_column(&obj_names[obj_idx]);
+        region.interact_visible(
+            ui,
+            &response,
+            Some(plot_name),
+            hit_candidates.iter().copied(),
+            |trial, row, hidden| {
+                let name = if !crate::state::filter::includes_trial(filter, trial) {
+                    "Unselected Trials"
+                } else {
+                    let highlighted = if is_single {
+                        objective
+                            .and_then(|col| col.get(row))
+                            .is_some_and(|&value| value == best)
+                    } else {
+                        view.pareto_rank.get(row).copied().unwrap_or(0) == 0
+                    };
+                    if highlighted {
+                        highlight_label
+                    } else {
+                        normal_label
+                    }
+                };
+                !hidden.hidden_items.contains(&egui::Id::new(name))
+            },
+        );
 
         // If there's a hovered point, show a summary tooltip at the pointer position.
         if let Some((_, row)) = hovered_detail {
@@ -240,7 +272,7 @@ fn compute_plot_points(
     single_objective: bool,
     minimize: bool,
 ) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
-    let (highlighted, normal, _) = plot_points(
+    let (highlighted, normal, _, _) = plot_points(
         view,
         param_name,
         obj_names,
@@ -252,7 +284,7 @@ fn compute_plot_points(
     (highlighted, normal)
 }
 
-type SlicePointSeries = (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 2]>);
+type SlicePointSeries = (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 2]>, f64);
 
 fn plot_points(
     view: &StudyView,
@@ -268,7 +300,7 @@ fn plot_points(
         .get(obj_idx)
         .and_then(|name| view.numeric_column(name));
     let (Some(params), Some(objs)) = (param_col, obj_col) else {
-        return (vec![], vec![], vec![]);
+        return (vec![], vec![], vec![], f64::NAN);
     };
 
     // Collect valid points (skipping NaN/Inf)
@@ -307,7 +339,7 @@ fn plot_points(
             normal.push([x, y]);
         }
     }
-    (highlighted, normal, dimmed)
+    (highlighted, normal, dimmed, best)
 }
 
 #[cfg(test)]

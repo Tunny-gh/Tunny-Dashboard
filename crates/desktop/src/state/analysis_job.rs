@@ -2808,6 +2808,7 @@ pub(crate) mod tests {
                     &mut widgets,
                     &ChartId::ConvergenceIndicators,
                     &mut Default::default(),
+                    0,
                 )
             });
             assert!(!widgets.convergence.computing);

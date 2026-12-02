@@ -148,6 +148,7 @@ fn enable_recording_reuse_checkbox(mut render: impl FnMut(&egui::Context)) {
 #[test]
 fn d7_live_filter_session_and_csv_export_keep_trial_identity() {
     use crate::io::{export, session};
+    use crate::state::filter::{FilterMarks, TrialSelectionChange};
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("entry.log");
     std::fs::write(&source, concat!(
@@ -170,17 +171,22 @@ fn d7_live_filter_session_and_csv_export_keep_trial_identity() {
     canvas.select_item(first);
     canvas.toggle_item_selection(peer);
     canvas.group_selection();
-    let view = &app.app_state.current_study.as_ref().unwrap().view;
-    canvas
-        .trial_selection_mut(first)
-        .unwrap()
-        .set_filter(view, "x", 2.5, 3.5);
+    canvas.trial_selection_mut(first).unwrap().update(
+        first,
+        TrialSelectionChange::Select(vec![3]),
+        FilterMarks::Region,
+    );
     assert_eq!(
         app.selected_trial_ids().unwrap(),
         &std::collections::HashSet::from([3])
     );
     app.app_state.pinned_trials = vec![2];
     app.app_state.convergence_indicator = tdashboard_analysis::indicators::MoIndicator::IgdPlus;
+    app.layout
+        .canvas
+        .group_for_mut(first)
+        .unwrap()
+        .share_filters = false;
     let session_path = directory.path().join("entry-session.json");
     session::write_session_to_path(
         &app.layout,
@@ -195,19 +201,25 @@ fn d7_live_filter_session_and_csv_export_keep_trial_identity() {
     app.apply_toolbar_actions(vec![ToolbarAction::LoadSession(session_path)]);
     let canvas = &mut app.layout.canvas;
     canvas.select_item(peer);
-    assert_eq!(
-        canvas.trial_selection(peer).unwrap().filter_ranges.get("x"),
-        Some(&(2.5, 3.5))
-    );
+    assert!(!canvas.shares_filters(peer));
+    assert!(canvas.trial_selection(peer).unwrap().filter().is_none());
     assert!(canvas
         .trial_selection(standalone)
         .unwrap()
         .filter()
         .is_none());
-    assert_eq!(
-        app.selected_trial_ids().unwrap(),
-        &std::collections::HashSet::from([3])
-    );
+    assert!(app.selected_trial_ids().is_none());
+    app.layout.canvas.group_for_mut(peer).unwrap().share_filters = true;
+    assert!(app.selected_trial_ids().is_none());
+    app.layout
+        .canvas
+        .trial_selection_mut(first)
+        .unwrap()
+        .update(
+            first,
+            TrialSelectionChange::Select(vec![3]),
+            FilterMarks::Region,
+        );
     assert_eq!(app.app_state.pinned_trials, vec![2]);
     assert_eq!(
         app.app_state.convergence_indicator,
@@ -906,6 +918,7 @@ fn d5_mcdm_rank_table_and_gallery_share_the_retained_result() {
                         &ChartId::ArtifactGallery
                     },
                     &mut Default::default(),
+                    owner,
                 );
             }
         });
@@ -1121,6 +1134,7 @@ fn d5_canvas_consumers_share_equal_conditions_and_keep_unequal_jobs_independent(
                     widgets,
                     &ChartId::ClusterScatter,
                     &mut Default::default(),
+                    owner,
                 );
             });
         }
@@ -1372,10 +1386,6 @@ fn d2_journal_live_open_select_reload_replace_and_headless_projection() {
         app.app_state.current_study.as_ref().unwrap().view.trial_ids,
         vec![2, 1]
     );
-    assert_eq!(
-        app.app_state.best_trial_history,
-        tdashboard_analysis::projection::project(&old).history
-    );
     select_artifact_study(&mut app, 1);
     select_artifact_study(&mut app, 0);
     assert_eq!(
@@ -1410,6 +1420,7 @@ fn d2_journal_live_open_select_reload_replace_and_headless_projection() {
                 &[],
                 &app.app_state.artifact_map,
                 &Default::default(),
+                &mut Default::default(),
             );
         },
     );

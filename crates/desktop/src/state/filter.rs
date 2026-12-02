@@ -44,35 +44,136 @@ pub enum TrialSelectionChange {
     Clear,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
+pub(crate) type BrushRanges = HashMap<String, Option<(f32, f32)>>;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) enum FilterMarks {
+    #[default]
+    Region,
+    ParallelCoordinates(BrushRanges),
+    Som {
+        map: u64,
+        nodes: Vec<usize>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WidgetFilter {
+    ids: Arc<HashSet<u32>>,
+    pub(crate) marks: FilterMarks,
+}
+
+pub(crate) type WidgetFilters = HashMap<u64, WidgetFilter>;
+
+#[derive(Debug, Clone, Default)]
 pub struct TrialSelection {
-    #[serde(skip)]
     pub(crate) selected: Option<Arc<HashSet<u32>>>,
-    #[serde(skip)]
     pub highlighted_trial: Option<u32>,
-    #[serde(skip_serializing_if = "HashMap::is_empty")]
-    pub filter_ranges: HashMap<String, (f64, f64)>,
+    pub(crate) filters: WidgetFilters,
+    pub(crate) undo: Vec<WidgetFilters>,
+    pub(crate) redo: Vec<WidgetFilters>,
 }
 
 impl TrialSelection {
-    pub(crate) fn has_no_filters(&self) -> bool {
-        self.filter_ranges.is_empty()
-    }
-
     pub fn filter(&self) -> TrialFilter<'_> {
         self.selected.as_deref()
     }
 
-    pub(crate) fn replace(&mut self, ui: &egui::Ui, change: TrialSelectionChange) {
-        let selected = match change {
-            TrialSelectionChange::Select(ids) => Some(Arc::new(ids.into_iter().collect())),
+    pub(crate) fn update(
+        &mut self,
+        member: u64,
+        change: TrialSelectionChange,
+        marks: FilterMarks,
+    ) -> bool {
+        let filter = match change {
+            TrialSelectionChange::Select(ids) => Some(WidgetFilter {
+                ids: Arc::new(ids.into_iter().collect()),
+                marks,
+            }),
             TrialSelectionChange::Clear => None,
         };
+        if self.filters.get(&member) == filter.as_ref() {
+            return false;
+        }
+        let mut filters = self.filters.clone();
+        if let Some(filter) = filter {
+            filters.insert(member, filter);
+        } else {
+            filters.remove(&member);
+        }
+        self.commit(filters);
+        true
+    }
+
+    pub(crate) fn clear(&mut self) -> bool {
+        if self.filters.is_empty() {
+            return false;
+        }
+        self.commit(WidgetFilters::new());
+        true
+    }
+
+    fn commit(&mut self, filters: WidgetFilters) {
+        self.undo
+            .push(std::mem::replace(&mut self.filters, filters));
+        self.redo.clear();
+        self.recompute();
+    }
+
+    pub(crate) fn undo(&mut self) {
+        if let Some(previous) = self.undo.pop() {
+            self.redo
+                .push(std::mem::replace(&mut self.filters, previous));
+            self.recompute();
+        }
+    }
+
+    pub(crate) fn redo(&mut self) {
+        if let Some(next) = self.redo.pop() {
+            self.undo.push(std::mem::replace(&mut self.filters, next));
+            self.recompute();
+        }
+    }
+
+    fn recompute(&mut self) {
+        let selected =
+            self.filters
+                .values()
+                .min_by_key(|filter| filter.ids.len())
+                .map(|smallest| {
+                    if self.filters.len() == 1 {
+                        return smallest.ids.clone();
+                    }
+                    let ids =
+                        smallest.ids.iter().copied().filter(|id| {
+                            self.filters.values().all(|filter| filter.ids.contains(id))
+                        });
+                    Arc::new(ids.collect())
+                });
         if self.selected != selected {
             self.selected = selected;
-            ui.ctx().request_repaint();
         }
+    }
+
+    pub(crate) fn remove_sources(&mut self, keep: impl Fn(u64) -> bool) {
+        self.filters.retain(|&member, _| keep(member));
+        for history in [&mut self.undo, &mut self.redo] {
+            for filters in history.iter_mut() {
+                filters.retain(|&member, _| keep(member));
+            }
+            history.dedup();
+            if history.last() == Some(&self.filters) {
+                history.pop();
+            }
+        }
+        self.recompute();
+    }
+
+    pub(crate) fn needs_refresh(&self) -> bool {
+        !self.filters.is_empty()
+            || !self.undo.is_empty()
+            || !self.redo.is_empty()
+            || self.highlighted_trial.is_some()
     }
 
     pub(crate) fn highlight(&mut self, ui: &egui::Ui, trial_id: u32) {
@@ -82,115 +183,98 @@ impl TrialSelection {
         }
     }
 
-    /// Sets the filter range for a parameter and updates selected_indices.
-    pub fn set_filter(&mut self, view: &StudyView, param: &str, min: f64, max: f64) {
-        self.filter_ranges.insert(param.to_string(), (min, max));
-        self.apply_filters(view);
-    }
-
-    pub(crate) fn refresh(&mut self, view: &StudyView, live: &HashSet<u32>) {
-        if self.filter_ranges.is_empty() {
-            if let Some(ids) = &mut self.selected {
-                Arc::make_mut(ids).retain(|id| live.contains(id));
+    pub(crate) fn refresh(&mut self, live: &HashSet<u32>) {
+        let mut refreshed = HashMap::new();
+        for filters in std::iter::once(&mut self.filters)
+            .chain(&mut self.undo)
+            .chain(&mut self.redo)
+        {
+            for filter in filters.values_mut() {
+                let old = &filter.ids;
+                filter.ids = refreshed
+                    .entry(Arc::as_ptr(old))
+                    .or_insert_with(|| {
+                        // Keep the original Arc alive while its address is used as a cache key.
+                        let ids = if old.is_subset(live) {
+                            old.clone()
+                        } else {
+                            Arc::new(old.intersection(live).copied().collect())
+                        };
+                        (old.clone(), ids)
+                    })
+                    .1
+                    .clone();
             }
-        } else {
-            self.apply_filters(view);
         }
+        self.recompute();
         self.highlighted_trial = self.highlighted_trial.filter(|id| live.contains(id));
     }
-
-    /// Recomputes selected_indices based on filter_ranges.
-    ///
-    /// The actual row filtering is delegated to
-    /// `tdashboard_analysis::filter::filter_rows_permissive` (a "pass-through" behavior that does
-    /// not exclude rows when a column does not exist).
-    fn apply_filters(&mut self, view: &StudyView) {
-        let ranges = self
-            .filter_ranges
-            .iter()
-            .map(|(param, &(min, max))| {
-                (
-                    param.clone(),
-                    tdashboard_analysis::filter::Range {
-                        min: Some(min),
-                        max: Some(max),
-                    },
-                )
-            })
-            .collect();
-        self.selected = Some(Arc::new(
-            tdashboard_analysis::filter::filter_rows_permissive(&view.df, &ranges)
-                .into_iter()
-                .map(|i| view.trial_ids.get(i as usize).copied().unwrap_or(i))
-                .collect(),
-        ));
-    }
 }
-
-// ============================================================
-// Tests
-// ============================================================
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::app_state::*;
 
-    fn make_study_ctx_with_params() -> StudyContext {
-        let mut params0 = HashMap::new();
-        params0.insert("x".to_string(), 0.2);
-        let mut params1 = HashMap::new();
-        params1.insert("x".to_string(), 0.6);
-        let mut params2 = HashMap::new();
-        params2.insert("x".to_string(), 0.9);
-        let trial_rows = vec![
-            TrialRow {
-                trial_id: 0,
-                trial_number: 0,
-                params: params0,
-                objectives: vec![],
-                pareto_rank: 0,
-                cluster_id: None,
-            },
-            TrialRow {
-                trial_id: 1,
-                trial_number: 1,
-                params: params1,
-                objectives: vec![],
-                pareto_rank: 0,
-                cluster_id: None,
-            },
-            TrialRow {
-                trial_id: 2,
-                trial_number: 2,
-                params: params2,
-                objectives: vec![],
-                pareto_rank: 0,
-                cluster_id: None,
-            },
-        ];
-        let meta = StudyMeta {
-            study_id: 0,
-            name: "test".to_string(),
-            directions: vec![Direction::Minimize],
-            completed_trials: 3,
-            param_names: vec!["x".to_string()],
-            objective_names: vec![],
-            param_bounds: Default::default(),
+    #[test]
+    fn filters_intersect_across_widgets_and_can_be_replaced_or_cleared() {
+        let mut selection = TrialSelection::default();
+        let change = |selection: &mut TrialSelection, member, ids| {
+            selection.update(
+                member,
+                TrialSelectionChange::Select(ids),
+                FilterMarks::Region,
+            );
         };
-        StudyContext::from_rows_for_test(meta, trial_rows)
+        change(&mut selection, 10, vec![1, 2, 3]);
+        change(&mut selection, 20, vec![1, 4]);
+        assert_eq!(selection.filter(), Some(&HashSet::from([1])));
+
+        change(&mut selection, 20, vec![2, 3, 4]);
+        assert_eq!(selection.filter(), Some(&HashSet::from([2, 3])));
+        selection.update(10, TrialSelectionChange::Clear, FilterMarks::Region);
+        assert_eq!(selection.filter(), Some(&HashSet::from([2, 3, 4])));
+        selection.undo();
+        assert_eq!(selection.filter(), Some(&HashSet::from([2, 3])));
+        selection.undo();
+        assert_eq!(selection.filter(), Some(&HashSet::from([1])));
+        selection.redo();
+        assert_eq!(selection.filter(), Some(&HashSet::from([2, 3])));
+
+        change(&mut selection, 20, vec![4]);
+        assert_eq!(selection.filter(), Some(&HashSet::new()));
+        assert!(selection.redo.is_empty());
+        assert!(selection.clear());
+        assert_eq!(selection.filter(), None);
+        selection.undo();
+        assert_eq!(selection.filter(), Some(&HashSet::new()));
+        selection.redo();
+        assert_eq!(selection.filter(), None);
     }
 
     #[test]
-    fn set_filter_excludes_out_of_range_trials() {
-        let mut state = TrialSelection::default();
-        let study = make_study_ctx_with_params();
-        state.set_filter(&study.view, "x", 0.0, 0.5);
-        // x=0.2 -> in range (trial_id=0), x=0.6 -> out, x=0.9 -> out
-        assert_eq!(state.filter().unwrap(), &HashSet::from([0]));
-        assert_eq!(state.filter_ranges.get("x"), Some(&(0.0, 0.5)));
-        state.set_filter(&study.view, "x", 0.2, 0.8);
-        assert_eq!(state.filter_ranges.get("x"), Some(&(0.2, 0.8)));
-        assert_eq!(state.filter().unwrap(), &HashSet::from([0, 1]));
+    fn undo_cannot_restore_removed_sources_or_missing_trials() {
+        let mut selection = TrialSelection::default();
+        selection.update(
+            10,
+            TrialSelectionChange::Select(vec![1, 2]),
+            FilterMarks::Region,
+        );
+        selection.update(
+            20,
+            TrialSelectionChange::Select(vec![2]),
+            FilterMarks::Region,
+        );
+        selection.update(
+            10,
+            TrialSelectionChange::Select(vec![3]),
+            FilterMarks::Region,
+        );
+        selection.clear();
+        selection.remove_sources(|member| member != 20);
+        selection.refresh(&HashSet::from([1, 3]));
+        selection.undo();
+        assert_eq!(selection.filter(), Some(&HashSet::from([3])));
+        selection.undo();
+        assert_eq!(selection.filter(), Some(&HashSet::from([1])));
     }
 }

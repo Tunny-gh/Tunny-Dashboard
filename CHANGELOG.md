@@ -27,6 +27,9 @@ and `Security` as needed — omit headings that have nothing under them.
 - **Pareto Scatter 2D** and **Pareto Scatter 3D** overlay Study Pareto fronts
   using the **Compare** palette when the selected Studies have matching
   objectives and optimization directions.
+- Left-drag with **Rectangle** or **Lasso** to select trials in Pareto Scatter
+  2D, Optimization History, Cluster Scatter 2D, Rank Plot 2D, PCA Biplot, MCDM
+  Scatter Chart 2D, and Slice Chart.
 
 ### Changed
 
@@ -42,9 +45,13 @@ and `Security` as needed — omit headings that have nothing under them.
   Optimization History also draws flat stretches of Best Value as single segments.
 - Dense Parallel Coordinates canvas charts cache their line layers on software
   graphics adapters, reducing the delay on the first window resize.
-- Trial brushing, highlighting, and parameter filters are shared by widgets in
-  the same canvas group. Ungrouped widgets keep their own selection. Select a
-  group or widget on the canvas to set its filters or export its selected trials.
+- Group filters combine conditions from individual widgets, including Parallel
+  Coordinates and SOM Map. Group tabs provide **Share Filters**, **Undo**,
+  **Redo**, and **Clear Selection**. Turn off sharing to explore different
+  selections within the same group. Each filtering widget can clear its own
+  condition.
+- Widgets with trial selection offer a **Selection** menu in their title bars.
+  The **Actions** menu lists save, copy, and help commands.
 - Optimization History, Timeline, and Intermediate Values dim trials outside the
   group selection. History computes Best Value and Moving Average from selected
   trials and shows their original trial numbers. Trial Table and Artifact
@@ -61,6 +68,11 @@ and `Security` as needed — omit headings that have nothing under them.
   the wait for trials in large multi-Study files.
 - Interactive 2D chart legends choose the corner with the fewest overlaps with
   visible data. Their position adapts when users zoom, pan, or hide series.
+
+### Removed
+
+- Removed the left panel, including its parameter sliders, Study Info, and
+  single-objective Convergence card.
 
 ### Fixed
 

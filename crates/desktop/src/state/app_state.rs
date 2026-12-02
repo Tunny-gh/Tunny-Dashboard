@@ -83,9 +83,7 @@ pub struct AppState {
     /// Changes even when a rescan resolves the same paths (file contents may differ).
     pub artifact_revision: u64,
 
-    // ── REQ-008: Convergence diagnostics ──────────────────────────
     /// History of (trial_id, cumulative_best_value) (single-objective Study only)
-    pub best_trial_history: Option<Vec<(u32, f64)>>,
 
     // ── TASK-2228: common state extensions ────────────────────────
     /// List of pinned trial IDs (up to 20)
@@ -177,7 +175,6 @@ impl AppState {
             source_generation: 0,
             artifact_map: HashMap::new(),
             artifact_revision: 0,
-            best_trial_history: None,
             pinned_trials: Vec::new(),
             comparison_base_study: None,
             dark_mode: false,
@@ -293,9 +290,6 @@ impl AppState {
         // Artifacts belong to the storage, not the selected Study. The gallery
         // restricts this shared map to the current Study's global trial IDs.
 
-        // REQ-008: convergence history is reset on Study switch
-        self.best_trial_history = None;
-
         // pinned_trials is not reset on Study switch either (preserves the user's pin settings)
         // comparison_base_study is not reset on Study switch either
         // dark_mode is preserved as a user setting (same pattern as selected_colormap)
@@ -351,7 +345,6 @@ mod tests {
         assert!(state.comparison_colors.is_empty());
         assert!(state.artifacts_dir.is_none());
         assert!(state.artifact_map.is_empty());
-        assert!(state.best_trial_history.is_none());
         assert!(state.pinned_trials.is_empty());
         assert!(state.comparison_base_study.is_none());
     }
@@ -391,7 +384,6 @@ mod tests {
             state.artifacts_dir,
             Some(std::path::PathBuf::from("/tmp/artifacts"))
         );
-        assert!(state.best_trial_history.is_none());
         assert!(state.comparison_mode);
         assert_eq!(state.comparison_colors.len(), 1);
         assert_eq!(state.pinned_trials, vec![3, 8]);
@@ -460,7 +452,6 @@ mod tests {
         state.pinned_trials = vec![3, 8];
         state.hv_ref_point_override = Some(vec![10.0, 20.0]);
         state.artifacts_dir = Some(std::path::PathBuf::from("/tmp/artifacts"));
-        state.best_trial_history = Some(vec![(0, 1.0)]);
         state.comparison_mode = true;
         state.comparison_colors = vec![[255, 0, 0, 255]];
         state.comparison_base_study = Some(1);
@@ -488,7 +479,6 @@ mod tests {
         assert!(state.current_study.is_none());
         assert!(state.hv_ref_point_override.is_none());
         assert!(state.artifacts_dir.is_none());
-        assert!(state.best_trial_history.is_none());
         assert!(!state.comparison_mode);
         assert!(state.comparison_colors.is_empty());
         assert!(state.comparison_base_study.is_none());

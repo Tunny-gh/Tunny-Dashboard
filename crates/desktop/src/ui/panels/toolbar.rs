@@ -253,7 +253,7 @@ pub fn show_toolbar(
 
             // Trial count
             let trial_label = if let Some(study) = &app_state.current_study {
-                format!("Trials: {}", study.trial_count())
+                format!("Trials: {}", study.meta.completed_trials)
             } else {
                 "Trials: -".to_string()
             };

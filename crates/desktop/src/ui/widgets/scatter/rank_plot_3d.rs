@@ -514,6 +514,7 @@ mod tests {
                         widgets,
                         &crate::state::layout_state::ChartId::RankPlot3D,
                         &mut Default::default(),
+                        0,
                     )
                 },
             )

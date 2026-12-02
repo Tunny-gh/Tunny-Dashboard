@@ -2,13 +2,13 @@ use crate::app::TunnyApp;
 use crate::state::app_state::AppState;
 use crate::theme::TOOLBAR_BTN_FG;
 
-/// Duration of the left/right panel open/close animation (seconds)
+/// Duration of the right panel open/close animation (seconds)
 pub const PANEL_ANIM_TIME: f32 = 0.20;
 
 /// The panel opens when the mouse comes within this many pixels
 const HOVER_TRIGGER_PX: f32 = 20.0;
 
-/// Width of the indicator strip drawn at the left/right edges
+/// Width of the indicator strip drawn at the right edge
 const EDGE_STRIP_W: f32 = 18.0;
 /// Corner rounding radius of the indicator
 const EDGE_STRIP_ROUNDING: f32 = 4.0;
@@ -18,7 +18,6 @@ const EDGE_STRIP_H: f32 = 60.0;
 /// Draws the TunnyApp layout (Toolbar + OverlayPanels + CentralPanel)
 pub fn show_layout(app: &mut TunnyApp, ui: &mut egui::Ui) {
     use crate::ui::{
-        left_panel::show_left_panel,
         main_canvas::show_main_canvas,
         right_panel::show_right_panel,
         toolbar::{show_colormap_selector, show_toolbar},
@@ -87,26 +86,6 @@ pub fn show_layout(app: &mut TunnyApp, ui: &mut egui::Ui) {
         let mouse = ctx.input(|i| i.pointer.hover_pos());
         match mouse {
             Some(m) if m.y >= panel_area.top() => {
-                // Left panel: opens when the cursor comes within HOVER_TRIGGER_PX.
-                // Closes once it goes past panel width + HOVER_TRIGGER_PX.
-                // However, don't change open/closed state while the cursor is over
-                // the minimap's interaction zone in the bottom-left. This prevents
-                // merely approaching the corner minimap from opening the left panel
-                // and getting in the way of interacting with it.
-                let minimap_fp = crate::ui::canvas::minimap::minimap_footprint();
-                let minimap_zone = egui::Rect::from_min_max(
-                    egui::pos2(panel_area.left(), panel_area.bottom() - minimap_fp.y),
-                    egui::pos2(panel_area.left() + minimap_fp.x, panel_area.bottom()),
-                );
-                if !minimap_zone.contains(m) {
-                    let left_close_x = app.layout.left_panel_width + HOVER_TRIGGER_PX;
-                    if m.x < HOVER_TRIGGER_PX {
-                        app.layout.left_panel_open = true;
-                    } else if m.x > left_close_x {
-                        app.layout.left_panel_open = false;
-                    }
-                }
-
                 // Right panel: opens when the cursor comes within HOVER_TRIGGER_PX
                 // of the right edge.
                 // However, don't change open/closed state while the cursor is over
@@ -144,7 +123,6 @@ pub fn show_layout(app: &mut TunnyApp, ui: &mut egui::Ui) {
             }
             None => {
                 // Close when the mouse leaves the window
-                app.layout.left_panel_open = false;
                 app.layout.right_panel.is_open = false;
             }
             _ => {} // Don't change state while the mouse is over the toolbar
@@ -152,11 +130,6 @@ pub fn show_layout(app: &mut TunnyApp, ui: &mut egui::Ui) {
     }
 
     // ─── Animation values ──────────────────────────────────────────────
-    let left_t = ctx.animate_bool_with_time(
-        egui::Id::new("left_panel_anim"),
-        app.layout.left_panel_open,
-        PANEL_ANIM_TIME,
-    );
     let right_t = ctx.animate_bool_with_time(
         egui::Id::new("right_panel_anim"),
         app.layout.right_panel.is_open,
@@ -164,11 +137,11 @@ pub fn show_layout(app: &mut TunnyApp, ui: &mut egui::Ui) {
     );
 
     // Keep repainting while animating
-    if (0.005..0.995).contains(&left_t) || (0.005..0.995).contains(&right_t) {
+    if (0.005..0.995).contains(&right_t) {
         ctx.request_repaint();
     }
 
-    // Don't draw the edge strips while capturing (avoid them showing up in the
+    // Don't draw the edge strip while capturing (avoid them showing up in the
     // chart image). Read the flag before the closure mutably borrows app.
     let app_state_screenshot_requested = app.widget_states.capture.screenshot_requested;
 
@@ -186,18 +159,11 @@ pub fn show_layout(app: &mut TunnyApp, ui: &mut egui::Ui) {
                 &tx,
             );
 
-            // Indicators at the left/right edges (drawn on top of the grid so they're visible)
+            // Indicators at the right edge (drawn on top of the grid so they're visible)
             let painter = ui.painter();
             let mouse_pos = ctx.input(|i| i.pointer.hover_pos());
 
             // Brighter the closer the mouse is to the edge (proximity feedback)
-            let left_hover_factor = mouse_pos
-                .filter(|m| m.y >= panel_area.top())
-                .map(|m| {
-                    let dist = m.x.max(0.0);
-                    (1.0 - (dist / HOVER_TRIGGER_PX).min(1.0)) * 0.5
-                })
-                .unwrap_or(0.0);
             let right_hover_factor = mouse_pos
                 .filter(|m| m.y >= panel_area.top())
                 .map(|m| {
@@ -219,34 +185,12 @@ pub fn show_layout(app: &mut TunnyApp, ui: &mut egui::Ui) {
                 )
             };
 
-            // Don't let the edge strips (the › ‹ indicators) show up in PNG/image
+            // Don't let the edge strip (the › ‹ indicators) show up in PNG/image
             // captures. Since screenshots capture the whole screen and crop by the
             // chart rect, excluding them means not drawing the foreground strip
             // that overlaps the chart.
             let capturing = app_state_screenshot_requested;
 
-            // Only show the strip while the panel is closed (fades with the slide-out)
-            if left_t < 0.995 && !capturing {
-                let alpha = ((1.0 - left_t) * 255.0) as u8;
-                let color = lerp_color(base_color, hover_color, left_hover_factor);
-                let color =
-                    egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha);
-
-                let strip_center_y = panel_area.center().y;
-                let left_strip = egui::Rect::from_center_size(
-                    egui::pos2(EDGE_STRIP_W / 2.0, strip_center_y),
-                    egui::vec2(EDGE_STRIP_W, EDGE_STRIP_H),
-                );
-                painter.rect_filled(left_strip, EDGE_STRIP_ROUNDING, color);
-                // Arrow icon
-                painter.text(
-                    left_strip.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "›",
-                    egui::FontId::proportional(16.0),
-                    egui::Color32::WHITE,
-                );
-            }
             if right_t < 0.995 && !capturing {
                 let alpha = ((1.0 - right_t) * 255.0) as u8;
                 let color = lerp_color(base_color, hover_color, right_hover_factor);
@@ -269,34 +213,6 @@ pub fn show_layout(app: &mut TunnyApp, ui: &mut egui::Ui) {
                 );
             }
         });
-
-    // ─── Left panel overlay ────────────────────────────────────────
-    if left_t > 0.005 {
-        let panel_w = app.layout.left_panel_width;
-        // Slide in from the left edge: t=0 fully off-screen left, t=1 at x=0
-        let left_x = panel_w * (left_t - 1.0);
-
-        egui::Area::new(egui::Id::new("left_panel_overlay"))
-            .fixed_pos(egui::pos2(left_x, panel_area.top()))
-            .order(egui::Order::Foreground)
-            .show(&ctx, |ui| {
-                let frame = egui::Frame::default()
-                    .fill(crate::theme::PANEL_BG())
-                    .inner_margin(egui::Margin::same(8))
-                    .shadow(egui::Shadow {
-                        offset: [4, 0],
-                        blur: 12,
-                        spread: 0,
-                        color: egui::Color32::from_black_alpha(50),
-                    });
-                frame.show(ui, |ui| {
-                    let inner_w = (panel_w - 16.0).max(0.0);
-                    let inner_h = (panel_area.height() - 16.0).max(0.0);
-                    ui.set_min_size(egui::vec2(inner_w, inner_h));
-                    show_left_panel(ui, &app.app_state, &mut app.layout.canvas);
-                });
-            });
-    }
 
     // ─── Right panel overlay ────────────────────────────────────────
     if right_t > 0.005 {

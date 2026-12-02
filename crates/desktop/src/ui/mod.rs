@@ -1,6 +1,5 @@
 // Sidebar / panels
 mod panels;
-pub use panels::left_panel;
 pub use panels::right_panel;
 pub use panels::toolbar;
 

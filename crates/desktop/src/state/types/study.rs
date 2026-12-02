@@ -3,8 +3,6 @@ use std::{borrow::Cow, collections::HashMap};
 
 use tdashboard_analysis::dataframe::DataFrame;
 
-use crate::ui::widgets::range_math::value_range;
-
 // ============================================================
 // Basic type definitions
 // ============================================================
@@ -179,23 +177,6 @@ impl StudyContext {
     /// Trial count (equivalent to the legacy `trial_rows.len()`). Read from the column view without copying.
     pub fn trial_count(&self) -> usize {
         self.view.row_count()
-    }
-
-    /// Returns the parameter's data range [min, max] (returns [0.0, 1.0] if there's no data)
-    pub fn param_range(&self, param_name: &str) -> (f64, f64) {
-        let Some(values) = self.view.numeric_column(param_name) else {
-            return (0.0, 1.0);
-        };
-        if values.is_empty() {
-            return (0.0, 1.0);
-        }
-        // `values` is guaranteed non-empty by the emptiness check just above.
-        let (min, max) = value_range(values.iter().cloned()).unwrap();
-        if (max - min).abs() < f64::EPSILON {
-            (min - 0.5, max + 0.5)
-        } else {
-            (min, max)
-        }
     }
 
     /// Test-only: replaces the row data of an existing StudyContext (rebuilds view/pareto_indices).

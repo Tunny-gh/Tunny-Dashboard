@@ -163,9 +163,13 @@ mod tests {
                         if three_d {
                             widgets.pareto_3d.show(ui, &mut state, &Default::default());
                         } else {
-                            widgets
-                                .pareto_2d
-                                .show(ui, &mut state, &mut Default::default(), None);
+                            widgets.pareto_2d.show(
+                                ui,
+                                &mut state,
+                                &Default::default(),
+                                None,
+                                &mut Default::default(),
+                            );
                         }
                     },
                 );

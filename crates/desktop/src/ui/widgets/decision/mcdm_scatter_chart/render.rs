@@ -1,6 +1,7 @@
 //! Scatter plot rendering: precomputed display batches and the egui_plot drawing routine.
 
 use crate::state::filter::{includes_trial, TrialFilter};
+use crate::ui::widgets::region_selection::RegionSelection;
 use std::collections::HashMap;
 
 use crate::theme::chart_colors::{COLOR_MCDM_NONE, COLOR_UNSELECTED_POINT};
@@ -97,6 +98,7 @@ pub(super) fn render_scatter_plot(
     colormap: &ColorMap,
     top_n: usize,
     selected_indices: TrialFilter<'_>,
+    region: &mut RegionSelection,
 ) -> Option<(u32, usize)> {
     // When a selection filter (PCP brush, etc.) is active, points outside the selection
     // are dimmed and drawn together in the back. Scores/colors remain based on the full
@@ -146,8 +148,10 @@ pub(super) fn render_scatter_plot(
     );
 
     let mut clicked_detail: Option<(u32, usize)> = None;
-    egui_plot::Plot::new("mcdm_scatter_plot")
+    let plot_name = "mcdm_scatter_plot";
+    let response = egui_plot::Plot::new(plot_name)
         .unified_nav()
+        .allow_boxed_zoom(false)
         .x_axis_label(x_label)
         .y_axis_label(y_label)
         .show_with_auto_legend(ui, |plot_ui| {
@@ -221,5 +225,33 @@ pub(super) fn render_scatter_plot(
                 );
             }
         });
+    let mut hidden_trials = None;
+    region.interact_visible(
+        ui,
+        &response,
+        Some(plot_name),
+        hit_candidates.iter().copied(),
+        |trial, _, hidden| {
+            if !includes_trial(selected_indices, trial) {
+                return !hidden
+                    .hidden_items
+                    .contains(&egui::Id::new("Others (unselected)"));
+            }
+            let hidden_trials = hidden_trials.get_or_insert_with(|| {
+                let mut ids = std::collections::HashSet::new();
+                if hidden.hidden_items.contains(&egui::Id::new("Others")) {
+                    ids.extend(batches.none_pts.iter().map(|&(id, _)| id));
+                }
+                ids.extend(infeasible.iter().filter_map(|&(_, _, state, id)| {
+                    hidden
+                        .hidden_items
+                        .contains(&egui::Id::new(state.label()))
+                        .then_some(id)
+                }));
+                ids
+            });
+            !hidden_trials.contains(&trial)
+        },
+    );
     clicked_detail
 }

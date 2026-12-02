@@ -19,6 +19,10 @@ use the scope selected on the canvas when exactly one scope is selected.
 Session files save parameter filters with their scope. Trial IDs used for
 brushing and highlighting are transient. Pins remain Study-wide bookmarks.
 
+[ADR-0040](0040-decouple-canvas-group-layout-from-filter-sharing.md) adds
+independent filtering for grouped widgets and moves group filter controls
+to the group tab.
+
 ## Alternatives
 
 Store selections in an app-wide map keyed by group ID. This would require
