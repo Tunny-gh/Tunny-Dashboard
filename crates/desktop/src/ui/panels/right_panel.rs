@@ -1,5 +1,6 @@
 use crate::state::app_state::AppState;
 use crate::state::layout_state::{ChartId, DragPayload, PanelItem};
+use crate::ui::widget_outline::{fading_outline, WIDGET_CORNER_RADIUS};
 
 /// Icon tile width (also the caption's wrap width).
 /// Reserves enough width for the caption to wrap across multiple lines so long widget
@@ -172,15 +173,35 @@ fn tile_contents(ui: &mut egui::Ui, item: &PanelItem, enabled: bool, icon_color:
 /// Draws a framed icon tile. The widget is always a drag source (the Canvas view allows
 /// multiple placements of the same widget, so it's always placeable).
 fn widget_tile(ui: &mut egui::Ui, item: &PanelItem, icon_color: egui::Color32) {
+    let drag_id = egui::Id::new("right_panel_item").with(item.label());
+    let hovered = ui
+        .ctx()
+        .read_response(drag_id)
+        .is_some_and(|response| response.hovered());
+    let (border_width, border_color) = if hovered {
+        (2, crate::theme::ACCENT_BLUE())
+    } else {
+        (1, crate::theme::WIDGET_TILE_BORDER())
+    };
+
     let frame = egui::Frame::default()
         .fill(crate::theme::WIDGET_BG())
-        .corner_radius(6)
-        .inner_margin(egui::Margin::same(2));
+        .stroke(egui::Stroke::new(f32::from(border_width), border_color))
+        .corner_radius(WIDGET_CORNER_RADIUS)
+        // Keep the tile bounds and content position stable as the stroke grows.
+        .inner_margin(egui::Margin::same(2 - border_width));
 
-    let drag_id = egui::Id::new("right_panel_item").with(item.label());
     let resp = ui
         .dnd_drag_source(drag_id, DragPayload::NewWidget(item.clone()), |ui| {
-            frame.show(ui, |ui| tile_contents(ui, item, true, icon_color));
+            let tile = frame.show(ui, |ui| tile_contents(ui, item, true, icon_color));
+            if hovered {
+                ui.painter().add(egui::Shape::mesh(fading_outline(
+                    tile.response.rect,
+                    f32::from(WIDGET_CORNER_RADIUS),
+                    3.0,
+                    border_color,
+                )));
+            }
         })
         .response;
     resp.on_hover_text(item.label());

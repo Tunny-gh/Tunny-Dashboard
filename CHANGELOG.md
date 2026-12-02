@@ -60,6 +60,9 @@ and `Security` as needed — omit headings that have nothing under them.
   More scatter plots highlight the selection, and Artifact Animation filters its
   playback and GIF frames to selected trials.
 - Canvas widgets have rounded corners on their frames and title bars.
+- Widget tiles in the right panel have rounded borders that show where to start
+  dragging them onto the canvas. Hovering shows a thicker blue outline that
+  fades outward like the selection outline on canvas widgets.
 - Pan the canvas by dragging empty space with the right or middle mouse button.
 - Scroll over the canvas background to zoom around the pointer.
 - **Compare** lists only Studies with the same objective names and optimization

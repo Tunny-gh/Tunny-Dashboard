@@ -18,5 +18,6 @@ pub use chart::render_chart;
 // Shared
 pub mod help;
 pub mod layout;
+mod widget_outline;
 pub mod widget_states;
 pub mod widgets;

@@ -119,7 +119,9 @@ evaluates the objective — **no Python or Optuna at runtime**.
 
 ## Available Widgets
 
-All widgets can be freely arranged on the dashboard canvas via drag-and-drop.
+Move the pointer to the right edge to open **Widgets**. Hover over a tile to
+see its blue outline, then drag it onto the canvas.
+
 Start a left drag on empty canvas space outside groups to select widgets.
 Right-click the canvas or a selected widget's title bar and choose **Group
 Widgets**, or press **Ctrl+G**. Drag the tinted space inside a group to move it,
