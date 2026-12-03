@@ -112,10 +112,10 @@ fn project_with_schema(input: &StudyInput, previous: Option<&DataFrame>) -> Proj
         };
         for (name, observation) in trial.parameters.iter() {
             params.insert(name.clone());
-            if let Some(Distribution::Numeric { discrete, .. }) = &observation.distribution {
+            if let Some(Distribution::Numeric { kind, step, .. }) = &observation.distribution {
                 row.distribution_metadata
                     .numeric_discrete
-                    .insert(name.clone(), *discrete);
+                    .insert(name.clone(), kind.is_discrete(step.map(|s| s.0)));
             } else if matches!(
                 observation.distribution,
                 Some(Distribution::Categorical { .. })
@@ -275,14 +275,7 @@ fn project_with_schema(input: &StudyInput, previous: Option<&DataFrame>) -> Proj
     if schema.present && !dataframe.feasibility().has_constraints() {
         dataframe.mark_constrained();
     }
-    let directions: Vec<_> = metadata
-        .objectives
-        .iter()
-        .map(|o| match o.direction {
-            Direction::Minimize => OptimizationDirection::Minimize,
-            Direction::Maximize => OptimizationDirection::Maximize,
-        })
-        .collect();
+    let directions: Vec<_> = metadata.objectives.iter().map(|o| o.direction).collect();
     let history = if objective_names.len() == 1 && directions.len() == 1 {
         Some(crate::convergence::build_best_trial_history(
             &rows.iter().map(|r| r.trial_number).collect::<Vec<_>>(),

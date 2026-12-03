@@ -156,13 +156,7 @@ fn poll_importance_chart(
     };
     widgets.importance.active = Some((metric, obj_idx, feasible_only));
     widgets.importance.computing = true;
-    use crate::state::results::{
-        ArdResult, MdiResult, PermutationResult, RfAnovaResult, RidgeResult, SensitivityResult,
-        ShapResult, SobolResult,
-    };
-    use crate::ui::widgets::importance_chart::{
-        core_sensitivity_metric, ImportanceMetric, SOBOL_SAMPLE_COUNT,
-    };
+    use crate::ui::widgets::importance_chart::{ImportanceMetric, SOBOL_SAMPLE_COUNT};
     let cached = if metric.is_sobol() {
         app_state
             .sobol_cache
@@ -178,7 +172,7 @@ fn poll_importance_chart(
         return;
     }
     let selection = Preparation::Sensitivity {
-        method: heatmap_method(metric),
+        method: metric.analysis_method(),
         objective: Some(obj_idx),
         feasible_only,
         samples: SOBOL_SAMPLE_COUNT,
@@ -198,14 +192,9 @@ fn poll_importance_chart(
                         df,
                         SOBOL_SAMPLE_COUNT,
                     ) {
-                        Some(r) => AppMessage::SobolDone {
+                        Some(result) => AppMessage::SobolDone {
                             key: (obj_idx, feasible_only),
-                            result: SobolResult {
-                                param_names: r.param_names,
-                                first_order: r.first_order,
-                                total_effect: r.total_effect,
-                                r_squared: r.r_squared,
-                            },
+                            result,
                         },
                         None => AppMessage::SensitivityError("Sobol computation failed".into()),
                     }
@@ -214,82 +203,22 @@ fn poll_importance_chart(
                     match tdashboard_analysis::surrogate_opt::compute_ard_importance_from_df(
                         df, obj_idx,
                     ) {
-                        Some(r) => AppMessage::SensitivityDone {
-                            key,
-                            result: SensitivityResult {
-                                param_names: r.param_names,
-                                unsupported_categorical: vec![],
-                                spearman: vec![],
-                                ridge: vec![],
-                                rf_anova: None,
-                                mdi: None,
-                                shap: None,
-                                permutation: None,
-                                ard: Some(ArdResult {
-                                    importances: r.importances,
-                                    r_squared: r.r_squared,
-                                }),
-                            },
-                        },
+                        Some(result) => AppMessage::SensitivityDone { key, result },
                         None => AppMessage::SensitivityError(
                             "ARD importance requires a GP fit (need more trials)".into(),
                         ),
                     }
                 }
                 _ => {
-                    let core = core_sensitivity_metric(metric)
+                    let core = metric
+                        .analysis_method()
+                        .metric()
                         .expect("A non-Sobol/ARD metric has a core method");
-                    let Some(r) = core.compute_checked(df, obj_idx) else {
-                        return AppMessage::SensitivityError(
-                            "Sensitivity computation failed".into(),
-                        );
-                    };
-                    let n = r.spearman.len();
-                    let spearman = if n > 0 {
-                        vec![(0..n)
-                            .map(|i| {
-                                r.spearman
-                                    .get(i)
-                                    .and_then(|r| r.first())
-                                    .copied()
-                                    .unwrap_or(0.0)
-                            })
-                            .collect()]
-                    } else {
-                        vec![]
-                    };
-                    AppMessage::SensitivityDone {
-                        key,
-                        result: SensitivityResult {
-                            param_names: r.param_names,
-                            unsupported_categorical: r.unsupported_categorical,
-                            spearman,
-                            ridge: r
-                                .ridge
-                                .into_iter()
-                                .map(|r| RidgeResult {
-                                    beta: r.beta,
-                                    r_squared: r.r_squared,
-                                })
-                                .collect(),
-                            rf_anova: r.rf_anova.map(|r| RfAnovaResult {
-                                importances: r.0.importances,
-                                r_squared: r.0.r_squared,
-                            }),
-                            mdi: r.mdi.map(|r| MdiResult {
-                                importances: r.0.importances,
-                                r_squared: r.0.r_squared,
-                            }),
-                            shap: r.shap.map(|r| ShapResult {
-                                importances: r.0.importances,
-                                r_squared: r.0.r_squared,
-                            }),
-                            permutation: r.permutation.map(|r| PermutationResult {
-                                importances: r.0.importances,
-                                r_squared: r.0.r_squared,
-                            }),
-                            ard: None,
-                        },
+                    match core.compute_checked(df, obj_idx) {
+                        Some(result) => AppMessage::SensitivityDone { key, result },
+                        None => {
+                            AppMessage::SensitivityError("Sensitivity computation failed".into())
+                        }
                     }
                 }
             }
@@ -320,7 +249,7 @@ fn poll_sensitivity_heatmap(
         AnalysisKind::Heatmap,
         (metric.cache_id(), feasible_only),
         Preparation::Sensitivity {
-            method: heatmap_method(metric),
+            method: metric.analysis_method(),
             objective: None,
             feasible_only,
             samples: crate::ui::widgets::importance_chart::SOBOL_SAMPLE_COUNT,
@@ -372,9 +301,9 @@ fn poll_pdp_chart(
         move |p| {
             let data = p.data().pdp();
             let r = tdashboard_analysis::pdp::compute_pdp_from_data(
-                data.x.clone(),
-                data.y.clone(),
-                data.names.clone(),
+                &data.x,
+                &data.y,
+                &data.names,
                 &data.objective,
                 data.targets[0],
                 n_grid,
@@ -385,16 +314,7 @@ fn poll_pdp_chart(
                 objective,
                 model_type,
                 feasible_only,
-                result: crate::state::messages::PdpResult1d {
-                    x_values: r.grid,
-                    y_values: r.values,
-                    y_upper: r.y_upper,
-                    y_lower: r.y_lower,
-                    ice_lines: vec![],
-                    r2: Some(r.r_squared),
-                    param_name: r.param_name,
-                    objective_name: r.objective_name,
-                },
+                result: r,
             }
         },
     );
@@ -432,15 +352,7 @@ fn poll_pdp_chart_2d(
             req.n_grid,
             &req.model_type,
         ) {
-            Some(r) => AppMessage::Pdp2dDone(crate::state::messages::PdpResult2d {
-                x_values: r.x_values,
-                y_values: r.y_values,
-                z_values: r.z_values,
-                param1_name: r.param1_name,
-                param2_name: r.param2_name,
-                objective_name: r.objective_name,
-                uncertainties: r.uncertainties,
-            }),
+            Some(r) => AppMessage::Pdp2dDone(r),
             None => AppMessage::Error("PDP 2D computation failed".into()),
         },
     );
@@ -509,7 +421,6 @@ fn poll_mcdm_charts(
     chart_id: &ChartId,
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
-    let ctx = app_state.current_study.as_ref().unwrap();
     let (controls, source) = match chart_id {
         ChartId::McdmRankChart => (&mut widgets.mcdm_chart.controls, McdmChartSource::Rank),
         ChartId::McdmScatterChart => (
@@ -521,23 +432,7 @@ fn poll_mcdm_charts(
             McdmChartSource::Scatter3D,
         ),
     };
-    dispatch_mcdm_entropy(
-        app_state,
-        controls,
-        ctx,
-        &ctx.meta.objective_names,
-        source,
-        tx,
-    );
-    dispatch_mcdm_compute(
-        app_state,
-        controls,
-        ctx,
-        &ctx.meta.objective_names,
-        &ctx.meta.directions,
-        source,
-        tx,
-    );
+    dispatch_mcdm(app_state, controls, source, tx);
 }
 fn poll_artifact_gallery(
     app_state: &AppState,
@@ -545,33 +440,18 @@ fn poll_artifact_gallery(
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
     use crate::ui::widgets::artifact_gallery::ArtifactViewMode;
-    let ctx = app_state.current_study.as_ref().unwrap();
     match widgets.artifact_gallery.mode {
         ArtifactViewMode::Cluster if !app_state.study_streaming => {
             if let Some(req) = widgets.artifact_gallery.cluster_pending.take() {
                 dispatch_cluster(app_state, req, ClusterChartSource::ArtifactGallery, tx);
             }
         }
-        ArtifactViewMode::Mcdm => {
-            let controls = &mut widgets.artifact_gallery.mcdm;
-            dispatch_mcdm_entropy(
-                app_state,
-                controls,
-                ctx,
-                &ctx.meta.objective_names,
-                McdmChartSource::ArtifactGallery,
-                tx,
-            );
-            dispatch_mcdm_compute(
-                app_state,
-                controls,
-                ctx,
-                &ctx.meta.objective_names,
-                &ctx.meta.directions,
-                McdmChartSource::ArtifactGallery,
-                tx,
-            );
-        }
+        ArtifactViewMode::Mcdm => dispatch_mcdm(
+            app_state,
+            &mut widgets.artifact_gallery.mcdm,
+            McdmChartSource::ArtifactGallery,
+            tx,
+        ),
         _ => {}
     }
 }
@@ -633,35 +513,21 @@ pub(crate) fn poll_trial_table_work(
 ) {
     app_state.analysis_consumer.set(widgets.analysis_consumer);
     use crate::ui::widgets::trial_table::TrialTableMode;
-    let Some(ctx) = app_state.current_study.as_ref() else {
+    if app_state.current_study.is_none() {
         return;
-    };
+    }
     match widgets.trial_table.mode {
         TrialTableMode::Cluster if !app_state.study_streaming => {
             if let Some(req) = widgets.trial_table.cluster.pending_compute.take() {
                 dispatch_cluster(app_state, req, ClusterChartSource::Table, tx);
             }
         }
-        TrialTableMode::Mcdm => {
-            let controls = &mut widgets.trial_table.mcdm.controls;
-            dispatch_mcdm_entropy(
-                app_state,
-                controls,
-                ctx,
-                &ctx.meta.objective_names,
-                McdmChartSource::Table,
-                tx,
-            );
-            dispatch_mcdm_compute(
-                app_state,
-                controls,
-                ctx,
-                &ctx.meta.objective_names,
-                &ctx.meta.directions,
-                McdmChartSource::Table,
-                tx,
-            );
-        }
+        TrialTableMode::Mcdm => dispatch_mcdm(
+            app_state,
+            &mut widgets.trial_table.mcdm.controls,
+            McdmChartSource::Table,
+            tx,
+        ),
         _ => {}
     }
 }

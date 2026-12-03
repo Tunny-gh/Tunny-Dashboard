@@ -4,13 +4,6 @@ use crate::dataframe::DataFrame;
 use crate::surrogate_opt::ConstraintData;
 use std::collections::HashMap;
 
-pub type NumericFitXy = (
-    Vec<String>,
-    Vec<Vec<f64>>,
-    Vec<f64>,
-    Vec<Option<(f64, f64)>>,
-    Vec<usize>,
-);
 pub type NumericFitXyMulti = (
     Vec<String>,
     Vec<Vec<f64>>,
@@ -66,17 +59,6 @@ pub fn numeric_fit_xy_multi(
     Some((names, x, ys, bounds, rows))
 }
 
-pub fn numeric_fit_xy(
-    df: &DataFrame,
-    params: &[String],
-    objective: &str,
-    bounds: &HashMap<String, (f64, f64)>,
-) -> Option<NumericFitXy> {
-    let (names, x, mut ys, bounds, rows) =
-        numeric_fit_xy_multi(df, params, &[objective.to_string()], bounds)?;
-    Some((names, x, ys.remove(0), bounds, rows))
-}
-
 pub fn collect_constraints(df: &DataFrame, kept_rows: &[usize]) -> Vec<ConstraintData> {
     df.constraint_col_names()
         .iter()
@@ -91,16 +73,6 @@ pub fn collect_constraints(df: &DataFrame, kept_rows: &[usize]) -> Vec<Constrain
             })
         })
         .collect()
-}
-
-pub fn pdp_1d_xy(
-    df: &DataFrame,
-    params: &[String],
-    objective: &str,
-    feasible_only: bool,
-) -> (Vec<Vec<f64>>, Vec<f64>) {
-    let (x, y, _) = pdp_rows(df, params, objective, feasible_only, false);
-    (x, y)
 }
 
 pub fn pdp_rows(

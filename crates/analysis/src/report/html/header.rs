@@ -10,13 +10,13 @@ pub(super) fn render_header(s: &mut String, lang: ReportLang, report: &StudyRepo
     let _ = writeln!(s, "<h1>{}</h1>", esc(&ov.name));
     s.push_str("<ul class=\"meta\">\n");
 
-    meta_row(
+    fact_row(
         s,
         tr(lang, "Storage", "ストレージ"),
         &report.source.storage_display,
     );
     if let Some(ts) = report.source.generated_at_unix {
-        meta_row(
+        fact_row(
             s,
             tr(lang, "Generated at", "生成日時"),
             &format_unix_utc(ts),
@@ -28,7 +28,7 @@ pub(super) fn render_header(s: &mut String, lang: ReportLang, report: &StudyRepo
         .zip(ov.directions.iter())
         .map(|(name, d)| format!("{} ({})", name, dir_label(lang, *d)))
         .collect();
-    meta_row(
+    fact_row(
         s,
         tr(lang, "Objectives", "目的"),
         &if dirs.is_empty() {
@@ -37,7 +37,7 @@ pub(super) fn render_header(s: &mut String, lang: ReportLang, report: &StudyRepo
             dirs.join(", ")
         },
     );
-    meta_row(
+    fact_row(
         s,
         tr(lang, "Trials", "試行数"),
         &format!(
@@ -53,10 +53,10 @@ pub(super) fn render_header(s: &mut String, lang: ReportLang, report: &StudyRepo
             .iter()
             .map(|(k, v)| format!("{k}: {v}"))
             .collect();
-        meta_row(s, tr(lang, "States", "状態内訳"), &states.join(", "));
+        fact_row(s, tr(lang, "States", "状態内訳"), &states.join(", "));
     }
     if let Some(w) = ov.wall_clock_seconds {
-        meta_row(
+        fact_row(
             s,
             tr(lang, "Wall-clock", "実測所要時間"),
             &format!("{} s", format_number(w)),

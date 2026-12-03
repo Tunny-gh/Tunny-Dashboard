@@ -33,8 +33,6 @@ fn main() {
     let mut out = stdout.lock();
     let mut reader = stdin.lock();
 
-    let mut server = rpc::Server::new();
-
     loop {
         // Reads with a line-length cap. A line exceeding the cap can't have
         // its framing resynchronized, so an error response is returned and
@@ -59,7 +57,7 @@ fn main() {
         if buf.trim().is_empty() {
             continue;
         }
-        if let Some(response) = server.handle_message(&buf) {
+        if let Some(response) = rpc::handle_message(&buf) {
             // One message per line (newline-delimited JSON-RPC).
             if writeln!(out, "{response}")
                 .and_then(|()| out.flush())

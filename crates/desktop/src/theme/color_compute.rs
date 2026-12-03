@@ -38,6 +38,13 @@ pub fn comparison_color_at(idx: usize) -> [u8; 4] {
     COMPARISON_PALETTE[idx % COMPARISON_PALETTE.len()]
 }
 
+pub(crate) fn comparison_color(assigned: &[[u8; 4]], index: usize) -> [u8; 4] {
+    assigned
+        .get(index)
+        .copied()
+        .unwrap_or_else(|| comparison_color_at(index))
+}
+
 pub fn next_comparison_color(in_use: &[[u8; 4]]) -> [u8; 4] {
     COMPARISON_PALETTE
         .iter()

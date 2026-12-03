@@ -266,6 +266,13 @@ pub struct AnalysisSession {
     results: HashMap<AnalysisKey, ResultHandle>,
 }
 impl AnalysisSession {
+    pub(crate) fn with_projection(projection: Arc<Projection>) -> Self {
+        Self {
+            tables: HashMap::from([(projection.stamp, projection)]),
+            ..Self::default()
+        }
+    }
+
     pub fn prepare_models(
         &mut self,
         inputs: Vec<StudyInput>,

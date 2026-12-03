@@ -91,18 +91,16 @@ fn gh_opt_finished_ok_formats_success_message() {
     let mut widgets = WidgetStates::default();
     let mut is_loading = false;
     let mut load_error = None;
-    for (completed, failed, cancelled, stop_reason, expected) in [
+    for (completed, failed, stop_reason, expected) in [
         (
             48,
             2,
-            false,
             GhStopReason::Completed,
             "Done: 48 trials succeeded / 2 failed",
         ),
         (
             10,
             0,
-            true,
             GhStopReason::Cancelled,
             "Done: 10 trials succeeded / 0 failed (cancelled)",
         ),
@@ -114,7 +112,6 @@ fn gh_opt_finished_ok_formats_success_message() {
                     study_id: 0,
                     completed,
                     failed,
-                    cancelled,
                     adaptive_diagnostics: vec![],
                     stop_reason,
                 }),

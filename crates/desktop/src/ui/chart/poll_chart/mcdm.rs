@@ -1,16 +1,26 @@
 use std::sync::mpsc;
 
-use crate::state::app_state::{Direction, StudyContext};
+use crate::state::app_state::AppState;
 use crate::state::messages::{AppMessage, McdmChartSource};
 use crate::state::results::{EntropyResult, McdmMethod, McdmResult};
 use crate::ui::widgets::mcdm_chart::{McdmCacheKey, McdmComputeRequest, McdmControls};
+use tdashboard_analysis::preparation::ObjectiveData;
+use tdashboard_analysis::session::Condition;
+
+pub(super) fn dispatch_mcdm(
+    app_state: &AppState,
+    controls: &mut McdmControls,
+    source: McdmChartSource,
+    tx: &mpsc::SyncSender<AppMessage>,
+) {
+    dispatch_mcdm_entropy(app_state, controls, source, tx);
+    dispatch_mcdm_compute(app_state, controls, source, tx);
+}
 
 /// Launches the Entropy weight computation if needed (from each chart's controls).
-pub(super) fn dispatch_mcdm_entropy(
-    app_state: &crate::state::app_state::AppState,
+fn dispatch_mcdm_entropy(
+    app_state: &AppState,
     controls: &mut McdmControls,
-    _ctx: &StudyContext,
-    obj_names: &[String],
     source: McdmChartSource,
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
@@ -23,7 +33,7 @@ pub(super) fn dispatch_mcdm_entropy(
         app_state,
         tx,
         crate::state::analysis_job::DeliverySlot::Entropy(source),
-        obj_names.to_vec(),
+        Condition::Sequence(vec![]),
         tdashboard_analysis::preparation::Preparation::Entropy,
         move |prepared| match tdashboard_analysis::entropy::compute_entropy_weights(
             &prepared.data().objectives().values,
@@ -49,12 +59,9 @@ pub(super) fn dispatch_mcdm_entropy(
 
 /// Launches the MCDM ranking computation if needed (from each chart's controls).
 /// The result is returned with a config key and stored in `app_state.mcdm_cache`.
-pub(super) fn dispatch_mcdm_compute(
-    app_state: &crate::state::app_state::AppState,
+fn dispatch_mcdm_compute(
+    app_state: &AppState,
     controls: &mut McdmControls,
-    _ctx: &StudyContext,
-    _obj_names: &[String],
-    _directions: &[Direction],
     source: McdmChartSource,
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
@@ -78,59 +85,37 @@ pub(super) fn dispatch_mcdm_compute(
             return;
         }
     };
-    let McdmComputeRequest { method, weights, v } = req;
-
     let tx = tx.clone();
     crate::state::analysis_job::spawn(
         app_state,
         tx,
         crate::state::analysis_job::DeliverySlot::Mcdm(source),
-        tdashboard_analysis::session::Condition::from((
+        Condition::from((
             format!("{:?}", key.method),
             format!("{:?}", key.weight_mode),
             key.weights_q.clone(),
             key.v_q,
         )),
         tdashboard_analysis::preparation::Preparation::Mcdm,
-        move |prepared| {
-            let data = prepared.data().objectives();
-            let computed = compute_mcdm_result(
-                method,
-                v,
-                &weights,
-                &data.values,
-                data.total_rows,
-                data.rows.len(),
-                data.names.len(),
-                &data.minimize,
-                &data.rows,
-            );
-            match computed {
-                Ok(result) => AppMessage::McdmDone {
-                    source,
-                    key,
-                    result,
-                },
-                Err(message) => AppMessage::McdmFailed { source, message },
-            }
+        move |prepared| match compute_mcdm_result(&req, prepared.data().objectives()) {
+            Ok(result) => AppMessage::McdmDone {
+                source,
+                key,
+                result,
+            },
+            Err(message) => AppMessage::McdmFailed { source, message },
         },
     );
 }
 
 /// Computes MCDM over the Pareto-front subset and returns the result expanded to full trial length.
-#[allow(clippy::too_many_arguments)]
 fn compute_mcdm_result(
-    method: McdmMethod,
-    v: f64,
-    weights: &[f64],
-    objectives: &[f64],
-    n_total: usize,
-    n_pareto: usize,
-    n_objectives: usize,
-    is_minimize: &[bool],
-    pareto_row_indices: &[usize],
+    req: &McdmComputeRequest,
+    data: &ObjectiveData,
 ) -> Result<McdmResult, String> {
     let start = std::time::Instant::now();
+    let n_pareto = data.rows.len();
+    let n_objectives = data.names.len();
 
     if n_pareto == 0 {
         return Err("MCDM: Pareto front is empty. Run the optimizer first.".to_string());
@@ -138,33 +123,30 @@ fn compute_mcdm_result(
 
     // Helper that converts an index within the subset to a full-trial index
     let remap = |subset_idx: u32| -> u32 {
-        pareto_row_indices
-            .get(subset_idx as usize)
-            .copied()
-            .unwrap_or(0) as u32
+        data.rows.get(subset_idx as usize).copied().unwrap_or(0) as u32
     };
     let expand_scores = |subset_scores: Vec<f64>| -> Vec<f64> {
-        let mut full = vec![0.0f64; n_total];
-        for (j, &row) in pareto_row_indices.iter().enumerate() {
+        let mut full = vec![0.0f64; data.total_rows];
+        for (j, &row) in data.rows.iter().enumerate() {
             full[row] = subset_scores[j];
         }
         full
     };
     let expand_counts = |subset_counts: Vec<u32>| -> Vec<u32> {
-        let mut full = vec![0u32; n_total];
-        for (j, &row) in pareto_row_indices.iter().enumerate() {
+        let mut full = vec![0u32; data.total_rows];
+        for (j, &row) in data.rows.iter().enumerate() {
             full[row] = subset_counts[j];
         }
         full
     };
 
-    match method {
+    match req.method {
         McdmMethod::Topsis => tdashboard_analysis::topsis::compute_topsis(
-            objectives,
+            &data.values,
             n_pareto,
             n_objectives,
-            weights,
-            is_minimize,
+            &req.weights,
+            &data.minimize,
         )
         .map(|r| {
             McdmResult::Topsis(crate::state::results::TopsisResult {
@@ -175,12 +157,12 @@ fn compute_mcdm_result(
         })
         .map_err(|e| format!("TOPSIS computation failed: {e}")),
         McdmMethod::Vikor => tdashboard_analysis::vikor::compute_vikor(
-            objectives,
+            &data.values,
             n_pareto,
             n_objectives,
-            weights,
-            is_minimize,
-            v,
+            &req.weights,
+            &data.minimize,
+            req.v,
         )
         .map(|r| {
             McdmResult::Vikor(crate::state::results::VikorResult {
@@ -200,11 +182,11 @@ fn compute_mcdm_result(
         .map_err(|e| format!("VIKOR computation failed: {e}")),
         McdmMethod::PrometheeI | McdmMethod::PrometheeII => {
             tdashboard_analysis::promethee::compute_promethee(
-                objectives,
+                &data.values,
                 n_pareto,
                 n_objectives,
-                weights,
-                is_minimize,
+                &req.weights,
+                &data.minimize,
             )
             .map(|r| {
                 let result = crate::state::results::PrometheeResult {
@@ -216,7 +198,7 @@ fn compute_mcdm_result(
                     incomparable_counts: expand_counts(r.incomparable_counts),
                     duration_ms: r.duration_ms,
                 };
-                if method == McdmMethod::PrometheeI {
+                if req.method == McdmMethod::PrometheeI {
                     McdmResult::PrometheeI(result)
                 } else {
                     McdmResult::PrometheeII(result)

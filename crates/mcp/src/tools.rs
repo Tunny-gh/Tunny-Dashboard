@@ -11,12 +11,15 @@
 //! - `study_report`   — full analysis report (Markdown / JSON, supports en/ja)
 //! - `trials`         — a slice of trial data (JSON, limit/offset)
 
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
-use tdashboard_analysis::report::{render_markdown, Outcome};
+use tdashboard_analysis::report::{generate_report, render_markdown, Outcome, StudyReport};
 use tdashboard_analysis::{ReportLang, ReportOptions, ReportSource};
 use tdashboard_io::journal::parser::OptimizationDirection;
+use tdashboard_io::storage::scan_studies;
+use tdashboard_study::StudyInput;
 
 use crate::storage;
 
@@ -137,46 +140,46 @@ pub fn call(name: &str, args: &Value) -> Result<String, ToolError> {
 // Argument helpers
 // =============================================================================
 
-fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, ToolError> {
-    args.get(key)
+fn storage_arg(args: &Value) -> Result<&str, ToolError> {
+    args.get("storage")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| ToolError::Execution(format!("missing required argument: {key}")))
+        .ok_or_else(|| ToolError::Execution("missing required argument: storage".into()))
 }
 
-fn arg_u32(args: &Value, key: &str) -> Result<u32, ToolError> {
-    match args.get(key) {
-        None => Err(ToolError::Execution(format!(
-            "missing required argument: {key}"
-        ))),
-        // Present but with an invalid type/range (negative, fractional, exceeds u32)
-        // is reported distinctly.
-        Some(v) => v
-            .as_u64()
-            .and_then(|v| u32::try_from(v).ok())
-            .ok_or_else(|| {
-                ToolError::Execution(format!(
-                    "invalid argument: {key} (expected a non-negative integer, got {v})"
-                ))
-            }),
-    }
+fn load_study(args: &Value) -> Result<(StudyInput, String), ToolError> {
+    let storage = storage_arg(args)?;
+    let id = args
+        .get("study_id")
+        .ok_or_else(|| ToolError::Execution("missing required argument: study_id".into()))?;
+    let study_id = id
+        .as_u64()
+        .and_then(|id| u32::try_from(id).ok())
+        .ok_or_else(|| {
+            ToolError::Execution(format!(
+                "invalid argument: study_id (expected a non-negative integer, got {id})"
+            ))
+        })?;
+
+    storage::load_study(storage, study_id).map_err(ToolError::Execution)
 }
 
-fn exec_err(e: String) -> ToolError {
-    ToolError::Execution(e)
-}
-
-/// Builds the common input for report generation (`ReportSource` + generation time).
-/// Centralizes the construction that used to be duplicated between `study_report` and
-/// `study_summary`.
-fn report_source(storage_display: String) -> ReportSource {
-    ReportSource {
+fn report_for_study(args: &Value, opts: &ReportOptions) -> Result<Arc<StudyReport>, ToolError> {
+    let (input, storage_display) = load_study(args)?;
+    let source = ReportSource {
         storage_display,
         generated_at_unix: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()
             .map(|d| d.as_secs() as i64),
-    }
+    };
+    generate_report(input, &source, opts)
+        .map(|computed| computed.report)
+        .map_err(ToolError::Execution)
+}
+
+fn json_error(e: serde_json::Error) -> ToolError {
+    ToolError::Execution(format!("JSON serialization failed: {e}"))
 }
 
 fn direction_label(d: &OptimizationDirection) -> &'static str {
@@ -191,8 +194,8 @@ fn direction_label(d: &OptimizationDirection) -> &'static str {
 // =============================================================================
 
 fn list_studies(args: &Value) -> Result<String, ToolError> {
-    let storage = arg_str(args, "storage")?;
-    let studies = storage::scan_studies(storage).map_err(exec_err)?;
+    let storage = storage_arg(args)?;
+    let studies = scan_studies(storage).map_err(ToolError::Execution)?;
 
     let rows: Vec<Value> = studies
         .iter()
@@ -210,8 +213,7 @@ fn list_studies(args: &Value) -> Result<String, ToolError> {
         })
         .collect();
 
-    serde_json::to_string_pretty(&json!({ "studies": rows }))
-        .map_err(|e| exec_err(format!("JSON serialization failed: {e}")))
+    serde_json::to_string_pretty(&json!({ "studies": rows })).map_err(json_error)
 }
 
 // =============================================================================
@@ -219,8 +221,6 @@ fn list_studies(args: &Value) -> Result<String, ToolError> {
 // =============================================================================
 
 fn study_report(args: &Value) -> Result<String, ToolError> {
-    let storage_str = arg_str(args, "storage")?;
-    let study_id = arg_u32(args, "study_id")?;
     let format = args
         .get("format")
         .and_then(Value::as_str)
@@ -236,23 +236,17 @@ fn study_report(args: &Value) -> Result<String, ToolError> {
         .unwrap_or(10)
         .max(1);
 
-    let (input, storage_display) = storage::load_study(storage_str, study_id).map_err(exec_err)?;
-
-    let source = report_source(storage_display);
     let opts = ReportOptions {
         lang,
         top_n,
         ..ReportOptions::default()
     };
-    let computed =
-        tdashboard_analysis::report::generate_report(input, &source, &opts).map_err(exec_err)?;
-    let report = &*computed.report;
+    let report = report_for_study(args, &opts)?;
 
     match format {
-        "json" => serde_json::to_string_pretty(&report)
-            .map_err(|e| exec_err(format!("JSON serialization failed: {e}"))),
-        "markdown" => Ok(render_markdown(report, lang)),
-        other => Err(exec_err(format!(
+        "json" => serde_json::to_string_pretty(report.as_ref()).map_err(json_error),
+        "markdown" => Ok(render_markdown(&report, lang)),
+        other => Err(ToolError::Execution(format!(
             "invalid format: {other} (expected markdown|json)"
         ))),
     }
@@ -268,12 +262,6 @@ const TRIALS_DEFAULT_LIMIT: usize = 50;
 const TRIALS_MAX_LIMIT: usize = 200;
 
 fn study_summary(args: &Value) -> Result<String, ToolError> {
-    let storage_str = arg_str(args, "storage")?;
-    let study_id = arg_u32(args, "study_id")?;
-
-    let (input, storage_display) = storage::load_study(storage_str, study_id).map_err(exec_err)?;
-
-    let source = report_source(storage_display);
     // The summary doesn't emit the full report, so skip the MCDM/correlation
     // computations (the TOPSIS ordering for Key Findings and the Pareto table is
     // still preserved).
@@ -281,16 +269,11 @@ fn study_summary(args: &Value) -> Result<String, ToolError> {
         skip_decision_sections: true,
         ..ReportOptions::default()
     };
-    let computed =
-        tdashboard_analysis::report::generate_report(input, &source, &opts).map_err(exec_err)?;
-    let report = &*computed.report;
+    let report = report_for_study(args, &opts)?;
 
-    let overview = serde_json::to_value(&report.overview)
-        .map_err(|e| exec_err(format!("JSON serialization failed: {e}")))?;
-    let key_findings = serde_json::to_value(&report.key_findings)
-        .map_err(|e| exec_err(format!("JSON serialization failed: {e}")))?;
-    let convergence_status = serde_json::to_value(report.convergence.status)
-        .map_err(|e| exec_err(format!("JSON serialization failed: {e}")))?;
+    let overview = serde_json::to_value(&report.overview).map_err(json_error)?;
+    let key_findings = serde_json::to_value(&report.key_findings).map_err(json_error)?;
+    let convergence_status = serde_json::to_value(report.convergence.status).map_err(json_error)?;
 
     let mut out = Map::new();
     out.insert("overview".to_string(), overview);
@@ -331,8 +314,7 @@ fn study_summary(args: &Value) -> Result<String, ToolError> {
         }
     }
 
-    serde_json::to_string_pretty(&Value::Object(out))
-        .map_err(|e| exec_err(format!("JSON serialization failed: {e}")))
+    serde_json::to_string_pretty(&Value::Object(out)).map_err(json_error)
 }
 
 // =============================================================================
@@ -360,11 +342,9 @@ fn parse_offset_limit(args: &Value) -> (usize, usize) {
 }
 
 fn trials(args: &Value) -> Result<String, ToolError> {
-    let storage_str = arg_str(args, "storage")?;
-    let study_id = arg_u32(args, "study_id")?;
     let (offset, limit) = parse_offset_limit(args);
 
-    let (input, _storage_display) = storage::load_study(storage_str, study_id).map_err(exec_err)?;
+    let (input, _) = load_study(args)?;
     let projection = tdashboard_analysis::projection::project(&input);
     let df = &projection.dataframe;
 
@@ -384,7 +364,7 @@ fn trials(args: &Value) -> Result<String, ToolError> {
         for name in objective_names {
             if let Some(col) = df.get_numeric_column(name) {
                 let v = col.get(row).copied().unwrap_or(f64::NAN);
-                objectives.insert(name.clone(), finite_or_null(v));
+                objectives.insert(name.clone(), Value::from(v));
             }
         }
 
@@ -392,7 +372,7 @@ fn trials(args: &Value) -> Result<String, ToolError> {
         for name in param_names {
             if let Some(col) = df.get_numeric_column(name) {
                 let v = col.get(row).copied().unwrap_or(f64::NAN);
-                params.insert(name.clone(), finite_or_null(v));
+                params.insert(name.clone(), Value::from(v));
             } else if let Some(col) = df.get_string_column(name) {
                 let v = col.get(row).cloned().unwrap_or_default();
                 params.insert(name.clone(), Value::String(v));
@@ -409,7 +389,7 @@ fn trials(args: &Value) -> Result<String, ToolError> {
             for name in constraint_names {
                 if let Some(col) = df.get_numeric_column(name) {
                     let v = col.get(row).copied().unwrap_or(f64::NAN);
-                    constraints.insert(name.clone(), finite_or_null(v));
+                    constraints.insert(name.clone(), Value::from(v));
                 }
             }
             row_obj.insert("constraints".to_string(), Value::Object(constraints));
@@ -424,17 +404,7 @@ fn trials(args: &Value) -> Result<String, ToolError> {
         "returned": rows.len(),
         "trials": rows,
     }))
-    .map_err(|e| exec_err(format!("JSON serialization failed: {e}")))
-}
-
-/// Passes finite values through as a JSON number; NaN/inf cannot be represented in
-/// JSON, so they become `null`.
-fn finite_or_null(v: f64) -> Value {
-    if v.is_finite() {
-        json!(v)
-    } else {
-        Value::Null
-    }
+    .map_err(json_error)
 }
 
 #[cfg(test)]

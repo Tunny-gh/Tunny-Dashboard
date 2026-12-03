@@ -2,12 +2,56 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::state::types::StudyView;
+use crate::ui::widgets::common::axis_labels::{draw_plot_x_labels, plot_x_label_band};
+use crate::ui::widgets::common::plot_legend::AutoLegend;
+use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use serde_json::Value;
 use tdashboard_analysis::dataframe::DataFrame;
 use tdashboard_analysis::statistics::{compute_boxplot, compute_violin, BoxPlotStats, ViolinCurve};
 
 pub const GRID_POINTS: usize = 128;
 pub type ViolinData = (Vec<(String, ViolinCurve)>, Vec<(String, &'static str)>);
+
+pub(super) fn show_grouped_plot<'a>(
+    ui: &mut egui::Ui,
+    plot_id: &str,
+    labels: &[String],
+    selection: &DistributionSelection,
+    draw: impl FnOnce(&mut egui_plot::PlotUi<'a>) + 'a,
+) {
+    const Y_AXIS_WIDTH_GUESS: f32 = 56.0;
+    const MIN_PLOT_HEIGHT: f32 = 80.0;
+
+    // The band's height depends on the plot width. Use the previous frame's
+    // measurement and keep it per Ui because the canvas and maximize window
+    // can draw the same widget at different widths in one frame.
+    let avail = ui.available_size();
+    let width_id = ui.id().with(("group_label_width", plot_id));
+    let plot_width = ui
+        .data(|d| d.get_temp::<f32>(width_id))
+        .filter(|w| *w > 0.0)
+        .unwrap_or_else(|| (avail.x - Y_AXIS_WIDTH_GUESS).max(1.0));
+    let plan = plot_x_label_band(ui, labels, plot_width, selection.group_by.as_deref());
+    let plot_height = (avail.y - plan.height - ui.spacing().item_spacing.y).max(MIN_PLOT_HEIGHT);
+    let resp = egui_plot::Plot::new(plot_id)
+        .unified_nav()
+        .show_axes([false, true])
+        .height(plot_height)
+        .y_axis_label(
+            selection
+                .value
+                .as_ref()
+                .map(|v| v.label())
+                .unwrap_or_default(),
+        )
+        .show_with_auto_legend(ui, |plot_ui| {
+            apply_wheel_zoom(plot_ui);
+            draw(plot_ui);
+        });
+    ui.data_mut(|d| d.insert_temp(width_id, resp.transform.frame().width()));
+    let (band, _) = ui.allocate_exact_size(egui::vec2(avail.x, plan.height), egui::Sense::hover());
+    draw_plot_x_labels(ui, band, &resp.transform, labels, &plan);
+}
 
 /// Names alone cannot distinguish an objective from a same-named parameter.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

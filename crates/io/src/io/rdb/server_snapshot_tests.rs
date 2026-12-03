@@ -6,9 +6,8 @@ use std::sync::mpsc;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use serde_json::{json, Value};
-
 use super::*;
+use snapshot_view::{view, SnapshotView};
 
 static LIVE_TEST: Mutex<()> = Mutex::new(());
 
@@ -124,46 +123,18 @@ impl Fixture {
     }
 }
 
-fn rows_view(load: RdbStudyRows) -> Value {
-    json!({
-        "meta": {"id": load.meta.study_id, "name": load.meta.name,
-            "directions": format!("{:?}", load.meta.directions),
-            "total": load.meta.total_trials, "complete": load.meta.completed_trials,
-            "params": load.meta.param_names, "objectives": load.meta.objective_names,
-            "attrs": load.meta.user_attr_names, "constraints": load.meta.has_constraints,
-            "bounds": load.meta.param_bounds},
-        "columns": [load.param_names, load.objective_names,
-            load.user_attr_numeric_names, load.user_attr_string_names],
-        "width": load.max_constraints,
-        "rows": load.rows.into_iter().map(|r| json!({
-            "id": r.trial_id, "number": r.trial_number, "params": r.param_display,
-            "labels": r.param_category_label, "values": r.objective_values,
-            "distribution": {"categorical": r.distribution_metadata.categorical,
-                "discrete": r.distribution_metadata.numeric_discrete,
-                "categories": r.distribution_metadata.categories},
-            "numeric": r.user_attrs_numeric, "text": r.user_attrs_string,
-            "json": r.user_attrs_json, "constraints": r.constraint_values,
-        })).collect::<Vec<_>>(),
-        "extras": load.extras.trials.into_iter().map(|t| json!({
-            "id": t.trial_id, "number": t.trial_number, "state": t.state.label(),
-            "start": t.datetime_start, "end": t.datetime_complete,
-            "intermediate": t.intermediate_values,
-        })).collect::<Vec<_>>(),
-    })
-}
-
 #[derive(Clone, Copy, Debug)]
 enum Route {
     Independent,
     Rows,
 }
 impl Route {
-    fn read(self, f: &Fixture) -> Value {
+    fn read(self, f: &Fixture) -> SnapshotView {
         match self {
             Self::Independent => {
-                rows_view(parse_single_study_rows(Backend::connect(&f.url).query(), f.id).unwrap())
+                view(parse_single_study_rows(Backend::connect(&f.url).query(), f.id).unwrap())
             }
-            Self::Rows => rows_view(parse_single_study_rows_url(&f.url, f.id).unwrap()),
+            Self::Rows => view(parse_single_study_rows_url(&f.url, f.id).unwrap()),
         }
     }
 }
@@ -214,8 +185,8 @@ fn server_snapshot_interleaved_acquisition() {
                     _ => assert_eq!(acquired, old),
                 }
                 if action == "metadata" {
-                    assert_eq!(old["meta"]["total"], new["meta"]["total"]);
-                    assert_eq!(old["meta"]["complete"], new["meta"]["complete"]);
+                    assert_eq!(old.meta.total_trials, new.meta.total_trials);
+                    assert_eq!(old.meta.completed_trials, new.meta.completed_trials);
                 }
                 println!("{family} {action} {route:?}: writer committed; view verified");
             }
@@ -261,22 +232,19 @@ fn server_snapshot_timing_and_cleanup() {
         middle.change("metadata");
         backend
             .read(|session| {
-                let acquired = rows_view(parse_single_study_rows(session, middle.id)?);
-                assert_eq!(acquired["meta"]["objectives"], json!(["new-objective"]));
-                assert_eq!(acquired["meta"]["complete"], 1);
+                let acquired = view(parse_single_study_rows(session, middle.id)?);
+                assert_eq!(acquired.meta.objective_names, ["new-objective"]);
+                assert_eq!(acquired.meta.completed_trials, 1);
                 middle.change("transition");
-                assert_eq!(
-                    rows_view(parse_single_study_rows(session, middle.id)?),
-                    acquired
-                );
+                assert_eq!(view(parse_single_study_rows(session, middle.id)?), acquired);
                 Ok(())
             })
             .unwrap();
         assert_eq!(
             parse_single_study_rows_url(&middle.url, middle.id)
                 .unwrap()
-                .rows
-                .len(),
+                .meta
+                .completed_trials,
             2
         );
 

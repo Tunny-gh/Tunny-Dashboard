@@ -7,11 +7,7 @@ use tdashboard_analysis::dataframe::DataFrame;
 // Basic type definitions
 // ============================================================
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Direction {
-    Minimize,
-    Maximize,
-}
+pub use tdashboard_study::Direction;
 
 #[derive(Debug, Clone)]
 pub struct StudyMeta {

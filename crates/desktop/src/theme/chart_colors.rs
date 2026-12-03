@@ -179,15 +179,6 @@ themed_color!(
 );
 
 themed_color!(
-    /// ICE lines. light is semi-transparent dark gray, dark is semi-transparent light gray.
-    /// light premultiplied: r=150*60/255≈35 (all 3 components)
-    /// dark premultiplied: r=200*60/255≈47 (all 3 components)
-    COLOR_ICE_LINE,
-    Color32::from_rgba_premultiplied(35, 35, 35, 60),
-    Color32::from_rgba_premultiplied(47, 47, 47, 60)
-);
-
-themed_color!(
     COLOR_CONTOUR,
     Color32::from_rgb(124, 77, 255),
     Color32::from_rgb(149, 117, 255)

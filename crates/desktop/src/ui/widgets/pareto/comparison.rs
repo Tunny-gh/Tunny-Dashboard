@@ -1,7 +1,7 @@
 use crate::state::app_state::AppState;
 use crate::state::types::StudyContext;
 use crate::theme::chart_colors::COLOR_CONVERGENCE_LINE;
-use crate::theme::color_compute::{comparison_color_at, rgba_to_color32};
+use crate::theme::color_compute::{comparison_color, rgba_to_color32};
 
 pub(super) struct FrontSeries<'a, const N: usize> {
     pub name: &'a str,
@@ -56,11 +56,7 @@ pub(super) fn comparison_fronts<'a, const N: usize>(
             incompatible.push(study.meta.name.as_str());
             continue;
         }
-        let color = state
-            .comparison_colors
-            .get(index)
-            .copied()
-            .unwrap_or_else(|| comparison_color_at(index));
+        let color = comparison_color(&state.comparison_colors, index);
         others.push(FrontSeries::new(study, rgba_to_color32(color), axes));
     }
     if !incompatible.is_empty() {
@@ -91,6 +87,7 @@ pub(super) fn comparison_fronts<'a, const N: usize>(
 mod tests {
     use super::*;
     use crate::state::types::{Direction, StudyMeta, TrialRow};
+    use crate::theme::color_compute::comparison_color_at;
     use crate::ui::widget_states::WidgetStates;
     use egui::epaint::Shape;
 
@@ -197,14 +194,18 @@ mod tests {
         let other = study(2, "Alternative", ["z", "x", "y"], [30.0, 10.0, 20.0]);
         let mut incompatible = study(3, "Different goal", ["x", "y", "z"], [5.0; 3]);
         incompatible.meta.directions[2] = Direction::Maximize;
+        let assigned_color = [17, 33, 207, 255];
         let mut state = AppState {
             current_study: Some(base.clone()),
             comparison_studies: vec![base, other, incompatible],
-            comparison_colors: (0..3).map(comparison_color_at).collect(),
+            comparison_colors: vec![comparison_color_at(0), assigned_color],
             ..AppState::default()
         };
         let mut widgets = WidgetStates::default();
         for three_d in [false, true] {
+            if three_d {
+                state.comparison_colors.truncate(1);
+            }
             let ctx = egui::Context::default();
             let mut text = Vec::new();
             let mut colors = Vec::new();
@@ -240,7 +241,11 @@ mod tests {
             assert!(text.iter().any(|text| text == "Baseline"));
             assert!(text.iter().any(|text| text == "Alternative"));
             assert!(text.iter().any(|text| text.contains("Different goal")));
-            let alternative_color = rgba_to_color32(comparison_color_at(1));
+            let alternative_color = rgba_to_color32(if three_d {
+                comparison_color_at(1)
+            } else {
+                assigned_color
+            });
             assert!(colors.contains(&COLOR_CONVERGENCE_LINE()));
             assert!(colors.contains(&alternative_color));
             assert!(!colors.contains(&rgba_to_color32(comparison_color_at(2))));

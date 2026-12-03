@@ -41,7 +41,6 @@ pub(crate) fn distribution(value: &Value) -> Option<Distribution> {
                 high: number("high"),
                 step,
                 log,
-                discrete: kind.is_discrete(step.map(|s| s.0)),
             })
         }
         _ => None,
@@ -397,10 +396,7 @@ fn batch(
         metadata.objectives.push(ObjectiveDescriptor {
             index: ObjectiveIndex(u32::try_from(i).map_err(|e| e.to_string())?),
             name: names.get(i).cloned(),
-            direction: match direction {
-                super::OptimizationDirection::Minimize => Direction::Minimize,
-                super::OptimizationDirection::Maximize => Direction::Maximize,
-            },
+            direction: *direction,
         });
     }
     for (id, trial) in &state.trial_builders {

@@ -21,8 +21,7 @@ pub fn scan_study_list(path: &Path) -> Result<Vec<StudyMeta>, String> {
     rdb::scan_study_list(&mut backend)
 }
 
-/// Phase 2: Reads all COMPLETE trials for the given study and returns the finalized
-/// metadata and row data. See `rdb::generic::parse_single_study_rows` for details.
+/// Reads the selected study's metadata and trials in all states.
 /// All related queries share one read snapshot, established by the first read.
 /// The session ends before the owned result is returned.
 pub fn parse_single_study_rows(path: &Path, study_id: u32) -> Result<RdbStudyRows, String> {

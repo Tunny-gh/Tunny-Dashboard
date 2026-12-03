@@ -1,6 +1,7 @@
 use super::comparison::{objective_color, paint_scores, ObjectiveImportance};
 use crate::state::app_state::{SensitivityResult, SobolResult};
 use crate::theme::chart_colors::{COLOR_FIT_HIGH, COLOR_FIT_LOW, COLOR_FIT_MID};
+use tdashboard_analysis::sensitivity::heatmap::HeatmapMethod;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
@@ -19,6 +20,20 @@ pub enum ImportanceMetric {
 }
 
 impl ImportanceMetric {
+    pub(crate) fn analysis_method(self) -> HeatmapMethod {
+        match self {
+            Self::Spearman => HeatmapMethod::Spearman,
+            Self::Ridge => HeatmapMethod::Ridge,
+            Self::RfAnova => HeatmapMethod::RfAnova,
+            Self::Mdi => HeatmapMethod::Mdi,
+            Self::Shap => HeatmapMethod::Shap,
+            Self::Permutation => HeatmapMethod::Permutation,
+            Self::SobolFirst => HeatmapMethod::SobolFirst,
+            Self::SobolTotal => HeatmapMethod::SobolTotal,
+            Self::Ard => HeatmapMethod::Ard,
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             ImportanceMetric::Spearman => "Spearman",
@@ -77,29 +92,6 @@ pub const SOBOL_SAMPLE_COUNT: usize = 1024;
 
 pub const ALL_OBJECTIVES: usize = usize::MAX;
 pub type ImportanceKey = (u8, usize, bool);
-
-/// Constructs the corresponding core sensitivity metric from an
-/// `ImportanceMetric`. Returns `None` for Sobol, since it uses the dedicated
-/// `compute_sobol_from_df` path. Lets ImportanceChart and Sensitivity Heatmap
-/// share the same mapping table.
-pub fn core_sensitivity_metric(
-    metric: ImportanceMetric,
-) -> Option<Box<dyn tdashboard_analysis::sensitivity::SensitivityMetric>> {
-    use tdashboard_analysis::sensitivity::{
-        MdiMetric, PermutationMetric, RfAnovaMetric, RidgeMetric, ShapMetric, SpearmanMetric,
-    };
-    Some(match metric {
-        ImportanceMetric::Spearman => Box::new(SpearmanMetric),
-        ImportanceMetric::Ridge => Box::new(RidgeMetric),
-        ImportanceMetric::RfAnova => Box::new(RfAnovaMetric),
-        ImportanceMetric::Mdi => Box::new(MdiMetric),
-        ImportanceMetric::Shap => Box::new(ShapMetric),
-        ImportanceMetric::Permutation => Box::new(PermutationMetric),
-        ImportanceMetric::SobolFirst | ImportanceMetric::SobolTotal | ImportanceMetric::Ard => {
-            return None
-        }
-    })
-}
 
 /// Sensitivity analysis bar chart widget
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -428,10 +420,10 @@ fn extract_tree_importance(
     obj_idx: usize,
 ) -> Option<Vec<f64>> {
     let importances = match metric {
-        ImportanceMetric::RfAnova => result.rf_anova.as_ref()?.importances.clone(),
-        ImportanceMetric::Mdi => result.mdi.as_ref()?.importances.clone(),
-        ImportanceMetric::Shap => result.shap.as_ref()?.importances.clone(),
-        ImportanceMetric::Permutation => result.permutation.as_ref()?.importances.clone(),
+        ImportanceMetric::RfAnova => &result.rf_anova.as_ref()?.importances,
+        ImportanceMetric::Mdi => &result.mdi.as_ref()?.importances,
+        ImportanceMetric::Shap => &result.shap.as_ref()?.importances,
+        ImportanceMetric::Permutation => &result.permutation.as_ref()?.importances,
         _ => return None,
     };
     Some(
@@ -450,10 +442,18 @@ pub fn compute_sorted_importance(
 ) -> Vec<(String, f64)> {
     let raw_scores: Vec<f64> = match metric {
         ImportanceMetric::Spearman => {
-            let Some(scores) = result.spearman.get(obj_idx) else {
+            if result
+                .spearman
+                .first()
+                .is_none_or(|scores| obj_idx >= scores.len())
+            {
                 return vec![];
-            };
-            scores.clone()
+            }
+            result
+                .spearman
+                .iter()
+                .map(|scores| scores.get(obj_idx).copied().unwrap_or(0.0))
+                .collect()
         }
         ImportanceMetric::Ridge => {
             let Some(ridge) = result.ridge.get(obj_idx) else {
@@ -529,7 +529,7 @@ pub fn compute_sorted_sobol(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::app_state::{MdiResult, RfAnovaResult, RidgeResult, SensitivityResult};
+    use crate::state::app_state::{RidgeResult, TreeImportanceResult};
 
     #[test]
     fn categorical_ui_is_explicit_unranked_and_r_squared_is_numerical_only() {
@@ -627,14 +627,13 @@ mod tests {
 
     #[test]
     fn core_metric_none_only_for_sobol() {
-        assert!(core_sensitivity_metric(ImportanceMetric::Spearman).is_some());
-        assert!(core_sensitivity_metric(ImportanceMetric::Ridge).is_some());
-        assert!(core_sensitivity_metric(ImportanceMetric::RfAnova).is_some());
-        assert!(core_sensitivity_metric(ImportanceMetric::Mdi).is_some());
-        assert!(core_sensitivity_metric(ImportanceMetric::Shap).is_some());
-        assert!(core_sensitivity_metric(ImportanceMetric::Permutation).is_some());
-        assert!(core_sensitivity_metric(ImportanceMetric::SobolFirst).is_none());
-        assert!(core_sensitivity_metric(ImportanceMetric::SobolTotal).is_none());
+        use ImportanceMetric::*;
+        for metric in [Spearman, Ridge, RfAnova, Mdi, Shap, Permutation] {
+            assert!(metric.analysis_method().metric().is_some(), "{metric:?}");
+        }
+        for metric in [SobolFirst, SobolTotal, Ard] {
+            assert!(metric.analysis_method().metric().is_none(), "{metric:?}");
+        }
     }
 
     #[test]
@@ -656,65 +655,42 @@ mod tests {
     fn make_result(params: &[&str], scores: Vec<f64>) -> SensitivityResult {
         SensitivityResult {
             param_names: params.iter().map(|s| s.to_string()).collect(),
-            unsupported_categorical: vec![],
-            spearman: vec![scores],
-            ridge: vec![],
-            rf_anova: None,
-            mdi: None,
-            shap: None,
-            permutation: None,
-            ard: None,
+            spearman: scores.into_iter().map(|score| vec![score]).collect(),
+            ..Default::default()
         }
     }
 
     fn make_result_with_ridge(params: &[&str], beta: Vec<f64>) -> SensitivityResult {
         SensitivityResult {
             param_names: params.iter().map(|s| s.to_string()).collect(),
-            unsupported_categorical: vec![],
-            spearman: vec![vec![0.5; params.len()]],
+            spearman: vec![vec![0.5]; params.len()],
             ridge: vec![RidgeResult {
                 beta,
                 r_squared: 0.8,
             }],
-            rf_anova: None,
-            mdi: None,
-            shap: None,
-            permutation: None,
-            ard: None,
+            ..Default::default()
         }
     }
 
     fn make_result_with_rf_anova(params: &[&str], importances: Vec<Vec<f64>>) -> SensitivityResult {
         SensitivityResult {
             param_names: params.iter().map(|s| s.to_string()).collect(),
-            unsupported_categorical: vec![],
-            spearman: vec![vec![0.5; params.len()]],
-            ridge: vec![],
-            rf_anova: Some(RfAnovaResult {
+            rf_anova: Some(TreeImportanceResult {
                 importances,
                 r_squared: vec![0.8],
             }),
-            mdi: None,
-            shap: None,
-            permutation: None,
-            ard: None,
+            ..Default::default()
         }
     }
 
     fn make_result_with_mdi(params: &[&str], importances: Vec<Vec<f64>>) -> SensitivityResult {
         SensitivityResult {
             param_names: params.iter().map(|s| s.to_string()).collect(),
-            unsupported_categorical: vec![],
-            spearman: vec![vec![0.5; params.len()]],
-            ridge: vec![],
-            rf_anova: None,
-            mdi: Some(MdiResult {
+            mdi: Some(TreeImportanceResult {
                 importances,
                 r_squared: vec![0.8],
             }),
-            shap: None,
-            permutation: None,
-            ard: None,
+            ..Default::default()
         }
     }
 
@@ -820,9 +796,11 @@ mod tests {
         use crate::state::app_state::SobolResult;
         let result = SobolResult {
             param_names: vec!["p0".into(), "p1".into()],
+            objective_names: vec!["obj0".into()],
             first_order: vec![vec![0.6], vec![0.2]], // [param][objective]
             total_effect: vec![vec![0.8], vec![0.3]],
             r_squared: vec![0.9],
+            n_samples: SOBOL_SAMPLE_COUNT,
         };
         let first = compute_sorted_sobol(&result, 0, &ImportanceMetric::SobolFirst);
         assert_eq!(first[0].0, "p0");
@@ -847,20 +825,13 @@ mod tests {
 
     #[test]
     fn sorted_importance_permutation_descending() {
-        use crate::state::app_state::PermutationResult;
         let result = SensitivityResult {
             param_names: vec!["p0".to_string(), "p1".to_string()],
-            unsupported_categorical: vec![],
-            spearman: vec![],
-            ridge: vec![],
-            rf_anova: None,
-            mdi: None,
-            shap: None,
-            permutation: Some(PermutationResult {
+            permutation: Some(TreeImportanceResult {
                 importances: vec![vec![0.2], vec![0.8]],
                 r_squared: vec![0.85],
             }),
-            ard: None,
+            ..Default::default()
         };
         let sorted = compute_sorted_importance(&result, &ImportanceMetric::Permutation, 0);
         assert_eq!(sorted.len(), 2);

@@ -23,10 +23,7 @@ pub use tree::mdi::compute_mdi_importances;
 pub use tree::permutation::compute_permutation_importances;
 pub use tree::rf_anova::compute_rf_anova_importances;
 pub use tree::shap::compute_shap_importances;
-pub use types::{
-    MdiResult, PermutationResult, RfAnovaResult, RidgeResult, SensitivityKind, SensitivityResult,
-    ShapResult, SobolResult, TreeImportanceResult,
-};
+pub use types::{ArdResult, RidgeResult, SensitivityResult, SobolResult, TreeImportanceResult};
 
 #[cfg(test)]
 mod tests;

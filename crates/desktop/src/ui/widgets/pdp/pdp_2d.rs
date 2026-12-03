@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use crate::io::artifacts::ArtifactEntry;
-use crate::state::messages::PdpResult2d;
 use crate::state::types::StudyView;
 use crate::theme::chart_colors::COLOR_CONTOUR;
 use crate::theme::colormap::ColorMap;
@@ -12,6 +11,7 @@ use crate::ui::widgets::scatter_3d::{
     show_hover_and_click_detail, ArcballCamera,
 };
 use crate::ui::widgets::trial_detail_modal::{axis_row, TrialDetailModal};
+use tdashboard_analysis::pdp::PdpResult2d;
 
 mod math;
 mod mesh;

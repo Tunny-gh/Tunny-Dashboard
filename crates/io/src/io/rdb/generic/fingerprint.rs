@@ -47,7 +47,7 @@ fn fnv1a_fold(mut hash: u64, bytes: &[u8]) -> u64 {
 /// `total_trials` / `completed_trials` / `max_trial_id` come from aggregate
 /// queries, and `intermediate_count` is counted after confirming
 /// `trial_intermediate_values` exists (the same guard as
-/// `fetch_study_extras`). `state_digest` reads `trials` grouped by state via
+/// `fetch_trials`). `state_digest` reads `trials` grouped by state via
 /// `GROUP BY` as `(state, COUNT(*))` in ascending state order and folds it
 /// with FNV-1a (for detecting state transitions, not trial-level state identity).
 /// Attribute detection additionally reads ordered trial IDs, keys and stored JSON

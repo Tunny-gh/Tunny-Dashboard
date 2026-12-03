@@ -44,36 +44,12 @@ fn backend_projection(
     Ok((p.meta, p.dataframe, p.extras))
 }
 
-fn project_rows(
-    rows: Vec<tdashboard_io::decoded::TrialRow>,
-) -> Vec<tdashboard_analysis::dataframe::TrialRow> {
-    rows.into_iter()
-        .map(|r| tdashboard_analysis::dataframe::TrialRow {
-            distribution_metadata: tdashboard_analysis::dataframe::DistributionMetadata {
-                categorical: r.distribution_metadata.categorical,
-                numeric_discrete: r.distribution_metadata.numeric_discrete,
-                categories: r.distribution_metadata.categories,
-            },
-            trial_id: r.trial_id,
-            trial_number: r.trial_number,
-            param_display: r.param_display,
-            param_category_label: r.param_category_label,
-            objective_values: r.objective_values,
-            user_attrs_numeric: r.user_attrs_numeric,
-            user_attrs_string: r.user_attrs_string,
-            user_attrs_json: r
-                .user_attrs_json
-                .into_iter()
-                .map(|(k, v)| (k, v.into()))
-                .collect(),
-            constraint_values: r.constraint_values,
-        })
-        .collect()
-}
-
 #[test]
-fn sqlite_generic_rdb_metadata_survives_row_ingestion_and_append_refresh() {
+fn sqlite_distribution_metadata_survives_reload_with_missing_parameter_values() {
     use serde_json::json;
+    use tdashboard_analysis::projection::TableProjection;
+    use tdashboard_study::{LoadKind, StudyManager};
+
     let file = tempfile::NamedTempFile::new().unwrap();
     let conn = Connection::open(file.path()).unwrap();
     create_schema(&conn);
@@ -86,26 +62,24 @@ fn sqlite_generic_rdb_metadata_survives_row_ingestion_and_append_refresh() {
         conn.execute("INSERT INTO trial_params (trial_id,param_name,param_value,distribution_json) VALUES (?,'typed',?,?)", rusqlite::params![id, id - 1, categorical]).unwrap();
         conn.execute("INSERT INTO trial_params (trial_id,param_name,param_value,distribution_json) VALUES (?,'stepped',2.5,?)", rusqlite::params![id, stepped]).unwrap();
     }
-    let (_, initial, _) = parse_single_study(file.path(), 1).unwrap();
-    let rows = parse_single_study_rows(file.path(), 1).unwrap();
-    let mut appended = crate::dataframe::DataFrame::empty();
-    for row in &project_rows(rows.rows.clone()) {
-        appended.append_trials(
-            std::slice::from_ref(row),
-            &rows.param_names,
-            &rows.objective_names,
-            &rows.user_attr_numeric_names,
-            &rows.user_attr_string_names,
-            rows.max_constraints,
-        );
-    }
-    for df in [&initial, &appended] {
-        assert_eq!(
-            df.category_values("typed").unwrap(),
-            &[Some(json!("")), Some(json!(1)), Some(json!("1"))]
-        );
-        assert!(df.is_discrete_parameter("stepped"));
-    }
+    let key = common::key(1);
+    let mut manager = StudyManager::new(key);
+    let mut table = TableProjection::default();
+    let mut load = |kind| {
+        let ticket = manager.begin(kind).unwrap();
+        let batch = parse_single_study_rows(file.path(), key.stored_id)
+            .unwrap()
+            .into_batch(key);
+        let receipt = manager
+            .apply(manager.header(ticket).unwrap(), batch)
+            .unwrap();
+        manager.finish(ticket, receipt.next_sequence).unwrap();
+        table.project(&manager.acquire().unwrap()).dataframe
+    };
+    let initial = load(LoadKind::Initial);
+    let categories = [Some(json!("")), Some(json!(1)), Some(json!("1"))];
+    assert_eq!(initial.category_values("typed").unwrap(), &categories);
+    assert!(initial.is_discrete_parameter("stepped"));
     conn.execute(
         "INSERT INTO trials (trial_id,number,study_id,state) VALUES (50,4,1,'COMPLETE')",
         [],
@@ -116,17 +90,17 @@ fn sqlite_generic_rdb_metadata_survives_row_ingestion_and_append_refresh() {
         [],
     )
     .unwrap();
-    let refreshed = parse_single_study_rows(file.path(), 1).unwrap();
-    appended.append_trials(
-        &project_rows(refreshed.rows[3..].to_vec()),
-        &refreshed.param_names,
-        &refreshed.objective_names,
-        &refreshed.user_attr_numeric_names,
-        &refreshed.user_attr_string_names,
-        refreshed.max_constraints,
+    let refreshed = load(LoadKind::Reload);
+    assert_eq!(
+        refreshed.category_values("typed").unwrap(),
+        &[
+            categories[0].clone(),
+            categories[1].clone(),
+            categories[2].clone(),
+            None
+        ]
     );
-    assert_eq!(appended.category_values("typed").unwrap()[3], None);
-    assert!(appended.is_discrete_parameter("stepped"));
+    assert!(refreshed.is_discrete_parameter("stepped"));
 }
 
 fn create_schema(conn: &Connection) {

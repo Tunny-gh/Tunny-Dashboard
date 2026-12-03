@@ -120,9 +120,9 @@ fn tc_803_05_empty_data_returns_empty() {
 #[test]
 fn tc_803_06_pdp_2d_grid_shape() {
     let n = 100;
-    let (x_matrix, y, names) = make_linear_data_multi(n);
+    let (x_matrix, y, _) = make_linear_data_multi(n);
 
-    let result = compute_pdp_2d_from_matrix(&x_matrix, &y, &names, "obj0", 0, 1, 8);
+    let result = compute_pdp_2d_from_matrix(&x_matrix, &y, 0, 1, 8).unwrap();
 
     assert_eq!(result.x_values.len(), 8, "x_values should have 8 points");
     assert_eq!(result.y_values.len(), 8, "y_values should have 8 points");
@@ -135,11 +135,15 @@ fn tc_803_06_pdp_2d_grid_shape() {
 
 #[test]
 fn tc_803_07_pdp_2d_empty_data() {
-    let x_matrix: Vec<Vec<f64>> = vec![vec![1.0, 2.0]];
-    let y = vec![1.0f64];
-    let names = vec!["x1".to_string(), "x2".to_string()];
-
-    let result = compute_pdp_2d_from_matrix(&x_matrix, &y, &names, "obj0", 0, 1, 5);
+    let data = crate::preparation::PdpData {
+        names: vec!["x1".into(), "x2".into()],
+        objective: "obj0".into(),
+        x: vec![vec![1.0, 2.0]],
+        y: vec![1.0],
+        targets: vec![0, 1],
+        rows: vec![0],
+    };
+    let result = compute_pdp_2d_from_data(&data, 5, "ridge").unwrap();
 
     assert!(
         result.x_values.is_empty(),
@@ -198,9 +202,7 @@ fn tc_803_p02_pdp_2d_performance() {
         .iter()
         .map(|row| row[0] * 2.0 + row[1] * 0.5)
         .collect();
-    let names: Vec<String> = (0..p).map(|j| format!("x{}", j)).collect();
-
-    let result = compute_pdp_2d_from_matrix(&x_matrix, &y, &names, "obj0", 0, 1, 15);
+    let result = compute_pdp_2d_from_matrix(&x_matrix, &y, 0, 1, 15).unwrap();
 
     assert_eq!(result.z_values.len(), 15, "z_values should have 15 rows");
     assert_eq!(
@@ -377,9 +379,9 @@ fn public_pdp_boundary_rejects_missing_features_without_ridge_imputation() {
     for model in ["ridge", "gp_fitc", "gp_vfe", "gp_moe", "random_forest"] {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let result = super::compute_pdp_from_data(
-                vec![vec![0.0], vec![bad], vec![2.0]],
-                vec![0.0, 1.0, 2.0],
-                vec!["x".to_string()],
+                &[vec![0.0], vec![bad], vec![2.0]],
+                &[0.0, 1.0, 2.0],
+                &["x".to_string()],
                 "obj",
                 0,
                 10,
@@ -391,9 +393,9 @@ fn public_pdp_boundary_rejects_missing_features_without_ridge_imputation() {
             );
         }
         let ragged = super::compute_pdp_from_data(
-            vec![vec![0.0], vec![], vec![2.0]],
-            vec![0.0, 1.0, 2.0],
-            vec!["x".to_string()],
+            &[vec![0.0], vec![], vec![2.0]],
+            &[0.0, 1.0, 2.0],
+            &["x".to_string()],
             "obj",
             0,
             10,
@@ -404,9 +406,7 @@ fn public_pdp_boundary_rejects_missing_features_without_ridge_imputation() {
 }
 
 #[test]
-fn gp_2d_wrapper_rejects_invalid_input_at_raw_method_boundary() {
-    use crate::gaussian_process::GpMethod;
-    let names = vec!["x1".to_string(), "x2".to_string()];
+fn gp_2d_returns_named_empty_surface_for_invalid_input() {
     let valid_x = vec![vec![0.0, 1.0], vec![1.0, 2.0], vec![2.0, 3.0]];
     let valid_y = vec![0.0, 1.0, 2.0];
     let mut cases = vec![
@@ -424,10 +424,17 @@ fn gp_2d_wrapper_rejects_invalid_input_at_raw_method_boundary() {
         cases.push((x, valid_y.clone()));
         cases.push((valid_x.clone(), vec![0.0, bad, 2.0]));
     }
-    for method in [GpMethod::Fitc, GpMethod::Vfe, GpMethod::Moe] {
-        for (x, y) in &cases {
-            let result =
-                super::gaussian_process::compute_pdp_2d_gp(x, y, &names, "obj", 0, 1, 5, method);
+    for (x, y) in cases {
+        let data = crate::preparation::PdpData {
+            names: vec!["x1".into(), "x2".into()],
+            objective: "obj".into(),
+            x,
+            y,
+            targets: vec![0, 1],
+            rows: vec![],
+        };
+        for method in ["gp_fitc", "gp_vfe", "gp_moe"] {
+            let result = compute_pdp_2d_from_data(&data, 5, method).unwrap();
             assert_eq!(result.param1_name, "x1");
             assert_eq!(result.param2_name, "x2");
             assert_eq!(result.objective_name, "obj");

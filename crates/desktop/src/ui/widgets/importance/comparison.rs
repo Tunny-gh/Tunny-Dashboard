@@ -555,9 +555,11 @@ mod tests {
     fn sobol_scores_and_fit_use_the_actual_objective_index() {
         let sobol = SobolResult {
             param_names: vec!["a".into(), "b".into()],
+            objective_names: vec!["first".into(), "second".into()],
             first_order: vec![vec![0.1, 0.6], vec![0.2, 0.4]],
             total_effect: vec![vec![0.3, 0.8], vec![0.4, 0.7]],
             r_squared: vec![0.5, 0.9],
+            n_samples: super::super::importance_chart::SOBOL_SAMPLE_COUNT,
         };
         let selected = ObjectiveImportance::new(
             1,

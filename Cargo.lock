@@ -5778,7 +5778,6 @@ version = "0.1.0"
 dependencies = [
  "mysql",
  "postgres",
- "rayon",
  "regex",
  "rusqlite",
  "serde",
@@ -5791,7 +5790,6 @@ dependencies = [
 name = "tdashboard-mcp"
 version = "0.1.1"
 dependencies = [
- "serde",
  "serde_json",
  "tdashboard-analysis",
  "tdashboard-io",

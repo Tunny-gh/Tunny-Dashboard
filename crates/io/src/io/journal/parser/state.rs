@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 use super::builders::{StudyBuilder, TrialBuilder};
-use super::distribution::Distribution;
+use super::distribution::declared_bounds;
 use super::types::OptimizationDirection;
 use crate::io::datetime::parse_naive_datetime;
 
@@ -219,7 +219,7 @@ impl ParserState {
             // Record the declared range (low, high) for numeric parameters on the study (first occurrence only).
             if let Some(distributions) = dist_obj {
                 for (name, distribution_value) in distributions {
-                    if let Some(bounds) = Distribution::from_json(distribution_value).bounds() {
+                    if let Some(bounds) = declared_bounds(distribution_value) {
                         study.param_bounds.entry(name.clone()).or_insert(bounds);
                     }
                 }
@@ -283,14 +283,9 @@ impl ParserState {
             Some(name) if !name.is_empty() => name.to_string(),
             _ => return,
         };
-        let distribution = json
-            .get("distribution")
-            .map(Distribution::from_json)
-            .unwrap_or(Distribution::Uniform);
-
         // Record the declared range of numeric parameters on the study (first occurrence only).
         // Read the trial's study_id first, then update studies (to avoid overlapping borrows).
-        if let Some(bounds) = distribution.bounds() {
+        if let Some(bounds) = json.get("distribution").and_then(declared_bounds) {
             if let Some(study_id) = self.trial_builders.get(&trial_id).map(|t| t.study_id) {
                 if let Some(Some(study)) = self.studies.get_mut(study_id as usize) {
                     study.param_bounds.entry(param_name).or_insert(bounds);

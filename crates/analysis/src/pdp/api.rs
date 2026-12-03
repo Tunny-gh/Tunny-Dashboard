@@ -1,4 +1,4 @@
-use super::gaussian_process::{compute_pdp_1d_gp_raw, compute_pdp_2d_gp};
+use super::gaussian_process::{compute_pdp_1d_gp_raw, compute_pdp_2d_gp_raw};
 use super::ridge::{compute_pdp_2d_from_matrix, compute_pdp_from_matrix};
 use super::types::{PdpResult1d, PdpResult2d};
 use super::utils::extract_xy;
@@ -18,9 +18,9 @@ fn resolve_gp_method(model_type: &str) -> Option<GpMethod> {
 /// Background work uses these retained values without reading mutable selection.
 /// `model_type` must be one of "ridge", "gp_fitc", "gp_vfe", "gp_moe", "random_forest".
 pub fn compute_pdp_from_data(
-    x_matrix: Vec<Vec<f64>>,
-    y: Vec<f64>,
-    param_names: Vec<String>,
+    x_matrix: &[Vec<f64>],
+    y: &[f64],
+    param_names: &[String],
     objective_name: &str,
     target_param_idx: usize,
     n_grid: usize,
@@ -29,9 +29,9 @@ pub fn compute_pdp_from_data(
     // Ridge (linear) is the common fallback for all models.
     let ridge_fallback = || {
         compute_pdp_from_matrix(
-            &x_matrix,
-            &y,
-            &param_names,
+            x_matrix,
+            y,
+            param_names,
             objective_name,
             target_param_idx,
             n_grid,
@@ -40,9 +40,9 @@ pub fn compute_pdp_from_data(
 
     if let Some(method) = resolve_gp_method(model_type) {
         return compute_pdp_1d_gp_raw(
-            &x_matrix,
-            &y,
-            &param_names,
+            x_matrix,
+            y,
+            param_names,
             objective_name,
             target_param_idx,
             n_grid,
@@ -57,7 +57,7 @@ pub fn compute_pdp_from_data(
                 .get(target_param_idx)
                 .cloned()
                 .unwrap_or_default();
-            match crate::lgbm::compute_pdp_1d_lgbm(&x_matrix, &y, target_param_idx, n_grid) {
+            match crate::lgbm::compute_pdp_1d_lgbm(x_matrix, y, target_param_idx, n_grid) {
                 Some((grid, values, r_squared)) => PdpResult1d {
                     param_name,
                     objective_name: objective_name.to_string(),
@@ -111,48 +111,27 @@ pub fn compute_pdp_2d_from_data(
     n_grid: usize,
     model_type: &str,
 ) -> Option<PdpResult2d> {
-    let (x_matrix, y, param_names, objective_name) =
-        (&data.x, &data.y, &data.names, data.objective.as_str());
+    let (x_matrix, y) = (&data.x, &data.y);
     let (p1_idx, p2_idx) = (*data.targets.first()?, *data.targets.get(1)?);
 
-    if let Some(method) = resolve_gp_method(model_type) {
-        return Some(compute_pdp_2d_gp(
-            x_matrix,
-            y,
-            param_names,
-            objective_name,
-            p1_idx,
-            p2_idx,
-            n_grid,
-            method,
-        ));
-    }
-
-    match model_type {
-        "random_forest" => {
-            let (x_values, y_values, z_values, r_squared) =
-                crate::lgbm::compute_pdp_2d_lgbm(x_matrix, y, p1_idx, p2_idx, n_grid)?;
-            let p1_name = param_names.get(p1_idx).cloned().unwrap_or_default();
-            let p2_name = param_names.get(p2_idx).cloned().unwrap_or_default();
-            Some(PdpResult2d {
-                param1_name: p1_name,
-                param2_name: p2_name,
-                objective_name: objective_name.to_string(),
-                x_values,
-                y_values,
-                z_values,
-                r_squared,
-                uncertainties: None,
-            })
+    // Ridge and GP retain a named empty surface on failure. A forest failure is absent.
+    let mut result = if let Some(method) = resolve_gp_method(model_type) {
+        compute_pdp_2d_gp_raw(x_matrix, y, p1_idx, p2_idx, n_grid, method).unwrap_or_default()
+    } else if model_type == "random_forest" {
+        let (x_values, y_values, z_values, r_squared) =
+            crate::lgbm::compute_pdp_2d_lgbm(x_matrix, y, p1_idx, p2_idx, n_grid)?;
+        PdpResult2d {
+            x_values,
+            y_values,
+            z_values,
+            r_squared,
+            ..Default::default()
         }
-        _ => Some(compute_pdp_2d_from_matrix(
-            x_matrix,
-            y,
-            param_names,
-            objective_name,
-            p1_idx,
-            p2_idx,
-            n_grid,
-        )),
-    }
+    } else {
+        compute_pdp_2d_from_matrix(x_matrix, y, p1_idx, p2_idx, n_grid).unwrap_or_default()
+    };
+    result.param1_name = data.names.get(p1_idx).cloned().unwrap_or_default();
+    result.param2_name = data.names.get(p2_idx).cloned().unwrap_or_default();
+    result.objective_name = data.objective.clone();
+    Some(result)
 }

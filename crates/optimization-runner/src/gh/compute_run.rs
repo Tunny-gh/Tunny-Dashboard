@@ -4,9 +4,9 @@ use std::path::Path;
 use tdashboard_analysis::surrogate_opt::FitProgress;
 
 use super::{
-    build_compute_definition, prepare_gh_run, run_prepared, start_compute_server_tracked,
-    ComputeConfig, ComputeDefinition, ComputeEvaluator, ComputeTarget, GhProblem, GhRunConfig,
-    GhRunSummary, PreparedGhRun,
+    build_compute_definition, prepare_gh_run, run_prepared, start_compute_server, ComputeConfig,
+    ComputeDefinition, ComputeEvaluator, ComputeTarget, GhProblem, GhRunConfig, GhRunSummary,
+    PreparedGhRun,
 };
 
 /// Connection and local-launch settings confirmed by the caller.
@@ -58,21 +58,15 @@ impl PreparedComputeRun {
         launch: ComputeLaunchConfig,
         progress: &FitProgress,
     ) -> Result<GhRunSummary, String> {
-        let _server;
-        let mut use_pointer = false;
-        let server_url = match launch.target {
-            ComputeTarget::Url(url) => url,
+        let (server_url, local_server) = match launch.target {
+            ComputeTarget::Url(url) => (url, None),
             ComputeTarget::Exe(path) => {
-                let handle = start_compute_server_tracked(
-                    &path,
-                    launch.port,
-                    launch.startup_timeout_secs,
-                    progress,
-                )?;
-                let url = handle.url().to_string();
-                _server = handle;
-                use_pointer = true;
-                url
+                progress.set_stage("Starting rhino.compute…");
+                let handle =
+                    start_compute_server(&path, launch.port, launch.startup_timeout_secs, &|| {
+                        progress.is_cancelled()
+                    })?;
+                (handle.url().to_string(), Some(handle))
             }
         };
         let compute_config = ComputeConfig {
@@ -82,10 +76,8 @@ impl PreparedComputeRun {
             ..ComputeConfig::default()
         };
         let mut evaluator = ComputeEvaluator::new(&compute_config, &self.definition);
-        if use_pointer {
-            if let Some(pointer) = &self.definition_pointer {
-                evaluator = evaluator.with_definition_pointer(pointer.clone());
-            }
+        if let (Some(_), Some(pointer)) = (&local_server, &self.definition_pointer) {
+            evaluator = evaluator.with_definition_pointer(pointer.clone());
         }
         run_prepared(&self.run, problem, &evaluator, config, progress)
     }
@@ -94,7 +86,7 @@ impl PreparedComputeRun {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gh::{extract_problem, fixtures::sample_ghx, GhSampler};
+    use crate::gh::{extract_problem, fixtures::sample_ghx, GhSampler, GhStopReason};
     use tdashboard_io::journal::parser::OptimizationDirection;
 
     fn config() -> GhRunConfig {
@@ -165,7 +157,7 @@ mod tests {
                 &progress,
             )
             .unwrap();
-        assert!(summary.cancelled);
+        assert_eq!(summary.stop_reason, GhStopReason::Cancelled);
         assert_eq!(summary.completed, 0);
     }
 

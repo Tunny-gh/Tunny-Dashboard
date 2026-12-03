@@ -282,10 +282,10 @@ fn tc_801_14_rf_anova_importances_sum_to_one_per_objective() {
         .clone()
         .expect("rf_anova should be present");
 
-    assert_eq!(rf_anova.0.importances.len(), 2);
-    assert_eq!(rf_anova.0.importances[0].len(), 1);
+    assert_eq!(rf_anova.importances.len(), 2);
+    assert_eq!(rf_anova.importances[0].len(), 1);
 
-    let sum: f64 = rf_anova.0.importances.iter().map(|row| row[0]).sum();
+    let sum: f64 = rf_anova.importances.iter().map(|row| row[0]).sum();
     assert!(
         (sum - 1.0).abs() < 1e-6,
         "rf_anova importances should sum to 1.0, got {}",
@@ -312,17 +312,17 @@ fn tc_801_15_rf_anova_small_dataset_non_zero() {
         .rf_anova
         .clone()
         .expect("rf_anova should be present");
-    let sum: f64 = rf.0.importances.iter().map(|row| row[0]).sum();
+    let sum: f64 = rf.importances.iter().map(|row| row[0]).sum();
     assert!(
         sum > 0.1,
         "importances should be non-zero on small data, got sum={}",
         sum
     );
     assert!(
-        rf.0.importances[0][0] > rf.0.importances[1][0],
+        rf.importances[0][0] > rf.importances[1][0],
         "x1 importance should exceed x2: x1={}, x2={}",
-        rf.0.importances[0][0],
-        rf.0.importances[1][0]
+        rf.importances[0][0],
+        rf.importances[1][0]
     );
 }
 
@@ -528,12 +528,12 @@ fn tc_pfi_int_02_result_shape() {
     assert!(!results.is_empty());
     let perm = results.into_iter().next().unwrap().permutation.unwrap();
     assert_eq!(
-        perm.0.importances.len(),
+        perm.importances.len(),
         3,
         "importances should have one entry per param"
     );
     assert_eq!(
-        perm.0.r_squared.len(),
+        perm.r_squared.len(),
         1,
         "r_squared should have one entry per objective"
     );
@@ -821,7 +821,6 @@ fn checked_tree_preserves_failure_status_but_keeps_heatmap_fallback_and_genuine_
             .unwrap()
             .rf_anova
             .unwrap()
-            .0
             .importances,
         [vec![0.0]]
     );
@@ -831,7 +830,6 @@ fn checked_tree_preserves_failure_status_but_keeps_heatmap_fallback_and_genuine_
             .unwrap()
             .rf_anova
             .unwrap()
-            .0
             .importances,
         [vec![0.0]]
     );

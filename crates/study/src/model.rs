@@ -177,13 +177,21 @@ impl FeasibilityState {
         }
     }
     pub fn classify(values: &[f64], expected: usize) -> Self {
-        if values.iter().any(|v| v.is_finite() && *v > 0.0) {
-            Self::Infeasible
-        } else if expected == 0 || values.len() != expected || values.iter().any(|v| !v.is_finite())
-        {
-            Self::Unverified
-        } else {
+        Self::classify_values(values.iter().copied(), expected)
+    }
+    fn classify_values(values: impl ExactSizeIterator<Item = f64>, expected: usize) -> Self {
+        let mut complete = expected != 0 && values.len() == expected;
+        for value in values {
+            if !value.is_finite() {
+                complete = false;
+            } else if value > 0.0 {
+                return Self::Infeasible;
+            }
+        }
+        if complete {
             Self::Feasible
+        } else {
+            Self::Unverified
         }
     }
     pub fn numeric(self) -> f64 {
@@ -199,8 +207,7 @@ impl ConstraintSchema {
         if !self.present {
             return FeasibilityState::Feasible;
         }
-        let values: Vec<_> = observation.values.iter().map(|n| n.0).collect();
-        FeasibilityState::classify(&values, self.width)
+        FeasibilityState::classify_values(observation.values.iter().map(|n| n.0), self.width)
     }
 }
 
@@ -233,7 +240,6 @@ pub enum Distribution {
         high: Option<Number>,
         step: Option<Number>,
         log: bool,
-        discrete: bool,
     },
     Categorical {
         choices: Arc<Vec<Value>>,

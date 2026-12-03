@@ -205,7 +205,6 @@ pub fn run_prepared(
         study_id: prep.study_id,
         completed: recorder.completed.load(Ordering::Relaxed),
         failed: recorder.failed.load(Ordering::Relaxed),
-        cancelled: progress.is_cancelled(),
         adaptive_diagnostics,
         stop_reason,
     })

@@ -16,19 +16,7 @@ pub fn compute_entropy_weights(
 ) -> Result<EntropyResult, String> {
     let start = Instant::now();
 
-    if n_trials == 0 {
-        return Err("n_trials must be >= 1".to_string());
-    }
-    if n_objectives == 0 {
-        return Err("n_objectives must be >= 1".to_string());
-    }
-    if values.len() != n_trials * n_objectives {
-        return Err(format!(
-            "values length mismatch: expected {}, got {}",
-            n_trials * n_objectives,
-            values.len()
-        ));
-    }
+    super::validate_matrix_dimensions(values, n_trials, n_objectives)?;
 
     let valid_indices: Vec<usize> = super::filter_valid_indices(values, n_trials, n_objectives);
     if valid_indices.is_empty() {

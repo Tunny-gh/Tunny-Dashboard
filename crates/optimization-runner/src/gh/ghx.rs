@@ -21,14 +21,6 @@ use quick_xml::{Reader, XmlVersion};
 #[derive(Debug, Clone)]
 pub(crate) struct GhxItem {
     pub name: String,
-    /// Sequence number when multiple items share a name (e.g. wire source
-    /// `Source`). Currently unused on the interpreting side since document
-    /// order is sufficient (kept for debugging / future use).
-    #[allow(dead_code)]
-    pub index: Option<i64>,
-    /// GH_IO type name (gh_double, etc.). Unused since interpretation is done via the text value.
-    #[allow(dead_code)]
-    pub type_name: String,
     pub text: String,
 }
 
@@ -36,17 +28,14 @@ pub(crate) struct GhxItem {
 #[derive(Debug, Clone)]
 pub(crate) struct GhxChunk {
     pub name: String,
-    #[allow(dead_code)]
-    pub index: Option<i64>,
     pub items: Vec<GhxItem>,
     pub chunks: Vec<GhxChunk>,
 }
 
 impl GhxChunk {
-    fn new(name: String, index: Option<i64>) -> Self {
+    fn new(name: String) -> Self {
         Self {
             name,
-            index,
             items: Vec::new(),
             chunks: Vec::new(),
         }
@@ -101,7 +90,7 @@ impl GhxChunk {
         self.item_text(name).and_then(|t| t.trim().parse().ok())
     }
 
-    /// Returns all direct child items with the same name (index order follows document order).
+    /// Returns all direct child items with the same name in document order.
     pub fn items_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a GhxItem> {
         self.items
             .iter()
@@ -150,15 +139,12 @@ pub(crate) fn parse_archive(xml: &str) -> Result<GhxChunk, String> {
                 match tag {
                     "Archive" | "chunk" => {
                         let name = attr_of(&e, "name").unwrap_or_else(|| tag.to_owned());
-                        let index = attr_of(&e, "index").and_then(|v| v.parse().ok());
-                        chunk_stack.push(GhxChunk::new(name, index));
+                        chunk_stack.push(GhxChunk::new(name));
                         elem_stack.push(ElemKind::Chunk);
                     }
                     "item" if current_item.is_none() => {
                         current_item = Some(GhxItem {
                             name: attr_of(&e, "name").unwrap_or_default(),
-                            index: attr_of(&e, "index").and_then(|v| v.parse().ok()),
-                            type_name: attr_of(&e, "type_name").unwrap_or_default(),
                             text: String::new(),
                         });
                         elem_stack.push(ElemKind::Item);
@@ -172,8 +158,6 @@ pub(crate) fn parse_archive(xml: &str) -> Result<GhxChunk, String> {
                     if let Some(chunk) = chunk_stack.last_mut() {
                         chunk.items.push(GhxItem {
                             name: attr_of(&e, "name").unwrap_or_default(),
-                            index: attr_of(&e, "index").and_then(|v| v.parse().ok()),
-                            type_name: attr_of(&e, "type_name").unwrap_or_default(),
                             text: String::new(),
                         });
                     }
@@ -261,13 +245,13 @@ mod tests {
             <item name="ObjectCount" type_name="gh_int32" type_code="3">2</item>
           </items>
           <chunks count="2">
-            <chunk name="Object" index="0">
+            <chunk name="Object" index="1">
               <items count="2">
                 <item name="GUID" type_name="gh_guid" type_code="9">57da07bd-ecab-415d-9d86-af36d7073abc</item>
                 <item name="Name" type_name="gh_string" type_code="10">Number Slider</item>
               </items>
             </chunk>
-            <chunk name="Object" index="1">
+            <chunk name="Object" index="0">
               <items count="1">
                 <item name="Name" type_name="gh_string" type_code="10">A &amp; B</item>
               </items>
@@ -295,7 +279,6 @@ mod tests {
         );
         // XML escapes are unescaped
         assert_eq!(objs[1].item_text("Name"), Some("A & B"));
-        assert_eq!(objs[1].index, Some(1));
     }
 
     #[test]

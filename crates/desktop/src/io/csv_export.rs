@@ -230,7 +230,7 @@ pub fn has_csv_data(chart_id: &ChartId, app_state: &AppState, widgets: &WidgetSt
             .pdp_chart
             .result
             .as_ref()
-            .is_some_and(|d| !d.x_values.is_empty()),
+            .is_some_and(|d| !d.grid.is_empty()),
         ChartId::PdpChart2D => widgets
             .pdp_2d
             .result

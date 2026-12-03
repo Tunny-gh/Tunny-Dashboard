@@ -239,17 +239,12 @@ fn importance_csv_has_expected_columns() {
     assert!(build_importance_csv(&state, &widgets).is_none());
     let result = SensitivityResult {
         param_names: vec!["x,y".into(), "=SUM(A1)".into()],
-        unsupported_categorical: vec![],
-        spearman: vec![vec![0.9, 0.3]],
+        spearman: vec![vec![0.9], vec![0.3]],
         ridge: vec![RidgeResult {
             beta: vec![0.8, 0.2],
             r_squared: 0.95,
         }],
-        rf_anova: None,
-        mdi: None,
-        shap: None,
-        permutation: None,
-        ard: None,
+        ..Default::default()
     };
     // Spearman is cache_id=0
     state.importance_cache.select(
@@ -286,13 +281,8 @@ fn all_importance_csv_exports_successful_finite_scores_only_and_preserves_indivi
             crate::state::analysis_job::fixture_result(SensitivityResult {
                 param_names: vec!["x".into(), "y".into()],
                 unsupported_categorical: vec!["cat".into()],
-                spearman: vec![scores],
-                ridge: vec![],
-                rf_anova: None,
-                mdi: None,
-                shap: None,
-                permutation: None,
-                ard: None,
+                spearman: scores.into_iter().map(|score| vec![score]).collect(),
+                ..Default::default()
             }),
         );
     }
@@ -363,11 +353,7 @@ fn categorical_csv_outputs_are_explicit_for_mixed_and_all_categorical_inputs() {
                     } else {
                         vec![]
                     },
-                    rf_anova: None,
-                    mdi: None,
-                    shap: None,
-                    permutation: None,
-                    ard: None,
+                    ..Default::default()
                 }),
             );
             state.sensitivity_heatmap_cache.select(
@@ -544,15 +530,14 @@ fn pdp_csv_returns_none_when_no_result() {
 
 #[test]
 fn pdp_csv_has_correct_header() {
-    use crate::state::messages::PdpResult1d;
+    use tdashboard_analysis::pdp::PdpResult1d;
     let mut widgets = WidgetStates::default();
     widgets.pdp_chart.result = Some(PdpResult1d {
-        x_values: vec![0.0, 1.0],
-        y_values: vec![0.5, 0.8],
+        grid: vec![0.0, 1.0],
+        values: vec![0.5, 0.8],
         y_upper: Some(vec![0.6, 0.9]),
         y_lower: Some(vec![0.4, 0.7]),
-        ice_lines: vec![],
-        r2: None,
+        r_squared: 0.9,
         param_name: "x".to_string(),
         objective_name: "y".into(),
     });
@@ -582,7 +567,7 @@ fn pdp_2d_csv_returns_none_when_no_result() {
 
 #[test]
 fn pdp_2d_csv_has_correct_header_and_grid() {
-    use crate::state::messages::PdpResult2d;
+    use tdashboard_analysis::pdp::PdpResult2d;
     let mut widgets = WidgetStates::default();
     widgets.pdp_2d.result = Some(PdpResult2d {
         x_values: vec![0.0, 1.0],
@@ -591,6 +576,7 @@ fn pdp_2d_csv_has_correct_header_and_grid() {
         param1_name: "x".to_string(),
         param2_name: "y".to_string(),
         objective_name: "f".to_string(),
+        r_squared: 0.9,
         uncertainties: None,
     });
     let state = AppState::default();

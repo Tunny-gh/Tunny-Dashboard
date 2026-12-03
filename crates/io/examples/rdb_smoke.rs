@@ -25,20 +25,13 @@ use tdashboard_io::rdb::{
     parse_single_study_rows_url, scan_study_list_url, study_fingerprint_url, RdbUrl,
 };
 use tdashboard_io::sqlite;
+use tdashboard_study::{IdentityAllocator, StudyBatch, StudyKey, TrialState};
 
 fn direction_label(direction: &OptimizationDirection) -> &'static str {
     match direction {
         OptimizationDirection::Minimize => "MINIMIZE",
         OptimizationDirection::Maximize => "MAXIMIZE",
     }
-}
-
-fn format_floats(values: &[f64]) -> String {
-    values
-        .iter()
-        .map(f64::to_string)
-        .collect::<Vec<_>>()
-        .join(",")
 }
 
 fn print_study_list(target: &str) -> Result<(), String> {
@@ -79,16 +72,24 @@ fn print_study_detail(target: &str, study_id: u32) -> Result<(), String> {
         .collect::<Vec<_>>()
         .join(",");
     println!("directions={directions}");
-    println!("param_names={}", rows.param_names.join(","));
-    println!("objective_names={}", rows.objective_names.join(","));
-    println!("row_count={}", rows.rows.len());
+    println!("param_names={}", rows.meta.param_names.join(","));
+    println!("objective_names={}", rows.meta.objective_names.join(","));
+    println!("row_count={}", rows.meta.completed_trials);
 
-    // extras: trial state counts / total intermediate values.
+    let key = StudyKey {
+        source: IdentityAllocator::new()
+            .and_then(|mut allocator| allocator.source())
+            .map_err(|error| error.to_string())?,
+        stored_id: study_id,
+    };
+    let StudyBatch::Replace { trials, .. } = rows.into_batch(key) else {
+        return Err("Expected a whole Study".into());
+    };
     let mut state_counts: BTreeMap<&'static str, u32> = BTreeMap::new();
     let mut intermediate_total: u64 = 0;
-    for trial in &rows.extras.trials {
+    for trial in &trials {
         *state_counts.entry(trial.state.label()).or_insert(0) += 1;
-        intermediate_total += trial.intermediate_values.len() as u64;
+        intermediate_total += trial.intermediate.len() as u64;
     }
     let state_counts_str = state_counts
         .iter()
@@ -98,19 +99,23 @@ fn print_study_detail(target: &str, study_id: u32) -> Result<(), String> {
     println!("state_counts={state_counts_str}");
     println!("intermediate_total={intermediate_total}");
 
-    if let Some(first) = rows.rows.first() {
-        println!("first_trial_id={}", first.trial_id);
-        println!(
-            "first_objective_values={}",
-            format_floats(&first.objective_values)
-        );
-    }
-    if let Some(last) = rows.rows.last() {
-        println!("last_trial_id={}", last.trial_id);
-        println!(
-            "last_objective_values={}",
-            format_floats(&last.objective_values)
-        );
+    let mut complete = trials
+        .iter()
+        .filter(|trial| trial.state == TrialState::Complete);
+    for (position, trial) in [
+        ("first", complete.clone().next()),
+        ("last", complete.next_back()),
+    ] {
+        if let Some(trial) = trial {
+            println!("{position}_trial_id={}", trial.key.stored_id);
+            let values = trial
+                .objectives
+                .values()
+                .map(|value| value.0.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            println!("{position}_objective_values={values}");
+        }
     }
 
     // Fingerprint (for live-update polling). The caller (orchestrator) verifies

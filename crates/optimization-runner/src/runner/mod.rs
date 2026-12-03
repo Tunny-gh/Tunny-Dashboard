@@ -26,9 +26,9 @@ use rayon::prelude::*;
 use tdashboard_analysis::math::rng::SeededRng;
 use tdashboard_analysis::surrogate_opt::optimizers::nsga2::{nsga2_minimize, Nsga2Config};
 use tdashboard_analysis::surrogate_opt::FitProgress;
-use tdashboard_io::extras::TrialState;
 use tdashboard_io::journal::parser::OptimizationDirection;
 use tdashboard_io::journal::writer::{JournalWriter, ParamDistribution};
+use tdashboard_study::TrialState;
 
 /// Fitness returned to the sampler on evaluation failure / cancellation.
 /// Strictly worse than any constraint-violating fitness so the search never
