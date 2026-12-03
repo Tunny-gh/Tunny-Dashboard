@@ -89,24 +89,24 @@ mod tests {
     #[test]
     fn writer_quotes_and_guards_text_fields() {
         let mut w = CsvWriter::new();
-        w.header(["name,with comma", "=SUM(A1)", "plain"]);
+        w.header([
+            "name,with comma",
+            "=SUM(A1)",
+            "plain",
+            "+formula",
+            "-formula",
+        ]);
         w.row([
             CsvField::Text("@cmd"),
-            CsvField::Num(1.5),
+            CsvField::Num(-1.25),
             CsvField::Text("say \"hi\""),
+            CsvField::Int(-3),
+            CsvField::UInt(7),
         ]);
-        let csv = w.finish();
-        let mut lines = csv.lines();
-        assert_eq!(lines.next().unwrap(), "\"name,with comma\",'=SUM(A1),plain");
-        assert_eq!(lines.next().unwrap(), "'@cmd,1.5,\"say \"\"hi\"\"\"");
-    }
-
-    #[test]
-    fn writer_numeric_fields_not_formula_guarded() {
-        let mut w = CsvWriter::new();
-        w.row([CsvField::Num(-1.25), CsvField::Int(-3), CsvField::UInt(7)]);
-        // A negative number is numeric, so no ' prefix is added.
-        assert_eq!(w.finish(), "-1.25,-3,7\n");
+        assert_eq!(
+            w.finish(),
+            "\"name,with comma\",'=SUM(A1),plain,'+formula,'-formula\n'@cmd,-1.25,\"say \"\"hi\"\"\",-3,7\n"
+        );
     }
 
     #[test]
@@ -119,15 +119,5 @@ mod tests {
             CsvField::Num(2.0),
         ]);
         assert_eq!(w.finish(), ",,,2\n");
-    }
-
-    #[test]
-    fn writer_guards_all_dangerous_leading_chars() {
-        for ch in ["=", "+", "-", "@"] {
-            let mut w = CsvWriter::new();
-            let field = format!("{ch}x");
-            w.row([CsvField::Text(&field)]);
-            assert_eq!(w.finish(), format!("'{ch}x\n"));
-        }
     }
 }

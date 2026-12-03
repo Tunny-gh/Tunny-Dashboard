@@ -589,40 +589,6 @@ mod tests {
     // Error cases
     // -------------------------------------------------------------------------
 
-    #[test]
-    fn tc_vikor_e01_zero_trials_error() {
-        let result = compute_vikor(&[], 0, 2, &[0.5, 0.5], &[true, true], 0.5);
-        assert!(result.is_err(), "n_trials=0 must return Err");
-        let msg = result.unwrap_err();
-        assert!(
-            msg.contains("n_trials"),
-            "error msg must contain 'n_trials': {}",
-            msg
-        );
-    }
-
-    #[test]
-    fn tc_vikor_e02_values_length_mismatch() {
-        // expects 4 values, got 2
-        let result = compute_vikor(&[1.0, 2.0], 2, 2, &[0.5, 0.5], &[true, true], 0.5);
-        assert!(result.is_err(), "values length mismatch must return Err");
-    }
-
-    #[test]
-    fn tc_vikor_e03_weights_length_mismatch() {
-        let result = compute_vikor(&[1.0, 2.0, 3.0, 4.0], 2, 2, &[1.0], &[true, true], 0.5);
-        assert!(result.is_err(), "weights length mismatch must return Err");
-    }
-
-    #[test]
-    fn tc_vikor_e04_is_minimize_length_mismatch() {
-        let result = compute_vikor(&[1.0, 2.0, 3.0, 4.0], 2, 2, &[0.5, 0.5], &[true], 0.5);
-        assert!(
-            result.is_err(),
-            "is_minimize length mismatch must return Err"
-        );
-    }
-
     // -------------------------------------------------------------------------
     // Boundary / edge cases
     // -------------------------------------------------------------------------

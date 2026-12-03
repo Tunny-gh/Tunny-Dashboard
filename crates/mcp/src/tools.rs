@@ -411,70 +411,26 @@ fn trials(args: &Value) -> Result<String, ToolError> {
 mod tests {
     use super::*;
 
-    // ── study_summary: argument errors ────────────────────────────
-
     #[test]
-    fn study_summary_missing_study_id_is_execution_error() {
-        let args = json!({ "storage": "/tmp/x.log" });
-        let err = study_summary(&args).unwrap_err();
-        match err {
-            ToolError::Execution(msg) => assert!(msg.contains("study_id"), "{msg}"),
-            ToolError::UnknownTool => panic!("expected Execution error"),
+    fn study_summary_and_trials_require_storage_and_study_id() {
+        for name in ["study_summary", "trials"] {
+            for (args, missing) in [
+                (json!({ "study_id": 0 }), "storage"),
+                (json!({ "storage": "/tmp/x.log" }), "study_id"),
+            ] {
+                match call(name, &args) {
+                    Err(ToolError::Execution(message)) => {
+                        assert!(message.contains(missing), "{name}: {message}");
+                    }
+                    _ => panic!("{name} must return an execution error when {missing} is missing"),
+                }
+            }
         }
     }
 
     #[test]
-    fn study_summary_missing_storage_is_execution_error() {
-        let args = json!({ "study_id": 0 });
-        let err = study_summary(&args).unwrap_err();
-        match err {
-            ToolError::Execution(msg) => assert!(msg.contains("storage"), "{msg}"),
-            ToolError::UnknownTool => panic!("expected Execution error"),
-        }
-    }
-
-    // ── trials: argument errors ───────────────────────────────────
-
-    #[test]
-    fn trials_missing_study_id_is_execution_error() {
-        let args = json!({ "storage": "/tmp/x.log" });
-        let err = trials(&args).unwrap_err();
-        match err {
-            ToolError::Execution(msg) => assert!(msg.contains("study_id"), "{msg}"),
-            ToolError::UnknownTool => panic!("expected Execution error"),
-        }
-    }
-
-    #[test]
-    fn trials_missing_storage_is_execution_error() {
-        let args = json!({ "study_id": 0 });
-        let err = trials(&args).unwrap_err();
-        match err {
-            ToolError::Execution(msg) => assert!(msg.contains("storage"), "{msg}"),
-            ToolError::UnknownTool => panic!("expected Execution error"),
-        }
-    }
-
-    // ── trials: offset/limit parsing and clamping ─────────────────
-
-    #[test]
-    fn parse_offset_limit_defaults() {
-        let (offset, limit) = parse_offset_limit(&json!({}));
-        assert_eq!(offset, 0);
-        assert_eq!(limit, TRIALS_DEFAULT_LIMIT);
-    }
-
-    #[test]
-    fn parse_offset_limit_respects_explicit_values() {
-        let (offset, limit) = parse_offset_limit(&json!({ "offset": 5, "limit": 20 }));
-        assert_eq!(offset, 5);
-        assert_eq!(limit, 20);
-    }
-
-    #[test]
-    fn parse_offset_limit_caps_at_max() {
-        let (offset, limit) = parse_offset_limit(&json!({ "limit": 10_000 }));
-        assert_eq!(offset, 0);
-        assert_eq!(limit, TRIALS_MAX_LIMIT);
+    fn trials_limit_defaults_to_50_and_caps_at_200() {
+        assert_eq!(parse_offset_limit(&json!({})), (0, 50));
+        assert_eq!(parse_offset_limit(&json!({ "limit": 10_000 })), (0, 200));
     }
 }

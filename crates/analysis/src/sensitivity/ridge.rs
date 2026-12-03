@@ -455,6 +455,11 @@ mod tests {
         );
         // First coefficient should dominate (x1 has larger scale contribution)
         assert!(result.beta[0] > 0.0, "β[0] should be positive");
+        assert!(
+            result.beta[0].abs() > result.beta[1].abs(),
+            "x1 should contribute more than x2: {:?}",
+            result.beta
+        );
     }
 
     #[test]

@@ -107,18 +107,21 @@ mod tests {
         );
 
         let source = IdentityAllocator::new().unwrap().source().unwrap();
-        let deleted = StudyKey {
+        for stored_id in [0, 99] {
+            let key = StudyKey { source, stored_id };
+            assert!(
+                snapshot.read(key, false, |_| Ok(())).is_err(),
+                "Study {stored_id}"
+            );
+            assert!(study::read_full(bytes, key).is_err(), "Study {stored_id}");
+        }
+        let unknown = StudyKey {
             source,
-            stored_id: 0,
+            stored_id: 99,
         };
-        assert!(snapshot.read(deleted, false, |_| Ok(())).is_err());
-        assert!(study::read_full(
-            bytes,
-            StudyKey {
-                source,
-                stored_id: 0
-            }
-        )
+        assert!(study::read_batches_with_final(bytes, unknown, 1, |_, _| {
+            panic!("Published a batch for an unknown Study")
+        })
         .is_err());
         for (meta, expected_value) in studies.iter().zip([20.0, 30.0, 40.0]) {
             let key = StudyKey {

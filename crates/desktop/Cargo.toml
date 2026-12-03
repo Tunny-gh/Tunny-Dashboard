@@ -9,6 +9,8 @@ path = "src/lib.rs"
 [[bin]]
 name = "TunnyDashboard"
 path = "src/main.rs"
+# The library target already runs the shared modules' unit tests.
+test = false
 
 [dependencies]
 tdashboard-optimization-runner = { path = "../optimization-runner" }

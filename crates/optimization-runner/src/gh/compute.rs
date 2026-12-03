@@ -499,73 +499,6 @@ mod tests {
         assert_eq!(parse_data_number(&json!("abc")), None);
     }
 
-    /// Spins up a minimal HTTP server to verify the request/response round trip of `evaluate`.
-    #[test]
-    fn evaluate_round_trip_against_fake_server() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-
-        let server = std::thread::spawn(move || -> String {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream);
-            let mut content_length = 0usize;
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                let line = line.trim();
-                if line.is_empty() {
-                    break;
-                }
-                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    content_length = v.trim().parse().unwrap();
-                }
-            }
-            let mut body = vec![0u8; content_length];
-            reader.read_exact(&mut body).unwrap();
-            let body = String::from_utf8(body).unwrap();
-
-            let reply = r#"{"values": [{"ParamName": "RH_OUT:weight", "InnerTree": {"{0}": [{"type": "System.Double", "data": "42.5"}]}}, {"ParamName": "RH_OUT:constraint:penalty", "InnerTree": {"{0}": [{"type": "System.Double", "data": "-0.25"}]}}, {"ParamName": "RH_OUT:attr:note", "InnerTree": {"{0}": [{"type": "System.String", "data": "\"ok\""}]}}]}"#;
-            let mut stream = reader.into_inner();
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                reply.len(),
-                reply
-            )
-            .unwrap();
-            body
-        });
-
-        let def = ComputeDefinition {
-            ghx: "<Archive/>".to_string(),
-            input_params: vec!["RH_IN:span".to_string()],
-            input_value_counts: vec![1],
-            output_params: vec!["RH_OUT:weight".to_string()],
-            constraint_params: vec!["RH_OUT:constraint:penalty".to_string()],
-            attr_params: vec!["RH_OUT:attr:note".to_string()],
-        };
-        let cfg = ComputeConfig {
-            server_url: format!("http://127.0.0.1:{port}"),
-            timeout_secs: 10,
-            ..Default::default()
-        };
-        let evaluator = ComputeEvaluator::new(&cfg, &def);
-        let result = evaluator.evaluate(&[5.5]).unwrap();
-        assert_eq!(result.objectives, vec![42.5]);
-        assert_eq!(result.constraints, vec![-0.25]);
-        assert_eq!(
-            result.attributes,
-            vec![Some(GhAttrValue::Text("ok".to_string()))]
-        );
-
-        // Verify the contents of the request the server received
-        let request_body = server.join().unwrap();
-        let req: Value = serde_json::from_str(&request_body).unwrap();
-        assert_eq!(req["values"][0]["ParamName"], "RH_IN:span");
-        assert_eq!(req["values"][0]["InnerTree"]["0"][0]["data"], "5.5");
-        assert!(req["algo"].as_str().unwrap().len() > 4);
-    }
-
     #[test]
     fn semaphore_limits_concurrency() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -594,14 +527,35 @@ mod tests {
     #[test]
     fn mocked_compute_run_records_success_and_http_failure() {
         use crate::gh::{extract_problem, prepare_gh_run, run_prepared, GhRunConfig, GhSampler};
+        use std::io::ErrorKind;
+        use std::time::Instant;
         use tdashboard_analysis::surrogate_opt::FitProgress;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            for failure in [false, true] {
-                let (stream, _) = listener.accept().unwrap();
+            let mut input_spans = Vec::new();
+            for (request, failure) in [false, true].into_iter().enumerate() {
+                let deadline = Instant::now() + Duration::from_secs(15);
+                let stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                            assert!(
+                                Instant::now() < deadline,
+                                "missing Compute request {request}"
+                            );
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(e) => panic!("failed to accept Compute request {request}: {e}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
                 stream
-                    .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                stream
+                    .set_write_timeout(Some(Duration::from_secs(10)))
                     .unwrap();
                 let mut reader = BufReader::new(stream);
                 let mut length = 0;
@@ -619,7 +573,15 @@ mod tests {
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
                 let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["algo"], "PEFyY2hpdmUvPg==");
                 assert_eq!(body["values"][0]["ParamName"], "RH_IN:span");
+                input_spans.push(
+                    body["values"][0]["InnerTree"]["0"][0]["data"]
+                        .as_str()
+                        .unwrap()
+                        .parse::<f64>()
+                        .unwrap(),
+                );
                 let status = if failure {
                     "500 Internal Server Error"
                 } else {
@@ -628,27 +590,27 @@ mod tests {
                 let reply = if failure {
                     "compute failed"
                 } else {
-                    r#"{"values":[{"ParamName":"RH_OUT:weight","InnerTree":{"{0}":[{"type":"System.Double","data":"-42.5"}]}},{"ParamName":"RH_OUT:constraint:g","InnerTree":{"{0}":[{"type":"System.Double","data":"2.0"}]}}]}"#
+                    r#"{"values":[{"ParamName":"RH_OUT:weight","InnerTree":{"{0}":[{"type":"System.Double","data":"-42.5"}]}},{"ParamName":"RH_OUT:constraint:g","InnerTree":{"{0}":[{"type":"System.Double","data":"2.0"}]}},{"ParamName":"RH_OUT:attr:area","InnerTree":{"{0}":[{"type":"System.String","data":"\"ok\""}]}}]}"#
                 };
                 write!(
                     reader.get_mut(),
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
                     reply.len()
                 )
                 .unwrap();
             }
+            input_spans[0]
         });
         let mut problem = extract_problem(&crate::gh::fixtures::sample_ghx()).unwrap();
         problem.variables.truncate(1);
         problem.objectives.truncate(1);
-        problem.attributes.clear();
         let def = ComputeDefinition {
             ghx: "<Archive/>".into(),
             input_params: vec!["RH_IN:span".into()],
             input_value_counts: vec![1],
             output_params: vec!["RH_OUT:weight".into()],
             constraint_params: vec!["RH_OUT:constraint:g".into()],
-            attr_params: vec![],
+            attr_params: vec!["RH_OUT:attr:area".into()],
         };
         let evaluator = ComputeEvaluator::new(
             &ComputeConfig {
@@ -668,14 +630,21 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("run.log");
         let prep = prepare_gh_run(&path, &problem, &config).unwrap();
-        let summary =
-            run_prepared(&prep, &problem, &evaluator, &config, &FitProgress::new()).unwrap();
-        server.join().unwrap();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let summary = pool
+            .install(|| run_prepared(&prep, &problem, &evaluator, &config, &FitProgress::new()))
+            .unwrap();
+        let completed_span = server.join().unwrap();
         assert_eq!((summary.completed, summary.failed), (1, 1));
         let (_, df, extras) =
             crate::test_support::parse_single_study(&std::fs::read(path).unwrap(), 0).unwrap();
         assert_eq!(df.get_numeric_column("weight").unwrap(), &[-42.5]);
+        assert_eq!(df.get_numeric_column("span").unwrap(), &[completed_span]);
         assert_eq!(df.get_numeric_column("c1").unwrap(), &[2.0]);
+        assert_eq!(df.user_attr_value("area", 0), Some(&json!("ok")));
         assert_eq!(extras.trials.len(), 2);
         assert_eq!(
             extras

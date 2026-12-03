@@ -46,23 +46,6 @@ mod tests {
     use super::{count_created_trials, line_u32_field};
 
     #[test]
-    fn counts_all_op4_across_studies_and_states() {
-        let data = [
-            r#"{"op_code":0,"study_name":"a","directions":[1]}"#,
-            r#"{"op_code":0,"study_name":"b","directions":[1]}"#,
-            r#"{"op_code":4,"study_id":0}"#,
-            r#"{"op_code":6,"trial_id":0,"state":1,"values":[1.0]}"#,
-            r#"{"op_code":4,"study_id":0}"#,
-            r#"{"op_code":6,"trial_id":1,"state":2}"#,
-            r#"{"op_code":4,"study_id":1}"#,
-            r#"{"op_code":4,"study_id":1}"#,
-            r#"{"op_code":6,"trial_id":3,"state":3}"#,
-        ]
-        .join("\n");
-        assert_eq!(count_created_trials(data.as_bytes()), 4);
-    }
-
-    #[test]
     fn counts_zero_for_empty_or_trialless_journal() {
         assert_eq!(count_created_trials(b""), 0);
         assert_eq!(
@@ -72,44 +55,24 @@ mod tests {
     }
 
     #[test]
-    fn extracts_fields_with_varied_positions_and_spacing() {
+    fn extracts_the_exact_key_at_any_position_with_whitespace() {
+        assert_eq!(line_u32_field(r#"{"study_id":2}"#, "study_id"), Some(2));
         assert_eq!(
-            line_u32_field(r#"{"op_code":4,"study_id":2}"#, "op_code"),
-            Some(4)
-        );
-        assert_eq!(
-            line_u32_field(r#"{"op_code":4,"study_id":2}"#, "study_id"),
-            Some(2)
-        );
-        assert_eq!(line_u32_field(r#"{"op_code" : 7}"#, "op_code"), Some(7));
-    }
-
-    #[test]
-    fn rejects_partial_key_match() {
-        assert_eq!(line_u32_field(r#"{"study_idx":9}"#, "study_id"), None);
-        assert_eq!(line_u32_field(r#"{study_id:9}"#, "study_id"), None);
-    }
-
-    #[test]
-    fn skips_lookalike_and_finds_real_key() {
-        assert_eq!(
-            line_u32_field(r#"{"study_idx":9,"study_id":3}"#, "study_id"),
+            line_u32_field(r#"{"study_idx":9,"study_id" : 3}"#, "study_id"),
             Some(3)
         );
     }
 
     #[test]
-    fn rejects_non_numeric_and_missing() {
-        assert_eq!(line_u32_field(r#"{"op_code":"x"}"#, "op_code"), None);
-        assert_eq!(line_u32_field(r#"{"trial_id":1}"#, "op_code"), None);
-        assert_eq!(line_u32_field("", "op_code"), None);
-    }
-
-    #[test]
-    fn rejects_out_of_range_value() {
-        assert_eq!(
-            line_u32_field(r#"{"trial_id":4294967296}"#, "trial_id"),
-            None
-        );
+    fn rejects_missing_and_invalid_integer_fields() {
+        for record in [
+            "",
+            r#"{"study_idx":9}"#,
+            r#"{study_id:9}"#,
+            r#"{"study_id":"x"}"#,
+            r#"{"study_id":4294967296}"#,
+        ] {
+            assert_eq!(line_u32_field(record, "study_id"), None, "{record}");
+        }
     }
 }

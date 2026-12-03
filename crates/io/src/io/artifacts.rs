@@ -389,6 +389,20 @@ mod tests {
     }
 
     #[test]
+    fn csv_artifact_filenames_allow_relative_paths_without_parent_components() {
+        for filename in ["a.png", "sub/dir/a.png", "./a.png"] {
+            assert!(is_safe_relative_filename(filename), "{filename}");
+        }
+        for filename in ["../a.png", "sub/../a.png", "/root/a.png"] {
+            assert!(!is_safe_relative_filename(filename), "{filename}");
+        }
+        #[cfg(windows)]
+        for filename in [r"C:\base\a.png", r"\\server\share\a.png"] {
+            assert!(!is_safe_relative_filename(filename), "{filename}");
+        }
+    }
+
+    #[test]
     fn csv_resolution_rebases_associations_and_rejects_missing_or_escaping_files() {
         let directory = tempfile::tempdir().unwrap();
         let first = directory.path().join("first");
@@ -421,79 +435,42 @@ mod tests {
     }
 
     #[test]
-    fn file_type_from_extension() {
-        assert_eq!(
-            ArtifactFileType::from_path(Path::new("result.png")),
-            ArtifactFileType::Image
-        );
-        assert_eq!(
-            ArtifactFileType::from_path(Path::new("result.JPG")),
-            ArtifactFileType::Image
-        );
-        assert_eq!(
-            ArtifactFileType::from_path(Path::new("data.csv")),
-            ArtifactFileType::Csv
-        );
-        assert_eq!(
-            ArtifactFileType::from_path(Path::new("data.txt")),
-            ArtifactFileType::Other
-        );
-    }
-
-    #[test]
     fn classify_prefers_mime_then_extension() {
-        // Even without an extension (artifact_id as filename), MIME allows classification.
-        assert_eq!(
-            ArtifactFileType::classify("00b40d87-uuid", "image/png"),
-            ArtifactFileType::Image
-        );
-        assert_eq!(
-            ArtifactFileType::classify("result.png", ""),
-            ArtifactFileType::Image
-        );
-        assert_eq!(
-            ArtifactFileType::classify("data.csv", ""),
-            ArtifactFileType::Csv
-        );
-        assert_eq!(
-            ArtifactFileType::classify("blob", ""),
-            ArtifactFileType::Other
-        );
+        use ArtifactFileType::{Csv, Image, Other};
+
+        for (filename, mime, expected) in [
+            ("data.csv", "image/png", Image),
+            ("00b40d87-uuid", "image/png", Image),
+            ("result.png", "", Image),
+            ("result.JPG", "", Image),
+            ("data.csv", "", Csv),
+            ("data.txt", "", Other),
+            ("blob", "", Other),
+        ] {
+            assert_eq!(
+                ArtifactFileType::classify(filename, mime),
+                expected,
+                "{filename} {mime}"
+            );
+        }
     }
 
     #[test]
-    fn test_extract_trial_id_numeric_dir() {
-        assert_eq!(extract_trial_id(Path::new("42")), Some(42));
-    }
-
-    #[test]
-    fn test_extract_trial_id_with_suffix() {
-        assert_eq!(extract_trial_id(Path::new("42_result.png")), Some(42));
-    }
-
-    #[test]
-    fn test_extract_trial_id_no_leading_digit() {
-        assert_eq!(extract_trial_id(Path::new("result_42")), None);
-    }
-
-    #[test]
-    fn test_validate_path_within_base() {
+    fn validate_path_rejects_files_outside_base() {
         let tmp = tempfile::tempdir().unwrap();
-        let file = tmp.path().join("file.png");
+        let base = tmp.path().join("artifacts");
+        std::fs::create_dir(&base).unwrap();
+        let file = base.join("file.png");
         std::fs::write(&file, b"test").unwrap();
-        let result = validate_path(tmp.path(), &file);
-        assert!(result.is_ok());
-    }
-
-    #[test]
-    fn test_validate_path_traversal_blocked() {
-        // NFR-201: reject paths outside base_dir
-        let tmp1 = tempfile::tempdir().unwrap();
-        let tmp2 = tempfile::tempdir().unwrap();
-        let file_in_other = tmp2.path().join("secret.txt");
-        std::fs::write(&file_in_other, b"secret").unwrap();
-        let result = validate_path(tmp1.path(), &file_in_other);
-        assert!(matches!(result, Err(ArtifactsError::PathTraversal)));
+        let outside = tmp.path().join("outside.png");
+        std::fs::write(&outside, b"outside").unwrap();
+        assert!(validate_path(&base, &file).is_ok());
+        for path in [outside, base.join("../outside.png")] {
+            assert!(matches!(
+                validate_path(&base, &path),
+                Err(ArtifactsError::PathTraversal)
+            ));
+        }
     }
 
     // ── Journal metadata parsing ───────────────────────────────────
@@ -509,21 +486,25 @@ mod tests {
             r#"{"op_code":4,"study_id":1,"state":2}"#, // pruned, ID 1
             r#"{"op_code":4,"study_id":0,"state":3}"#, // failed, ID 2
             r#"{"op_code":4,"study_id":1,"state":1,"system_attrs":{"artifacts:inline":"{\"filename\":\"artifact_trial_1_image_0.png\",\"mimetype\":\"image/png\"}"}}"#,
-            r#"{"op_code":9,"trial_id":0,"system_attr":{"artifacts:later":"{\"filename\":\"later.csv\"}"}}"#,
+            r#"{"op_code":6,"trial_id":0,"state":1,"values":[1.0]}"#,
+            r#"{"op_code":9,"trial_id":0,"system_attr":{"artifacts:late-key":"{\"artifact_id\":\"later\",\"filename\":\"later.csv\",\"mimetype\":\"text/csv\"}"}}"#,
             r#"{"op_code":4,"study_id":0,"state":1}"#, // complete, ID 4
             r#"{"op_code":4,"study_id":0,"state":1,"system_attrs":{"artifacts:last":"{\"artifact_id\":\"last\",\"filename\":\"result.png\"}"}}"#,
-        ];
-        std::fs::write(&journal, records.join("\n")).unwrap();
+        ]
+        .join("\n");
+        std::fs::write(&journal, &records).unwrap();
 
         let map = parse_artifact_metadata(&journal);
         assert_eq!(map.len(), 3);
         assert_eq!(map[&0][0].artifact_id, "later");
+        assert_eq!(map[&0][0].filename, "later.csv");
+        assert_eq!(map[&0][0].mimetype, "text/csv");
         assert_eq!(map[&3][0].artifact_id, "inline");
         assert_eq!(map[&3][0].filename, "artifact_trial_1_image_0.png");
         assert_eq!(map[&3][0].mimetype, "image/png");
         assert_eq!(map[&5][0].artifact_id, "last");
         assert_eq!(
-            crate::io::journal::count_created_trials(records.join("\n").as_bytes()),
+            crate::io::journal::count_created_trials(records.as_bytes()),
             6
         );
     }
@@ -538,22 +519,6 @@ mod tests {
         let map = parse_artifact_metadata(&journal);
         assert_eq!(map.len(), 1);
         assert_eq!(map[&0][0].artifact_id, "valid");
-    }
-
-    #[test]
-    fn parse_artifact_metadata_reads_system_attr_op9() {
-        let tmp = tempfile::tempdir().unwrap();
-        let journal = tmp.path().join("study.journal");
-        // op_code 9: set_trial_system_attr. The value is a JSON string.
-        let line = r#"{"op_code":9,"worker_id":"w","trial_id":42,"system_attr":{"artifacts:abc123":"{\"artifact_id\": \"abc123\", \"filename\": \"result.png\", \"mimetype\": \"image/png\"}"}}"#;
-        std::fs::write(&journal, format!("{line}\n")).unwrap();
-
-        let map = parse_artifact_metadata(&journal);
-        let metas = map.get(&42).expect("trial 42 should have metadata");
-        assert_eq!(metas.len(), 1);
-        assert_eq!(metas[0].artifact_id, "abc123");
-        assert_eq!(metas[0].filename, "result.png");
-        assert_eq!(metas[0].mimetype, "image/png");
     }
 
     #[test]
@@ -633,14 +598,14 @@ mod tests {
     fn scan_legacy_layout_groups_by_leading_digits() {
         let tmp = tempfile::TempDir::new().unwrap();
         let base = tmp.path();
-        for (dir_name, file_name) in [("0", "result.png"), ("1", "data.csv")] {
-            let dir = base.join(dir_name);
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join(file_name), b"dummy").unwrap();
-        }
+        std::fs::create_dir(base.join("0")).unwrap();
+        std::fs::write(base.join("0/result.png"), b"image").unwrap();
+        std::fs::write(base.join("1_data.csv"), b"table").unwrap();
+        std::fs::write(base.join("result_42.png"), b"unrelated").unwrap();
+
         let out = scan_legacy_layout(base);
         assert_eq!(out.len(), 2);
-        assert!(out.contains_key(&0));
-        assert!(out.contains_key(&1));
+        assert_eq!(out[&0][0].filename, "result.png");
+        assert_eq!(out[&1][0].filename, "1_data.csv");
     }
 }

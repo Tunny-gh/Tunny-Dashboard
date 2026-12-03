@@ -652,16 +652,6 @@ mod tests {
     }
 
     #[test]
-    fn pdp_1d_lgbm_shape() {
-        let (x, y) = synthetic_data(30);
-        let (grid, values, r_squared) =
-            compute_pdp_1d_lgbm(&x, &y, 0, 5).expect("pdp_1d_lgbm should return Some");
-        assert_eq!(grid.len(), 5);
-        assert_eq!(values.len(), 5);
-        assert!(r_squared.is_finite());
-    }
-
-    #[test]
     fn pdp_1d_lgbm_returns_none_for_invalid_input() {
         let (x, y) = synthetic_data(30);
         assert!(compute_pdp_1d_lgbm(&x, &y, 0, 0).is_none()); // n_grid < 2
@@ -670,17 +660,17 @@ mod tests {
     }
 
     #[test]
-    fn pdp_1d_lgbm_monotone_for_linear_data() {
+    fn pdp_1d_lgbm_reports_grid_and_trend_for_linear_data() {
         let n = 40;
         let x: Vec<Vec<f64>> = (0..n).map(|i| vec![i as f64, 0.0]).collect();
         let y: Vec<f64> = x.iter().map(|r| r[0] * 2.0).collect();
-        let (_, values, _) = compute_pdp_1d_lgbm(&x, &y, 0, 10).unwrap();
-        // PDP should be non-decreasing for linear data
-        for i in 0..values.len() - 1 {
-            assert!(
-                values[i] <= values[i + 1] + 1e-6,
-                "PDP should be non-decreasing"
-            );
-        }
+        let (grid, values, r_squared) = compute_pdp_1d_lgbm(&x, &y, 0, 10).unwrap();
+        assert_eq!(grid.len(), 10);
+        assert_eq!(values.len(), 10);
+        assert!(r_squared.is_finite());
+        assert!(
+            values.windows(2).all(|pair| pair[0] <= pair[1] + 1e-6),
+            "PDP should be non-decreasing"
+        );
     }
 }

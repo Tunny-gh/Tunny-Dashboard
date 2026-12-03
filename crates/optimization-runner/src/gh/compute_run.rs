@@ -129,7 +129,13 @@ mod tests {
         assert!(!path.exists());
         let mut invalid = config();
         invalid.directions.clear();
-        assert!(prepare_compute_run(&path, &sample_ghx(), &problem, &invalid).is_err());
+        let error = prepare_compute_run(&path, &sample_ghx(), &problem, &invalid)
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("does not match the number of objectives"),
+            "{error}"
+        );
         assert!(!path.exists());
         let definition_path = path.with_extension("compute.ghx");
         assert!(std::fs::read_to_string(&definition_path)
@@ -182,7 +188,10 @@ mod tests {
                 &FitProgress::new(),
             )
             .unwrap_err();
-        assert!(error.contains("missing.exe"), "{error}");
+        assert!(
+            error.contains("executable not found") && error.contains("missing.exe"),
+            "{error}"
+        );
         assert_eq!(std::fs::read(path).unwrap(), before);
     }
 }

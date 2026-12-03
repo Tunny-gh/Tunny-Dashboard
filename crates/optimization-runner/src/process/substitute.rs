@@ -120,28 +120,18 @@ pub fn build_json_stdin<'a>(
 mod tests {
     use super::*;
 
-    fn map(pairs: &[(&'static str, f64)]) -> HashMap<&'static str, f64> {
-        pairs.iter().copied().collect()
-    }
-
     #[test]
-    fn render_template_substitutes_and_formats() {
-        let values = map(&[("span", 5.5), ("count", 3.0)]);
+    fn render_template_formats_values_and_preserves_escaped_braces() {
+        let values = HashMap::from([("幅", 5.5), ("count", 3.0)]);
         assert_eq!(
-            render_template("span={span}\ncount={count}", &values).unwrap(),
-            "span=5.5\ncount=3"
+            render_template("幅={{{幅}}}\ncount={count}", &values).unwrap(),
+            "幅={5.5}\ncount=3"
         );
     }
 
     #[test]
-    fn render_template_handles_escaped_braces() {
-        let values = map(&[("幅", 1.0)]);
-        assert_eq!(render_template("幅={{{幅}}}", &values).unwrap(), "幅={1}");
-    }
-
-    #[test]
     fn render_template_rejects_unknown_and_unclosed() {
-        let values = map(&[("x", 1.0)]);
+        let values = HashMap::from([("x", 1.0)]);
         assert!(render_template("{y}", &values)
             .unwrap_err()
             .contains("unknown"));
@@ -152,12 +142,8 @@ mod tests {
 
     #[test]
     fn build_args_expands_per_parameter() {
-        let args = build_args("--{name}={value}", [("a", 1.0), ("b", 2.5)].into_iter()).unwrap();
-        assert_eq!(args, vec!["--a=1", "--b=2.5"]);
-
-        // Whitespace in the template splits into separate argv entries.
-        let args = build_args("--{name} {value}", [("a", 1.0), ("b", 2.0)].into_iter()).unwrap();
-        assert_eq!(args, vec!["--a", "1", "--b", "2"]);
+        let args = build_args("--{name} {value}", [("a", 1.0), ("b", 2.5)].into_iter()).unwrap();
+        assert_eq!(args, ["--a", "1", "--b", "2.5"]);
     }
 
     #[test]

@@ -180,7 +180,6 @@ fn to_core_meta(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn d4_report_worker_uses_one_acquired_input_and_the_finite_front_policy() {
@@ -246,15 +245,19 @@ mod tests {
 
     #[test]
     fn storage_display_masks_rdb_password() {
-        let path = PathBuf::from("postgresql://user:secret@localhost:5432/optuna");
-        let display = storage_display(Some(&path));
-        assert!(
-            !display.contains("secret"),
-            "password must be masked: {display}"
-        );
-        assert!(display.contains("user"));
-        let path = PathBuf::from("/data/study.log");
-        assert_eq!(storage_display(Some(&path)), "/data/study.log");
+        for (path, display) in [
+            (
+                "postgresql+psycopg2://user:secret@localhost:5432/optuna",
+                "postgresql://user:***@localhost:5432/optuna",
+            ),
+            (
+                "mysql://user:secret@localhost:3306/optuna",
+                "mysql://user:***@localhost:3306/optuna",
+            ),
+            ("/data/study.log", "/data/study.log"),
+        ] {
+            assert_eq!(storage_display(Some(Path::new(path))), display);
+        }
         assert_eq!(storage_display(None), "(no storage)");
     }
 

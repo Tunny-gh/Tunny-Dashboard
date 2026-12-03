@@ -5,7 +5,7 @@
 //! Doesn't depend on the network or external files; only reads an Optuna journal file
 //! fixture placed in a temporary directory (deleted on completion).
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -391,28 +391,14 @@ fn categorical_importance_is_explicit_in_mcp_summary_and_report() {
             );
         }
         std::fs::write(&path, lines.join("\n")).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_tunny-mcp"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        for (id, name) in [(1, "study_summary"), (2, "study_report")] {
-            writeln!(stdin, "{}", req(id, "tools/call", json!({"name":name,"arguments":{"storage":path.to_string_lossy(),"study_id":0,"format":"json"}}))).unwrap();
-        }
-        drop(stdin);
-        let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let responses: Vec<Value> = String::from_utf8(output.stdout)
-            .unwrap()
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
+        let requests = [(1, "study_summary"), (2, "study_report")].map(|(id, name)| {
+            req(
+                id,
+                "tools/call",
+                json!({"name":name,"arguments":{"storage":path.to_string_lossy(),"study_id":0,"format":"json"}}),
+            )
+        });
+        let responses = stdio(&requests);
         assert_eq!(responses.len(), 2);
         let payload = |index: usize| -> Value {
             assert_eq!(responses[index]["result"]["isError"], false);
@@ -446,21 +432,12 @@ fn full_session_over_stdio() {
     std::fs::write(&journal_path, journal_fixture()).expect("write journal fixture");
     let storage = journal_path.to_string_lossy().to_string();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_tunny-mcp"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn tunny-mcp");
-
-    let mut stdin = child.stdin.take().expect("child stdin");
-
-    let requests = vec![
+    let requests = [
         req(
             1,
             "initialize",
             serde_json::json!({
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": "2025-06-18",
                 "capabilities": {},
                 "clientInfo": { "name": "it", "version": "0" },
             }),
@@ -498,51 +475,25 @@ fn full_session_over_stdio() {
         ),
     ];
 
-    {
-        let stdin = &mut stdin;
-        for line in &requests {
-            writeln!(stdin, "{line}").expect("write request line");
-        }
-        stdin.flush().expect("flush stdin");
-    }
-    // Closing stdin (EOF) terminates the server's main loop.
-    drop(stdin);
-
-    let stdout = child.stdout.take().expect("child stdout");
-    let reader = BufReader::new(stdout);
-    let response_lines: Vec<String> = reader
-        .lines()
-        .map(|l| l.expect("read stdout line"))
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-
-    let status = child.wait().expect("wait for child");
-    assert!(status.success(), "tunny-mcp exited with {status:?}");
-
+    let responses = stdio(&requests);
     // notifications/initialized gets no response, so 7 messages sent - 1 notification = 6 lines.
     assert_eq!(
-        response_lines.len(),
+        responses.len(),
         6,
-        "unexpected response count: {response_lines:#?}"
+        "unexpected response count: {responses:#?}"
     );
 
-    let responses: Vec<Value> = response_lines
-        .iter()
-        .map(|l| {
-            serde_json::from_str(l).unwrap_or_else(|e| panic!("invalid JSON-RPC line {l:?}: {e}"))
-        })
-        .collect();
-
     // Every response must be valid JSON-RPC with the corresponding id.
-    let expected_ids: Vec<i64> = vec![1, 2, 3, 4, 5, 6];
-    for (resp, expected_id) in responses.iter().zip(expected_ids.iter()) {
+    for (resp, expected_id) in responses.iter().zip(1..=6) {
         assert_eq!(resp["jsonrpc"], "2.0");
-        assert_eq!(resp["id"].as_i64(), Some(*expected_id), "resp={resp:#?}");
+        assert_eq!(resp["id"].as_i64(), Some(expected_id), "resp={resp:#?}");
     }
 
     // ── initialize ──────────────────────────────────────────────
     let init = &responses[0];
     assert_eq!(init["result"]["serverInfo"]["name"], "tunny-mcp");
+    assert_eq!(init["result"]["protocolVersion"], "2024-11-05");
+    assert!(init["result"]["capabilities"]["tools"].is_object());
 
     // ── tools/list ──────────────────────────────────────────────
     let tools_list = &responses[1];
@@ -550,6 +501,14 @@ fn full_session_over_stdio() {
         .as_array()
         .expect("tools array");
     assert_eq!(tools.len(), 4, "tools={tools:#?}");
+    for name in ["list_studies", "study_summary", "study_report", "trials"] {
+        assert!(
+            tools
+                .iter()
+                .any(|tool| tool["name"] == name && tool["inputSchema"]["type"] == "object"),
+            "missing {name} or its input schema in {tools:#?}"
+        );
+    }
 
     // ── tools/call list_studies ─────────────────────────────────
     let list_studies_resp = &responses[2];

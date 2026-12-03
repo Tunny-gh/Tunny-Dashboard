@@ -170,14 +170,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn format_mysql_date_full_precision() {
-        assert_eq!(
-            format_mysql_date(2026, 12, 31, 23, 59, 59, 999_999),
-            "2026-12-31 23:59:59.999999"
-        );
-    }
-
-    #[test]
     fn mysql_value_conversion_basic_types() {
         assert!(matches!(
             mysql_value_to_sql_value(Value::NULL),
@@ -206,10 +198,21 @@ mod tests {
     }
 
     #[test]
-    fn mysql_value_date_is_formatted_as_text() {
-        match mysql_value_to_sql_value(Value::Date(2024, 1, 2, 3, 4, 5, 6)) {
-            SqlValue::Text(s) => assert_eq!(s, "2024-01-02 03:04:05.000006"),
-            _ => panic!("expected Text"),
+    fn mysql_value_date_preserves_microsecond_precision() {
+        for (input, expected) in [
+            (
+                Value::Date(2024, 1, 2, 3, 4, 5, 6),
+                "2024-01-02 03:04:05.000006",
+            ),
+            (
+                Value::Date(2026, 12, 31, 23, 59, 59, 999_999),
+                "2026-12-31 23:59:59.999999",
+            ),
+        ] {
+            match mysql_value_to_sql_value(input) {
+                SqlValue::Text(s) => assert_eq!(s, expected),
+                _ => panic!("expected Text for {expected}"),
+            }
         }
     }
 }

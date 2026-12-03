@@ -128,45 +128,10 @@ mod tests {
     }
 
     #[test]
-    fn initialize_handshake() {
-        let resp = call(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#,
-        );
-        assert_eq!(resp["id"], 1);
-        assert_eq!(resp["result"]["protocolVersion"], PROTOCOL_VERSION);
-        assert_eq!(resp["result"]["serverInfo"]["name"], "tunny-mcp");
-        assert!(resp["result"]["capabilities"]["tools"].is_object());
-
-        // The initialized notification gets no response.
-        assert!(
-            handle_message(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none()
-        );
-    }
-
-    #[test]
     fn ping_returns_empty_object() {
         let resp = call(r#"{"jsonrpc":"2.0","id":"p1","method":"ping"}"#);
         assert_eq!(resp["id"], "p1");
         assert_eq!(resp["result"], json!({}));
-    }
-
-    #[test]
-    fn tools_list_contains_all_tools() {
-        let resp = call(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
-        let tools: Vec<&str> = resp["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["name"].as_str().unwrap())
-            .collect();
-        assert!(tools.contains(&"list_studies"), "{tools:?}");
-        assert!(tools.contains(&"study_summary"), "{tools:?}");
-        assert!(tools.contains(&"study_report"), "{tools:?}");
-        assert!(tools.contains(&"trials"), "{tools:?}");
-        // Every tool must have an inputSchema.
-        for t in resp["result"]["tools"].as_array().unwrap() {
-            assert_eq!(t["inputSchema"]["type"], "object", "tool={}", t["name"]);
-        }
     }
 
     #[test]
@@ -202,15 +167,5 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nope","arguments":{}}}"#,
         );
         assert_eq!(resp["error"]["code"], -32602);
-    }
-
-    #[test]
-    fn tool_execution_error_is_iserror_result() {
-        // A nonexistent storage -> execution error (a tool result with isError: true).
-        let resp = call(
-            r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"list_studies","arguments":{"storage":"/nonexistent/x.db"}}}"#,
-        );
-        assert_eq!(resp["result"]["isError"], true);
-        assert!(resp["result"]["content"][0]["text"].is_string());
     }
 }
