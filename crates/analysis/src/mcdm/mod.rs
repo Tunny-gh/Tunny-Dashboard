@@ -86,15 +86,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rankings_reject_invalid_input_dimensions() {
+        let values: &[f64] = &[1.0, 2.0, 3.0, 4.0];
+        let weights: &[f64] = &[0.5, 0.5];
+        let directions: &[bool] = &[true, true];
+
+        for (values, n_trials, weights, directions, field) in [
+            (&[][..], 0, weights, directions, "n_trials"),
+            (&values[..3], 2, weights, directions, "values"),
+            (values, 2, &weights[..1], directions, "weights"),
+            (values, 2, weights, &directions[..1], "is_minimize"),
+        ] {
+            for (method, error) in [
+                (
+                    "TOPSIS",
+                    topsis::compute_topsis(values, n_trials, 2, weights, directions).err(),
+                ),
+                (
+                    "VIKOR",
+                    vikor::compute_vikor(values, n_trials, 2, weights, directions, 0.5).err(),
+                ),
+                (
+                    "PROMETHEE",
+                    promethee::compute_promethee(values, n_trials, 2, weights, directions).err(),
+                ),
+            ] {
+                let error = error.unwrap_or_else(|| panic!("{method} accepted invalid {field}"));
+                assert!(
+                    error.contains(field),
+                    "{method} reported an unexpected error for invalid {field}: {error}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn normalize_weights_empty() {
         assert!(normalize_weights(&[]).unwrap().is_empty());
     }
 
     #[test]
     fn normalize_weights_equal() {
-        let result = normalize_weights(&[0.5, 0.5]).unwrap();
-        assert!((result[0] - 0.5).abs() < 1e-9);
-        assert!((result[1] - 0.5).abs() < 1e-9);
+        let result = normalize_weights(&[2.0; 3]).unwrap();
+        assert_eq!(result, vec![1.0 / 3.0; 3]);
     }
 
     #[test]
@@ -102,11 +136,6 @@ mod tests {
         let result = normalize_weights(&[1.0, 3.0]).unwrap();
         assert!((result[0] - 0.25).abs() < 1e-9);
         assert!((result[1] - 0.75).abs() < 1e-9);
-    }
-
-    #[test]
-    fn normalize_weights_zero_sum_falls_back_to_uniform() {
-        assert_eq!(normalize_weights(&[0.0, 0.0]).unwrap(), vec![0.5, 0.5]);
     }
 
     #[test]
@@ -126,8 +155,9 @@ mod tests {
     }
 
     #[test]
-    fn normalize_weights_nan_falls_back_to_uniform() {
+    fn normalize_weights_with_nonpositive_or_nonfinite_sum() {
         for weights in [
+            [0.0, 0.0],
             [f64::NAN, 1.0],
             [f64::INFINITY, 1.0],
             [f64::MAX, f64::MAX],

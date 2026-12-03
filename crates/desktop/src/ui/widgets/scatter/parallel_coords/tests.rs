@@ -1011,23 +1011,6 @@ fn multi_axis_brush_applies_and_filter() {
 }
 
 #[test]
-fn brush_filter_excludes_nan_issue_287() {
-    let names = vec!["x".to_string()];
-    let brushes = std::collections::HashMap::from([("x".to_string(), Some((0.2, 0.8)))]);
-    let values = [0.0, f64::NAN, 10.0];
-    assert_eq!(
-        filter_trials_by_brushes(
-            &[10, 20, 30],
-            &brushes,
-            &[Some(&values)],
-            &[(0.0, 10.0)],
-            &names,
-        ),
-        Vec::<u32>::new()
-    );
-}
-
-#[test]
 fn active_brush_requires_finite_source_even_with_degenerate_range() {
     let names = vec!["x".to_string()];
     let values = [0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 10.0];

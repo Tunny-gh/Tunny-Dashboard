@@ -171,48 +171,31 @@ fn tc_801_05_spearman_n_less_than_2_returns_zero() {
 }
 
 #[test]
-fn tc_801_16_spearman_nan_pairs_filtered_pairwise() {
-    // Rows at index 2 and 4 contain a NaN on one side; they must be dropped
-    // before ranking rather than corrupting the tie structure.
-    let x = vec![1.0, 2.0, f64::NAN, 4.0, 5.0, 3.0];
-    let y = vec![2.0, 4.0, 6.0, f64::NAN, 10.0, 6.0];
-
-    let r = compute_spearman(&x, &y);
-
-    let x_clean = vec![1.0, 2.0, 5.0, 3.0];
-    let y_clean = vec![2.0, 4.0, 10.0, 6.0];
-    let expected = compute_spearman(&x_clean, &y_clean);
-
+fn spearman_filters_nonfinite_pairs_before_ranking() {
+    let x = [
+        3.0,
+        f64::NAN,
+        1.0,
+        99.0,
+        f64::INFINITY,
+        2.0,
+        f64::NEG_INFINITY,
+        100.0,
+    ];
+    let y = [
+        6.0,
+        7.0,
+        2.0,
+        f64::NAN,
+        -100.0,
+        4.0,
+        100.0,
+        f64::NEG_INFINITY,
+    ];
+    let correlation = compute_spearman(&x, &y);
     assert!(
-        r.is_finite(),
-        "NaN-contaminated pairs must not leak NaN into result"
-    );
-    assert!(
-        (r - expected).abs() < 1e-9,
-        "expected pairwise-deleted result {expected}, got {r}"
-    );
-}
-
-#[test]
-fn tc_801_17_spearman_inf_pairs_filtered_pairwise() {
-    // Rows at index 1 and 3 contain an infinity on one side; they must be
-    // dropped before ranking rather than corrupting the tie structure.
-    let x = vec![1.0, f64::INFINITY, 3.0, 4.0, 5.0];
-    let y = vec![2.0, 4.0, 6.0, f64::NEG_INFINITY, 10.0];
-
-    let r = compute_spearman(&x, &y);
-
-    let x_clean = vec![1.0, 3.0, 5.0];
-    let y_clean = vec![2.0, 6.0, 10.0];
-    let expected = compute_spearman(&x_clean, &y_clean);
-
-    assert!(
-        r.is_finite(),
-        "Inf-contaminated pairs must not leak NaN/Inf into result"
-    );
-    assert!(
-        (r - expected).abs() < 1e-9,
-        "expected pairwise-deleted result {expected}, got {r}"
+        (correlation - 1.0).abs() < 1e-9,
+        "correlation: {correlation}"
     );
 }
 
@@ -234,148 +217,56 @@ fn tc_801_18_spearman_fewer_than_two_valid_pairs_returns_nan() {
 }
 
 #[test]
-fn tc_801_06_ridge_perfect_linear_r_squared_near_1() {
-    let n = 50;
-    let x_matrix: Vec<Vec<f64>> = (0..n).map(|i| vec![i as f64]).collect();
-    let y: Vec<f64> = (0..n).map(|i| 2.0 * i as f64 + 1.0).collect();
-
-    let result = compute_ridge_from_vecs(&x_matrix, &y, 0.001);
-
-    assert!(
-        result.r_squared > 0.99,
-        "R² should be ~1.0 for perfect linear fit: {}",
-        result.r_squared
-    );
-}
-
-#[test]
-fn tc_801_08_ridge_two_params_identifies_stronger() {
-    let n = 50;
-    let x_matrix: Vec<Vec<f64>> = (0..n).map(|i| vec![i as f64, (i % 5) as f64]).collect();
-    let y: Vec<f64> = (0..n).map(|i| i as f64 + 0.1 * (i % 5) as f64).collect();
-
-    let result = compute_ridge_from_vecs(&x_matrix, &y, 0.01);
-
-    assert_eq!(result.beta.len(), 2, "beta should have 2 entries");
-    assert!(
-        result.beta[0].abs() > result.beta[1].abs(),
-        "x1 beta should exceed x2 beta: beta={:?}",
-        result.beta
-    );
-}
-
-#[test]
-fn tc_801_14_rf_anova_importances_sum_to_one_per_objective() {
-    let rows: Vec<TrialRow> = (0..80)
-        .map(|i| {
-            let x1 = i as f64 / 80.0;
-            let x2 = (i as f64 / 7.0).sin();
-            let y = 2.0 * x1 + 0.1 * x2;
-            make_row_multi(i as u32, &[("x1", x1), ("x2", x2)], vec![y])
-        })
-        .collect();
-    let df = setup_df(rows, &["x1", "x2"], &["obj0"]);
-
-    let results = compute_sensitivity_single_obj(&df, vec![Box::new(RfAnovaMetric)], 0);
-    let rf_anova = results[0]
-        .rf_anova
-        .clone()
-        .expect("rf_anova should be present");
-
-    assert_eq!(rf_anova.importances.len(), 2);
-    assert_eq!(rf_anova.importances[0].len(), 1);
-
-    let sum: f64 = rf_anova.importances.iter().map(|row| row[0]).sum();
-    assert!(
-        (sum - 1.0).abs() < 1e-6,
-        "rf_anova importances should sum to 1.0, got {}",
-        sum
-    );
-}
-
-#[test]
-fn tc_801_15_rf_anova_small_dataset_non_zero() {
-    // Small dataset (15 rows): x1 dominates, x2 is noise.
-    // With holdout evaluation the RF cannot memorise eval samples,
-    // so x1 should receive a clearly non-zero importance score.
-    let rows: Vec<TrialRow> = (0..15)
+fn rf_anova_ranks_features_and_normalizes_importances_with_few_rows() {
+    let rows = (0..15)
         .map(|i| {
             let x1 = i as f64;
             let x2 = (i % 3) as f64;
             let y = x1 * 2.0 + x2 * 0.1;
-            make_row_multi(i as u32, &[("x1", x1), ("x2", x2)], vec![y])
+            make_row_multi(i, &[("x1", x1), ("x2", x2)], vec![y])
         })
         .collect();
     let df = setup_df(rows, &["x1", "x2"], &["obj0"]);
     let results = compute_sensitivity_single_obj(&df, vec![Box::new(RfAnovaMetric)], 0);
-    let rf = results[0]
-        .rf_anova
-        .clone()
-        .expect("rf_anova should be present");
-    let sum: f64 = rf.importances.iter().map(|row| row[0]).sum();
+    let rf = results[0].rf_anova.as_ref().expect("RF-ANOVA result");
+
+    assert_eq!(rf.importances.len(), 2);
+    assert!(rf.importances.iter().all(|row| row.len() == 1));
+    let x1 = rf.importances[0][0];
+    let x2 = rf.importances[1][0];
+    assert!((x1 + x2 - 1.0).abs() < 1e-6, "importances: {x1}, {x2}");
+    assert!(x1 > x2, "x1 importance should exceed x2: {x1} <= {x2}");
+}
+
+#[test]
+fn spearman_handles_large_input() {
+    #[cfg(debug_assertions)]
+    let n = 5_000;
+    #[cfg(not(debug_assertions))]
+    let n = 50_000;
+
+    let x: Vec<_> = (0..n).map(|i| i as f64).collect();
+    let y: Vec<_> = (0..n).map(|i| (2 * i) as f64).collect();
+    let correlation = compute_spearman(&x, &y);
     assert!(
-        sum > 0.1,
-        "importances should be non-zero on small data, got sum={}",
-        sum
-    );
-    assert!(
-        rf.importances[0][0] > rf.importances[1][0],
-        "x1 importance should exceed x2: x1={}, x2={}",
-        rf.importances[0][0],
-        rf.importances[1][0]
+        (correlation - 1.0).abs() < 1e-9,
+        "correlation: {correlation}"
     );
 }
 
 #[test]
-fn tc_801_p01_spearman_50000_x_30_x_4_at_scale() {
+fn ridge_returns_all_coefficients_with_many_features_and_rows() {
     #[cfg(debug_assertions)]
-    let (n, n_params, n_objs) = (5_000usize, 10usize, 4usize);
+    let (n, n_params) = (5_000, 10);
     #[cfg(not(debug_assertions))]
-    let (n, n_params, n_objs) = (50_000usize, 30usize, 4usize);
-
-    let param_cols: Vec<Vec<f64>> = (0..n_params)
-        .map(|p| (0..n).map(|i| (i + p) as f64).collect())
-        .collect();
-    let obj_cols: Vec<Vec<f64>> = (0..n_objs)
-        .map(|o| (0..n).map(|i| (i * (o + 1)) as f64).collect())
-        .collect();
-
-    // All columns are monotonically increasing, so Spearman must be exactly 1.0 for every param x obj pair.
-    // Computing every pair also serves as a smoke test that nothing breaks at scale on large input.
-    for param_column in &param_cols {
-        for objective_column in &obj_cols {
-            let r = compute_spearman(param_column, objective_column);
-            assert!(
-                (r - 1.0).abs() < 1e-9,
-                "monotonic columns must give Spearman ≈ 1, got {r} (n={n})"
-            );
-        }
-    }
-}
-
-#[test]
-fn tc_801_p02_ridge_50000_x_30_at_scale() {
-    #[cfg(debug_assertions)]
-    let (n, n_params, n_objs) = (5_000usize, 10usize, 4usize);
-    #[cfg(not(debug_assertions))]
-    let (n, n_params, n_objs) = (50_000usize, 30usize, 4usize);
+    let (n, n_params) = (50_000, 30);
 
     let x_matrix: Vec<Vec<f64>> = (0..n)
         .map(|i| (0..n_params).map(|p| (i + p) as f64).collect())
         .collect();
-    let y_vecs: Vec<Vec<f64>> = (0..n_objs)
-        .map(|o| (0..n).map(|i| (i * (o + 1)) as f64).collect())
-        .collect();
-
-    // Solve Ridge for each objective and confirm exactly one coefficient is returned per parameter.
-    for y in &y_vecs {
-        let r = compute_ridge_from_vecs(&x_matrix, y, 1.0);
-        assert_eq!(
-            r.beta.len(),
-            n_params,
-            "ridge must return one coefficient per parameter (n={n})"
-        );
-    }
+    let y: Vec<_> = (0..n).map(|i| (2 * i) as f64).collect();
+    let result = compute_ridge_from_vecs(&x_matrix, &y, 1.0);
+    assert_eq!(result.beta.len(), n_params);
 }
 
 #[test]

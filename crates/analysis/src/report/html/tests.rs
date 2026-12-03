@@ -4,10 +4,8 @@ use super::render_html;
 use crate::data::dataframe::{DataFrame, TrialRow};
 use crate::data::extras::{StudyExtras, TrialExtra, TrialState};
 use crate::projection::{OptimizationDirection, StudyMeta};
-use crate::report::model::{FindingKind, Outcome};
-use crate::report::{
-    build_study_report, render_markdown, ReportLang, ReportOptions, ReportSource, StudyReport,
-};
+use crate::report::model::{ConvergenceStatus, FindingKind, Outcome};
+use crate::report::{build_study_report, render_markdown, ReportLang, ReportOptions, ReportSource};
 
 fn source() -> ReportSource {
     ReportSource {
@@ -618,18 +616,7 @@ fn feasible_only_front_has_no_infeasible_mark_or_note() {
 }
 
 #[test]
-fn markdown_generated_at_includes_iso_utc() {
-    let report = build_study_report(&meta_single(), &df_single(), None, &source(), &opts());
-    let md = render_markdown(&report, ReportLang::En);
-    // Includes ISO UTC alongside the unix seconds (deterministic conversion).
-    assert!(
-        md.contains("Generated at: 2023-11-14T22:13:20Z (unix 1700000000)"),
-        "ISO UTC + unix 併記"
-    );
-}
-
-#[test]
-fn zero_trials_does_not_panic() {
+fn builds_and_renders_empty_study_report() {
     let meta = meta_single();
     let df = DataFrame::from_trials(
         &[],
@@ -639,10 +626,22 @@ fn zero_trials_does_not_panic() {
         &[],
         0,
     );
-    let report: StudyReport = build_study_report(&meta, &df, None, &source(), &opts());
+    let report = build_study_report(&meta, &df, None, &source(), &opts());
+    assert_eq!(report.overview.complete_trials, 0);
+    assert_eq!(report.convergence.status, ConvergenceStatus::Insufficient);
+    assert!(report.convergence.series.is_empty());
+    let Outcome::SingleObj { best_trial, top_n } = &report.outcome else {
+        panic!("expected single-objective outcome");
+    };
+    assert!(best_trial.is_none());
+    assert!(top_n.is_empty());
+    assert!(report.importance.is_none());
+
     let en = render_html(&report, ReportLang::En);
     let ja = render_html(&report, ReportLang::Ja);
     assert_self_contained(&en);
     assert!(en.contains("id=\"key-findings\""));
     assert!(ja.contains("<html lang=\"ja\">"));
+    assert!(render_markdown(&report, ReportLang::En).contains("## Key Findings"));
+    assert!(render_markdown(&report, ReportLang::Ja).contains("## まとめ"));
 }

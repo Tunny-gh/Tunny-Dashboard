@@ -389,44 +389,6 @@ mod tests {
     // Error cases
     // -------------------------------------------------------------------------
 
-    #[test]
-    fn tc_1615_06_zero_trials_error() {
-        // n_trials=0 should be an error.
-
-        let result = compute_topsis(&[], 0, 2, &[0.5, 0.5], &[true, true]);
-        assert!(result.is_err(), "n_trials=0 はエラーになるはず");
-        let msg = result.unwrap_err();
-        assert!(
-            msg.contains("n_trials") || msg.contains("trial"),
-            "エラーメッセージに n_trials が含まれるはず: {}",
-            msg
-        );
-    }
-
-    #[test]
-    fn tc_1615_07_values_length_mismatch_error() {
-        // Error when the length of values does not match n_trials * n_objectives.
-
-        let result = compute_topsis(&[1.0, 2.0, 3.0], 2, 2, &[0.5, 0.5], &[true, true]);
-        assert!(result.is_err(), "values 長不一致はエラーになるはず");
-    }
-
-    #[test]
-    fn tc_1615_08_weights_length_mismatch_error() {
-        // Error when the length of weights does not match n_objectives.
-
-        let result = compute_topsis(&[1.0, 2.0, 3.0, 4.0], 2, 2, &[1.0], &[true, true]);
-        assert!(result.is_err(), "weights 長不一致はエラーになるはず");
-    }
-
-    #[test]
-    fn tc_1615_09_is_minimize_length_mismatch_error() {
-        // Error when the length of is_minimize does not match n_objectives.
-
-        let result = compute_topsis(&[1.0, 2.0, 3.0, 4.0], 2, 2, &[0.5, 0.5], &[true]);
-        assert!(result.is_err(), "is_minimize 長不一致はエラーになるはず");
-    }
-
     // -------------------------------------------------------------------------
     // Boundary values / edge cases
     // -------------------------------------------------------------------------

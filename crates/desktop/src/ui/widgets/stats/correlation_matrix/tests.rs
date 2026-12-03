@@ -139,44 +139,37 @@ fn displayed_revisions_schema_sources_and_reload_refresh_the_painted_matrix() {
     render(&mut widgets.correlation_matrix, &first.clone(), &["x", "y"]);
     assert_eq!(widgets.correlation_matrix.computations, 1);
 
-    let revised = replace(&mut manager, ticket, "y", [2.0, 1.0, 0.0]);
-    assert_eq!(first.row_count(), revised.row_count());
-    widgets.invalidate_analysis_input();
-    let text = render(&mut widgets.correlation_matrix, &revised, &["x", "y"]);
+    let mut other = self::manager();
+    let other_ticket = other.begin(LoadKind::Initial).unwrap();
+    let replacement = replace(&mut other, other_ticket, "y", [2.0, 1.0, 0.0]);
+    let text = render(&mut widgets.correlation_matrix, &replacement, &["x", "y"]);
     assert_matrix(&widgets.correlation_matrix, &text, &["x", "y"], -1.0);
-    assert_eq!(widgets.correlation_matrix.computations, 2);
-
-    let renamed = replace(&mut manager, ticket, "renamed", [0.0, 1.0, 2.0]);
-    widgets.invalidate_analysis_input();
-    let text = render(&mut widgets.correlation_matrix, &renamed, &["x", "renamed"]);
-    assert_matrix(&widgets.correlation_matrix, &text, &["x", "renamed"], 1.0);
-    assert!(!text.contains(&"y".into()));
+    let text = render(&mut widgets.correlation_matrix, &first, &["x", "y"]);
+    assert_matrix(&widgets.correlation_matrix, &text, &["x", "y"], 1.0);
     assert_eq!(widgets.correlation_matrix.computations, 3);
 
     let reload = manager.begin(LoadKind::Reload).unwrap();
-    // A requested reload must not relabel or invalidate the still-displayed input.
-    render(&mut widgets.correlation_matrix, &renamed, &["x", "renamed"]);
+    // Starting a reload leaves the displayed data usable until the new load arrives.
+    render(&mut widgets.correlation_matrix, &first, &["x", "y"]);
     assert_eq!(widgets.correlation_matrix.computations, 3);
-    let reloaded = replace(&mut manager, reload, "renamed", [2.0, 1.0, 0.0]);
-    let text = render(
-        &mut widgets.correlation_matrix,
-        &reloaded,
-        &["x", "renamed"],
-    );
-    assert_matrix(&widgets.correlation_matrix, &text, &["x", "renamed"], -1.0);
+    let reloaded = replace(&mut manager, reload, "y", [2.0, 1.0, 0.0]);
+    let text = render(&mut widgets.correlation_matrix, &reloaded, &["x", "y"]);
+    assert_matrix(&widgets.correlation_matrix, &text, &["x", "y"], -1.0);
     assert_eq!(widgets.correlation_matrix.computations, 4);
 
-    let mut other = self::manager();
-    let ticket = other.begin(LoadKind::Initial).unwrap();
-    let replacement = replace(&mut other, ticket, "renamed", [0.0, 1.0, 2.0]);
+    let revised = replace(&mut manager, reload, "y", [0.0, 1.0, 2.0]);
+    assert_eq!(first.row_count(), revised.row_count());
     widgets.invalidate_analysis_input();
-    let text = render(
-        &mut widgets.correlation_matrix,
-        &replacement,
-        &["x", "renamed"],
-    );
-    assert_matrix(&widgets.correlation_matrix, &text, &["x", "renamed"], 1.0);
+    let text = render(&mut widgets.correlation_matrix, &revised, &["x", "y"]);
+    assert_matrix(&widgets.correlation_matrix, &text, &["x", "y"], 1.0);
     assert_eq!(widgets.correlation_matrix.computations, 5);
+
+    let renamed = replace(&mut manager, reload, "renamed", [2.0, 1.0, 0.0]);
+    widgets.invalidate_analysis_input();
+    let text = render(&mut widgets.correlation_matrix, &renamed, &["x", "renamed"]);
+    assert_matrix(&widgets.correlation_matrix, &text, &["x", "renamed"], -1.0);
+    assert!(!text.contains(&"y".into()));
+    assert_eq!(widgets.correlation_matrix.computations, 6);
     assert_eq!(
         widgets.correlation_matrix.method,
         CorrelationMethod::Spearman
@@ -220,31 +213,6 @@ fn ordered_columns_method_and_groups_select_the_actual_rendered_result() {
     let text = render(&mut chart, &view, &["x", "y"]);
     assert_matrix(&chart, &text, &["x", "y"], -1.0);
     assert_eq!(chart.computations, 5);
-}
-
-#[test]
-fn equal_revision_counters_do_not_alias_sources_or_reload_generations() {
-    let mut first_manager = manager();
-    let ticket = first_manager.begin(LoadKind::Initial).unwrap();
-    let first = replace(&mut first_manager, ticket, "y", [0.0, 1.0, 2.0]);
-    let mut other_manager = manager();
-    let ticket = other_manager.begin(LoadKind::Initial).unwrap();
-    let other = replace(&mut other_manager, ticket, "y", [2.0, 1.0, 0.0]);
-    let mut chart = CorrelationMatrixChart {
-        include_objectives: false,
-        ..Default::default()
-    };
-    let text = render(&mut chart, &first, &["x", "y"]);
-    assert_matrix(&chart, &text, &["x", "y"], 1.0);
-    let text = render(&mut chart, &other, &["x", "y"]);
-    assert_matrix(&chart, &text, &["x", "y"], -1.0);
-    assert_eq!(chart.computations, 2);
-
-    let ticket = other_manager.begin(LoadKind::Reload).unwrap();
-    let reloaded = replace(&mut other_manager, ticket, "y", [0.0, 1.0, 2.0]);
-    let text = render(&mut chart, &reloaded, &["x", "y"]);
-    assert_matrix(&chart, &text, &["x", "y"], 1.0);
-    assert_eq!(chart.computations, 3);
 }
 
 #[test]

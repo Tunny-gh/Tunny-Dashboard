@@ -799,10 +799,8 @@ mod tests {
         }
     }
 
-    /// Constraint round-trip: op9 written by the writer is read back by the
-    /// existing parser as constraint columns and feasibility.
     #[test]
-    fn constraints_roundtrip_via_existing_parser() {
+    fn writer_rejects_nonfinite_constraints_and_roundtrips_finite_values() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("study.journal");
         let mut writer = JournalWriter::open(&path).unwrap();
@@ -813,6 +811,12 @@ mod tests {
 
         // trial0: feasible (all <= 0), trial1: infeasible
         let trial0 = writer.create_trial(study_id).unwrap();
+        assert!(writer
+            .set_trial_constraints(trial0, &[f64::NAN, 5.0])
+            .is_err());
+        assert!(writer
+            .set_trial_constraints(trial0, &[f64::INFINITY])
+            .is_err());
         writer.set_trial_constraints(trial0, &[-0.5, 0.0]).unwrap();
         writer
             .finish_trial(trial0, TrialState::Complete, &[1.0])
@@ -846,26 +850,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![0.25, -1.0]
         );
-    }
-
-    /// Non-finite constraint values are rejected instead of being serialized as
-    /// null (which the parsers would silently drop, shifting columns).
-    #[test]
-    fn non_finite_constraints_are_rejected() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("study.journal");
-        let mut writer = JournalWriter::open(&path).unwrap();
-        let study_id = writer
-            .create_study("s", &[OptimizationDirection::Minimize], &[])
-            .unwrap();
-        let trial = writer.create_trial(study_id).unwrap();
-        assert!(writer
-            .set_trial_constraints(trial, &[f64::NAN, 5.0])
-            .is_err());
-        assert!(writer
-            .set_trial_constraints(trial, &[f64::INFINITY])
-            .is_err());
-        assert!(writer.set_trial_constraints(trial, &[-0.5]).is_ok());
     }
 
     /// User-attribute round-trip: op8 written by the writer is read back by the
@@ -902,14 +886,12 @@ mod tests {
         );
     }
 
-    /// Double serialization: parse the written op5 line raw with serde_json, verify
-    /// `distribution` is a string type, and verify that re-parsing its contents gives
-    /// the correct name/attributes.
     #[test]
-    fn set_trial_param_double_serializes_distribution() {
+    fn writer_uses_optuna_record_framing_and_distribution_encoding() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("study.journal");
-        let mut writer = JournalWriter::open(&path).unwrap();
+        let mut writer = JournalWriter::open_with_worker_id(&path, "custom-worker").unwrap();
+        assert_eq!(writer.path(), path.as_path());
 
         let study_id = writer
             .create_study("my-study", &[OptimizationDirection::Minimize], &[])
@@ -936,59 +918,35 @@ mod tests {
             .unwrap();
 
         let data = std::fs::read_to_string(&path).unwrap();
-        let op5_lines: Vec<&str> = data
-            .lines()
-            .filter(|line| line.starts_with(r#"{"op_code": 5"#))
-            .collect();
-        assert_eq!(op5_lines.len(), 2);
-
-        let float_line: Value = serde_json::from_str(op5_lines[0]).unwrap();
-        let distribution_value = float_line.get("distribution").unwrap();
-        assert!(distribution_value.is_string());
-        let inner: Value = serde_json::from_str(distribution_value.as_str().unwrap()).unwrap();
-        assert_eq!(inner["name"], "FloatDistribution");
-        assert_eq!(inner["attributes"]["low"], 3.0);
-        assert_eq!(inner["attributes"]["high"], 12.0);
-        assert_eq!(inner["attributes"]["log"], false);
-        assert!(inner["attributes"]["step"].is_null());
-
-        let int_line: Value = serde_json::from_str(op5_lines[1]).unwrap();
-        let distribution_value = int_line.get("distribution").unwrap();
-        assert!(distribution_value.is_string());
-        let inner: Value = serde_json::from_str(distribution_value.as_str().unwrap()).unwrap();
-        assert_eq!(inner["name"], "IntDistribution");
-        assert_eq!(inner["attributes"]["low"], 1);
-        assert_eq!(inner["attributes"]["high"], 10);
-        assert_eq!(inner["attributes"]["step"], 1);
-    }
-
-    /// Every record includes worker_id, and each line is terminated by `\n`.
-    #[test]
-    fn writer_includes_worker_id_and_newline_terminated_lines() {
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("study.journal");
-        let mut writer = JournalWriter::open_with_worker_id(&path, "custom-worker").unwrap();
-        assert_eq!(writer.path(), path.as_path());
-
-        let study_id = writer
-            .create_study("my-study", &[OptimizationDirection::Minimize], &[])
-            .unwrap();
-        writer.create_trial(study_id).unwrap();
-
-        let data = std::fs::read_to_string(&path).unwrap();
         assert!(data.ends_with('\n'));
+        let mut distributions = Vec::new();
         for line in data.lines() {
-            let json: Value = serde_json::from_str(line).unwrap();
-            assert_eq!(
-                json.get("worker_id").and_then(Value::as_str),
-                Some("custom-worker")
-            );
-            // Optuna's journal layout: op_code is the first key on every line
-            // (`{"op_code": N, ...}` with Python json.dumps separators).
             assert!(
                 line.starts_with(r#"{"op_code": "#),
                 "op_code must lead the line: {line}"
             );
+            let record: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(record["worker_id"], "custom-worker");
+            if record["op_code"] == 5 {
+                let encoded = record["distribution"]
+                    .as_str()
+                    .expect("Optuna stores distributions as JSON strings");
+                distributions.push(serde_json::from_str::<Value>(encoded).unwrap());
+            }
         }
+        assert_eq!(distributions.len(), 2);
+
+        let float = &distributions[0];
+        assert_eq!(float["name"], "FloatDistribution");
+        assert_eq!(float["attributes"]["low"], 3.0);
+        assert_eq!(float["attributes"]["high"], 12.0);
+        assert_eq!(float["attributes"]["log"], false);
+        assert!(float["attributes"]["step"].is_null());
+
+        let int = &distributions[1];
+        assert_eq!(int["name"], "IntDistribution");
+        assert_eq!(int["attributes"]["low"], 1);
+        assert_eq!(int["attributes"]["high"], 10);
+        assert_eq!(int["attributes"]["step"], 1);
     }
 }

@@ -157,7 +157,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn regex_extracts_first_group() {
+    fn regex_extracts_first_group_or_reports_no_match() {
         let e = Extractor::Regex {
             pattern: r"weight\s*=\s*([-0-9.eE+]+)".to_string(),
         };
@@ -165,6 +165,9 @@ mod tests {
             extract_value(&e, "solve ok\nweight = 12.5 kg").unwrap(),
             12.5
         );
+        assert!(extract_value(&e, "solve ok\nmissing weight")
+            .unwrap_err()
+            .contains("did not match"));
     }
 
     #[test]
@@ -176,30 +179,13 @@ mod tests {
     }
 
     #[test]
-    fn regex_no_match_is_error() {
-        let e = Extractor::Regex {
-            pattern: r"x=(\d+)".to_string(),
-        };
-        assert!(extract_value(&e, "nothing here")
-            .unwrap_err()
-            .contains("did not match"));
-    }
-
-    #[test]
-    fn json_path_descends_objects_and_arrays() {
+    fn json_path_descends_objects_and_arrays_or_reports_missing_key() {
         let text = r#"{"results": {"objectives": [1.0, 42.5]}}"#;
         let e = Extractor::JsonPath {
             path: "results.objectives.1".to_string(),
         };
         assert_eq!(extract_value(&e, text).unwrap(), 42.5);
-    }
-
-    #[test]
-    fn json_path_missing_key_is_error() {
-        let e = Extractor::JsonPath {
-            path: "a.b".to_string(),
-        };
-        assert!(extract_value(&e, r#"{"a": {}}"#)
+        assert!(extract_value(&e, r#"{"results": {}}"#)
             .unwrap_err()
             .contains("not found"));
     }

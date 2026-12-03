@@ -553,12 +553,14 @@ mod tests {
                 calls.fetch_add(1, Ordering::Relaxed);
                 Ok(Evaluation {
                     objectives: vec![v[0]],
-                    constraints: vec![0.0],
-                    attributes: vec![None],
+                    constraints: vec![v[0] - 8.0],
+                    attributes: vec![Some(AttrValue::Number(v[0] * v[1]))],
                 })
             });
             let prep = prepare_run(&path, &problem, &config).unwrap();
             let first = run_prepared(&prep, &problem, &eval, &config, &FitProgress::new()).unwrap();
+            assert_eq!(first.completed, 8);
+            assert_eq!(first.failed, 0);
             drop(prep);
             let prefix = std::fs::read(&path).unwrap();
             assert!(prepare_run(&path, &problem, &config)
@@ -586,7 +588,10 @@ mod tests {
             assert!(bytes.starts_with(&prefix));
             let (meta, df, extras) = parse_single_study(&bytes, first.study_id).unwrap();
             assert_eq!(meta.objective_names, vec!["f"]);
+            assert_eq!(meta.completed_trials, 16);
             assert_eq!(df.row_count(), first.completed + second.completed);
+            assert!(df.get_numeric_column("c1").is_some());
+            assert!(df.get_numeric_column("area").is_some());
             assert_eq!(
                 extras.trials.last().unwrap().trial_number as usize,
                 df.row_count() - 1
@@ -600,41 +605,6 @@ mod tests {
             config.study_name = "other".into();
             assert_eq!(prepare_run(&path, &problem, &config).unwrap().study_id(), 1);
         }
-    }
-
-    #[test]
-    fn random_run_records_all_trials_to_journal() {
-        let problem = two_var_problem();
-        let dir = tempfile::tempdir().unwrap();
-        let journal = dir.path().join("run.log");
-        let eval = FnEvaluator(|v: &[f64]| {
-            Ok(Evaluation {
-                objectives: vec![(v[0] - 5.0).powi(2) + v[1]],
-                constraints: vec![v[0] - 8.0],
-                attributes: vec![Some(AttrValue::Number(v[0] * v[1]))],
-            })
-        });
-        let prep = prepare_run(&journal, &problem, &cfg(Sampler::Random)).unwrap();
-        let progress = FitProgress::new();
-        let summary =
-            run_prepared(&prep, &problem, &eval, &cfg(Sampler::Random), &progress).unwrap();
-        assert_eq!(summary.completed, 8);
-        assert_eq!(summary.failed, 0);
-
-        let data = std::fs::read(&journal).unwrap();
-        let (meta, df, _) = parse_single_study(&data, 0).unwrap();
-        assert_eq!(meta.completed_trials, 8);
-        // Params respect ranges/rounding: n is integer, x has 2 decimals.
-        let x = df.get_numeric_column("x").unwrap();
-        let n = df.get_numeric_column("n").unwrap();
-        for i in 0..df.row_count() {
-            assert!((0.0..=10.0).contains(&x[i]));
-            assert_eq!(n[i], n[i].round());
-            assert!((1.0..=5.0).contains(&n[i]));
-        }
-        // Constraints and attributes recorded.
-        assert!(df.get_numeric_column("c1").is_some());
-        assert!(df.get_numeric_column("area").is_some());
     }
 
     #[test]
@@ -701,8 +671,9 @@ mod tests {
                     points.sort_by(|a, b| a.partial_cmp(b).unwrap());
                     points
                 };
-                assert_eq!(run(3), run(3));
-                assert_ne!(run(3), run(4));
+                let first = run(3);
+                assert_eq!(first, run(3));
+                assert_ne!(first, run(4));
             }
         }
     }

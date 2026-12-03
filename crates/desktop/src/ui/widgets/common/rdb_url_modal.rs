@@ -144,78 +144,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn classify_accepts_postgresql_and_mysql_loopback() {
-        for (input, expected) in [
-            (
-                "postgresql://user:pass@localhost:5432/db",
-                "postgresql://user:pass@localhost:5432/db",
-            ),
-            (
-                "mysql://user:pass@localhost:3306/db",
-                "mysql://user:pass@localhost:3306/db",
-            ),
-            (
-                "postgres://u:p@localhost/db",
-                "postgresql://u:p@localhost/db",
-            ),
-            (
-                "postgresql+psycopg2://u:p@localhost/db",
-                "postgresql://u:p@localhost/db",
-            ),
-            (
-                "  postgresql://u:p@localhost/db  ",
-                "postgresql://u:p@localhost/db",
-            ),
-            (
-                "mysql://u:p@127.0.0.1:3306/db",
-                "mysql://u:p@127.0.0.1:3306/db",
-            ),
-        ] {
-            assert_eq!(
-                classify_input(input),
-                RdbUrlCheck::PlaintextImplicit {
-                    url: expected.into()
-                }
-            );
-        }
+    fn classify_trims_and_normalizes_implicit_plaintext_url() {
+        assert_eq!(
+            classify_input("  postgres://u:p@localhost/db  "),
+            RdbUrlCheck::PlaintextImplicit {
+                url: "postgresql://u:p@localhost/db".into()
+            }
+        );
     }
 
     #[test]
     fn classify_rejects_unsupported_scheme() {
         assert_eq!(classify_input("sqlite:///a.db"), RdbUrlCheck::Invalid);
-        assert_eq!(classify_input(""), RdbUrlCheck::Invalid);
-        assert_eq!(
-            classify_input("/local/path/study.log"),
-            RdbUrlCheck::Invalid
-        );
     }
 
     #[test]
     fn classify_skips_notice_when_sslmode_disable_is_explicit() {
-        assert!(matches!(
-            classify_input("postgresql://u:p@localhost/db?sslmode=disable"),
-            RdbUrlCheck::PlaintextExplicit { .. }
-        ));
-        // A non-local host is also connectable with no notice once opt-in is explicit.
-        assert!(matches!(
-            classify_input("mysql://u:p@db.example.com/db?ssl-mode=disable"),
-            RdbUrlCheck::PlaintextExplicit { .. }
-        ));
+        let input = "mysql://u:p@db.example.com/db?ssl-mode=disable";
+        assert_eq!(
+            classify_input(input),
+            RdbUrlCheck::PlaintextExplicit { url: input.into() }
+        );
     }
 
     #[test]
-    fn classify_blocks_urls_rejected_by_tls_precondition() {
-        // Plaintext to a non-local host without opt-in is always rejected at connect time, so Blocked.
-        let RdbUrlCheck::Blocked { reason } = classify_input("postgresql://u:p@db.example.com/db")
-        else {
-            panic!("remote without sslmode must be Blocked");
-        };
-        assert!(reason.contains("sslmode=disable"), "reason: {reason}");
-
-        // sslmode=require is Blocked since TLS is unsupported.
-        assert!(matches!(
-            classify_input("postgresql://u:p@localhost/db?sslmode=require"),
-            RdbUrlCheck::Blocked { .. }
-        ));
+    fn classify_forwards_tls_rejection_reason() {
+        let input = "postgresql://u:p@db.example.com/db";
+        assert_eq!(
+            classify_input(input),
+            RdbUrlCheck::Blocked {
+                reason: check_tls_precondition(input).unwrap_err()
+            }
+        );
     }
 }

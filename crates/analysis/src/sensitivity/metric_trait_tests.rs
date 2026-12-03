@@ -75,7 +75,7 @@ fn tc_2259_04_ridge_linear_data() {
 }
 
 #[test]
-fn tc_2259_12_spearman_obj_idx_1() {
+fn metrics_select_requested_objective_and_reject_unknown_index() {
     let rows = (0..20)
         .map(|i| {
             make_row_multi(
@@ -89,80 +89,39 @@ fn tc_2259_12_spearman_obj_idx_1() {
     let r = SpearmanMetric.compute(&df, 1).unwrap();
     assert_eq!(r.objective_names, vec!["obj1"]);
     assert_eq!(r.spearman.len(), 2);
-}
+    assert!(r.spearman[0][0] < -0.99);
+    assert!(r.spearman[1][0] > 0.99);
 
-#[test]
-fn tc_2259_13_ridge_obj_idx_1() {
-    let rows = (0..30)
-        .map(|i| {
-            make_row_multi(
-                i,
-                &[("x1", i as f64), ("x2", (30 - i) as f64)],
-                vec![i as f64 * 2.0, (30 - i) as f64],
-            )
-        })
-        .collect();
-    let df = setup_df(rows, &["x1", "x2"], &["obj0", "obj1"]);
     let r = RidgeMetric.compute(&df, 1).unwrap();
     assert_eq!(r.objective_names, vec!["obj1"]);
     assert_eq!(r.ridge.len(), 1);
     assert_eq!(r.ridge[0].beta.len(), 2);
-}
+    assert!(r.ridge[0].beta[0] < 0.0);
+    assert!(r.ridge[0].beta[1] > 0.0);
 
-#[test]
-fn tc_2259_14_spearman_insufficient_data_n1() {
-    let df = setup_df(
-        vec![make_row_multi(0, &[("x1", 1.0), ("x2", 2.0)], vec![3.0])],
-        &["x1", "x2"],
-        &["obj0"],
-    );
-    assert!(SpearmanMetric.compute(&df, 0).is_none());
-}
-
-#[test]
-fn tc_2259_15_ridge_insufficient_data_n1() {
-    let df = setup_df(
-        vec![make_row_multi(0, &[("x1", 1.0), ("x2", 2.0)], vec![3.0])],
-        &["x1", "x2"],
-        &["obj0"],
-    );
-    assert!(RidgeMetric.compute(&df, 0).is_none());
-}
-
-#[test]
-fn tc_2259_16_spearman_empty_data_n0() {
-    let df = setup_df(vec![], &["x1", "x2"], &["obj0"]);
-    assert!(SpearmanMetric.compute(&df, 0).is_none());
-}
-
-#[test]
-fn tc_2259_18_spearman_invalid_obj_idx() {
-    let rows = (0..10)
-        .map(|i| {
-            make_row_multi(
-                i,
-                &[("x1", i as f64), ("x2", (10 - i) as f64)],
-                vec![i as f64, (10 - i) as f64],
-            )
-        })
-        .collect();
-    let df = setup_df(rows, &["x1", "x2"], &["obj0", "obj1"]);
     assert!(SpearmanMetric.compute(&df, 5).is_none());
+    assert!(RidgeMetric.compute(&df, 5).is_none());
 }
 
 #[test]
-fn tc_2259_19_ridge_invalid_obj_idx() {
-    let rows = (0..10)
-        .map(|i| {
-            make_row_multi(
-                i,
-                &[("x1", i as f64), ("x2", (10 - i) as f64)],
-                vec![i as f64, (10 - i) as f64],
-            )
-        })
-        .collect();
-    let df = setup_df(rows, &["x1", "x2"], &["obj0", "obj1"]);
-    assert!(RidgeMetric.compute(&df, 100).is_none());
+fn metrics_require_two_observations() {
+    for rows in [vec![], vec![make_row_multi(0, &[("x1", 1.0)], vec![3.0])]] {
+        let df = setup_df(rows, &["x1"], &["obj0"]);
+        assert!(SpearmanMetric.compute(&df, 0).is_none());
+        assert!(RidgeMetric.compute(&df, 0).is_none());
+    }
+
+    let rows = vec![
+        make_row_multi(0, &[("x1", 1.0)], vec![3.0]),
+        make_row_multi(1, &[("x1", 2.0)], vec![5.0]),
+    ];
+    let df = setup_df(rows, &["x1"], &["obj0"]);
+    let spearman = SpearmanMetric.compute(&df, 0).unwrap();
+    assert_eq!(spearman.spearman.len(), 1);
+    assert!((spearman.spearman[0][0] - 1.0).abs() < 1e-9);
+    let ridge = RidgeMetric.compute(&df, 0).unwrap();
+    assert_eq!(ridge.ridge.len(), 1);
+    assert_eq!(ridge.ridge[0].beta.len(), 1);
 }
 
 #[test]
@@ -172,30 +131,6 @@ fn tc_2259_20_spearman_empty_params() {
         .collect();
     let df = setup_df(rows, &[], &["obj0"]);
     assert!(SpearmanMetric.compute(&df, 0).is_none());
-}
-
-#[test]
-fn tc_2259_22_spearman_min_rows_n2() {
-    let rows = vec![
-        make_row_multi(0, &[("x1", 1.0)], vec![1.0]),
-        make_row_multi(1, &[("x1", 2.0)], vec![2.0]),
-    ];
-    let df = setup_df(rows, &["x1"], &["obj0"]);
-    let r = SpearmanMetric.compute(&df, 0).unwrap();
-    assert_eq!(r.spearman.len(), 1);
-    assert!((r.spearman[0][0] - 1.0).abs() < 1e-9);
-}
-
-#[test]
-fn tc_2259_23_ridge_min_rows_n2() {
-    let rows = vec![
-        make_row_multi(0, &[("x1", 1.0)], vec![3.0]),
-        make_row_multi(1, &[("x1", 2.0)], vec![5.0]),
-    ];
-    let df = setup_df(rows, &["x1"], &["obj0"]);
-    let r = RidgeMetric.compute(&df, 0).unwrap();
-    assert_eq!(r.ridge.len(), 1);
-    assert_eq!(r.ridge[0].beta.len(), 1);
 }
 
 #[test]

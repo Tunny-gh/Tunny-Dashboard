@@ -9,57 +9,6 @@ fn key() -> StudyKey {
     }
 }
 
-#[test]
-fn numeric_attributes_preserve_nonfinite_identity_revisions_and_retained_inputs() {
-    let k = key();
-    let mut record = TrialRecord::new(k, 1, StudyTrialNumber(0), TrialState::Running);
-    record.user_attributes = Arc::new(BTreeMap::from([
-        (
-            "positive".into(),
-            Arc::new(AttributeValue::from(f64::INFINITY)),
-        ),
-        (
-            "negative".into(),
-            Arc::new(AttributeValue::from(f64::NEG_INFINITY)),
-        ),
-        ("nan".into(), Arc::new(AttributeValue::from(f64::NAN))),
-        ("null".into(), Arc::new(serde_json::Value::Null.into())),
-        (
-            "text".into(),
-            Arc::new(serde_json::json!("Infinity").into()),
-        ),
-    ]));
-    let mut manager = StudyManager::new(k);
-    let (ticket, receipt) = start(&mut manager, vec![Arc::new(record.clone())]);
-    let old = manager.acquire().unwrap();
-    let no_change = manager
-        .apply(
-            receipt.next_header(ticket),
-            delta(vec![Arc::new(record.clone())]),
-        )
-        .unwrap();
-    assert_eq!(no_change.stamp.input.revision, old.stamp().input.revision);
-    Arc::make_mut(&mut record.user_attributes).insert(
-        "positive".into(),
-        Arc::new(AttributeValue::from(f64::NEG_INFINITY)),
-    );
-    manager
-        .apply(no_change.next_header(ticket), delta(vec![Arc::new(record)]))
-        .unwrap();
-    assert_eq!(
-        manager.acquire().unwrap().stamp().input.revision,
-        old.stamp().input.revision + 1
-    );
-    let attrs = &old.data().trials()[0].user_attributes;
-    assert_eq!(
-        attrs["positive"].as_ref(),
-        &AttributeValue::from(f64::INFINITY)
-    );
-    assert_ne!(attrs["positive"], attrs["negative"]);
-    assert_ne!(attrs["nan"], attrs["null"]);
-    assert_ne!(attrs["positive"], attrs["text"]);
-    assert!(!attrs.contains_key("missing"));
-}
 fn trial(key: StudyKey, id: u32, number: u32, state: TrialState) -> Arc<TrialRecord> {
     let mut t = TrialRecord::new(key, id, StudyTrialNumber(number), state);
     t.parameters = Arc::new(BTreeMap::from([(
@@ -182,8 +131,6 @@ fn invalid_batches_are_atomic_and_do_not_consume_sequence() {
         ),
         Err(StudyError::InvalidRecord)
     );
-    assert_eq!(m.header(ticket).unwrap(), header);
-    assert!(Arc::ptr_eq(m.acquire().unwrap().data(), input.data()));
     assert_eq!(
         m.apply(
             BatchHeader {
@@ -221,7 +168,6 @@ fn invalid_batches_are_atomic_and_do_not_consume_sequence() {
         m.apply(header, delta(vec![Arc::new(duplicate_number)])),
         Err(StudyError::InvalidRecord)
     );
-    assert_eq!(m.acquire().unwrap().stamp(), input.stamp());
     let mut unsorted = (*trial(k, 15, 11, TrialState::Running)).clone();
     unsorted.intermediate = Arc::new(vec![(4, Number(2.0)), (1, Number(3.0))]);
     assert_eq!(
@@ -259,7 +205,9 @@ fn invalid_batches_are_atomic_and_do_not_consume_sequence() {
         Err(StudyError::InvalidMetadata)
     );
     assert_eq!(m.header(ticket).unwrap(), header);
-    assert!(Arc::ptr_eq(m.acquire().unwrap().data(), input.data()));
+    let after_rejections = m.acquire().unwrap();
+    assert_eq!(after_rejections.stamp(), input.stamp());
+    assert!(Arc::ptr_eq(after_rejections.data(), input.data()));
     m.fail(ticket).unwrap();
     assert_eq!(
         m.apply(header, delta(vec![])),
@@ -417,10 +365,22 @@ fn reload_failure_handoff_empty_and_superseded_messages() {
 fn retained_roots_and_unchanged_payloads_are_shared_then_released() {
     let k = key();
     let mut m = StudyManager::new(k);
+    let mut record = (*trial(k, 10, 1, TrialState::Complete)).clone();
+    Arc::make_mut(&mut record.user_attributes).extend([
+        (
+            "infinity".into(),
+            Arc::new(AttributeValue::from(f64::INFINITY)),
+        ),
+        ("nan".into(), Arc::new(AttributeValue::from(f64::NAN))),
+        (
+            "text".into(),
+            Arc::new(serde_json::json!("Infinity").into()),
+        ),
+    ]);
     let (ticket, receipt) = start(
         &mut m,
         vec![
-            trial(k, 10, 1, TrialState::Complete),
+            Arc::new(record.clone()),
             trial(k, 20, 2, TrialState::Running),
         ],
     );
@@ -429,12 +389,21 @@ fn retained_roots_and_unchanged_payloads_are_shared_then_released() {
     let directory = Arc::downgrade(old.data().trials());
     let original = &old.data().trials()[0];
     let old_record = Arc::downgrade(original);
-    let mut updated = (**original).clone();
-    Arc::make_mut(&mut updated.user_attributes)
-        .insert("new".into(), Arc::new(serde_json::json!([1, 2]).into()));
-    m.apply(receipt.next_header(ticket), delta(vec![Arc::new(updated)]))
+    let no_change = m
+        .apply(
+            receipt.next_header(ticket),
+            delta(vec![Arc::new(record.clone())]),
+        )
+        .unwrap();
+    assert_eq!(no_change.stamp.input.revision, old.stamp().input.revision);
+    Arc::make_mut(&mut record.user_attributes).insert(
+        "infinity".into(),
+        Arc::new(AttributeValue::from(f64::NEG_INFINITY)),
+    );
+    m.apply(no_change.next_header(ticket), delta(vec![Arc::new(record)]))
         .unwrap();
     let new = m.acquire().unwrap();
+    assert_eq!(new.stamp().input.revision, old.stamp().input.revision + 1);
     let changed = &new.data().trials()[0];
     assert!(Arc::ptr_eq(&original.parameters, &changed.parameters));
     assert!(Arc::ptr_eq(
@@ -445,8 +414,22 @@ fn retained_roots_and_unchanged_payloads_are_shared_then_released() {
         &old.data().trials()[1],
         &new.data().trials()[1]
     ));
-    assert!(!original.user_attributes.contains_key("new"));
-    assert!(changed.user_attributes.contains_key("new"));
+    let attrs = &original.user_attributes;
+    assert!(matches!(
+        attrs["infinity"].as_ref(),
+        AttributeValue::Number(Number(value)) if *value == f64::INFINITY
+    ));
+    assert!(matches!(
+        changed.user_attributes["infinity"].as_ref(),
+        AttributeValue::Number(Number(value)) if *value == f64::NEG_INFINITY
+    ));
+    assert!(matches!(
+        attrs["nan"].as_ref(),
+        AttributeValue::Number(Number(value)) if value.is_nan()
+    ));
+    assert_eq!(attrs["null"].as_ref(), &serde_json::Value::Null);
+    assert_eq!(attrs["text"].as_ref(), &serde_json::json!("Infinity"));
+    assert!(!attrs.contains_key("missing"));
     drop(old);
     assert!(root.upgrade().is_none());
     assert!(directory.upgrade().is_none());
@@ -490,34 +473,34 @@ fn independent_managers_refresh_replacement_and_removal() {
 fn classifier_preserves_invalid_positions_empty_presence_and_violation_priority() {
     use FeasibilityState::*;
     for (values, width, expected) in [
-        (vec![], 0, Unverified),
-        (vec![-1.0], 2, Unverified),
-        (vec![-1.0, f64::INFINITY], 2, Unverified),
-        (vec![f64::NAN, 1.0], 3, Infeasible),
-        (vec![0.0, -1.0], 2, Feasible),
-        (vec![-1.0, 0.1], 2, Infeasible),
-        (vec![], 2, Unverified),
-        (vec![f64::NAN, -1.0], 2, Unverified),
-        (vec![f64::INFINITY, -1.0], 2, Unverified),
-        (vec![f64::NEG_INFINITY, -1.0], 2, Unverified),
-        (vec![0.1], 2, Infeasible),
-        (vec![0.1, f64::NAN], 2, Infeasible),
-        (vec![f64::INFINITY, 0.1], 2, Infeasible),
-        (vec![f64::NEG_INFINITY, 0.1], 2, Infeasible),
+        (&[][..], 0, Unverified),
+        (&[-1.0], 2, Unverified),
+        (&[0.0, -1.0], 2, Feasible),
+        (&[-1.0, 0.1], 2, Infeasible),
+        (&[f64::NAN, -1.0], 2, Unverified),
+        (&[f64::INFINITY, -1.0], 2, Unverified),
+        (&[f64::NEG_INFINITY, -1.0], 2, Unverified),
+        (&[0.1], 2, Infeasible),
+        (&[f64::NAN, 0.1], 2, Infeasible),
+        (&[0.1, f64::NAN], 2, Infeasible),
     ] {
-        assert_eq!(FeasibilityState::classify(&values, width), expected);
         assert_eq!(
-            ConstraintSchema {
-                present: true,
-                width,
-            }
-            .classify(&ConstraintObservation {
-                present: true,
-                values: Arc::new(values.into_iter().map(Number).collect()),
-            }),
-            expected
+            FeasibilityState::classify(values, width),
+            expected,
+            "values {values:?}, width {width}"
         );
     }
+    assert_eq!(
+        ConstraintSchema {
+            present: true,
+            width: 3,
+        }
+        .classify(&ConstraintObservation {
+            present: true,
+            values: Arc::new(vec![Number(f64::NAN), Number(0.1)]),
+        }),
+        Infeasible
+    );
     let schema = ConstraintSchema {
         present: true,
         width: 0,

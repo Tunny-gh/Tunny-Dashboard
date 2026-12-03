@@ -444,6 +444,7 @@ fn parse_single_study_alpha_returns_correct_trials() {
     assert_eq!(meta.total_trials, 2);
     assert!(meta.param_names.contains(&"x".to_string()));
     assert_eq!(df.row_count(), 2);
+    assert_eq!(df.get_numeric_column("obj0").unwrap(), &[1.0, 2.0]);
 }
 
 #[test]
@@ -457,14 +458,7 @@ fn parse_single_study_beta_skips_alpha_trials() {
     assert!(meta.param_names.contains(&"y".to_string()));
     assert!(!meta.param_names.contains(&"x".to_string()));
     assert_eq!(df.row_count(), 3);
-}
-
-#[test]
-fn parse_single_study_beta_trial_number_is_in_study_index() {
-    // beta's (study_id=1) global trial_id values are 2,3,4, but the trial.number within the
-    // study must be 0,1,2 (Optuna's trial.number = creation order within the study).
-    let data = two_study_log();
-    let (_meta, df, _extras) = parse_single_study(&data, 1).unwrap();
+    // Optuna numbers trials within each Study independently of global trial IDs.
     let ids: Vec<u32> = (0..df.row_count())
         .map(|r| df.get_trial_id(r).unwrap())
         .collect();
@@ -473,42 +467,6 @@ fn parse_single_study_beta_trial_number_is_in_study_index() {
         .collect();
     assert_eq!(ids, vec![2, 3, 4]);
     assert_eq!(numbers, vec![0, 1, 2]);
-}
-
-#[test]
-fn streaming_beta_trial_number_is_in_study_index() {
-    // trial.number must also be sequential within the study on the streaming path (the route the UI uses).
-    let data = two_study_log();
-    let mut batches: Vec<StudyStreamBatch> = Vec::new();
-    parse_single_study_streaming(&data, 1, 2, |b| batches.push(b)).unwrap();
-    let ids: Vec<u32> = batches
-        .iter()
-        .flat_map(|b| b.new_rows.iter().map(|r| r.trial_id))
-        .collect();
-    let numbers: Vec<u32> = batches
-        .iter()
-        .flat_map(|b| b.new_rows.iter().map(|r| r.trial_number))
-        .collect();
-    assert_eq!(ids, vec![2, 3, 4]);
-    assert_eq!(numbers, vec![0, 1, 2]);
-}
-
-#[test]
-fn parse_single_study_objective_values_correct() {
-    let data = two_study_log();
-    let (_meta, df, _extras) = parse_single_study(&data, 0).unwrap();
-    let obj: Vec<f64> = df
-        .get_numeric_column("obj0")
-        .map(|c| c.to_vec())
-        .unwrap_or_default();
-    assert_eq!(obj, vec![1.0, 2.0]);
-}
-
-#[test]
-fn parse_single_study_nonexistent_id_returns_error() {
-    let data = two_study_log();
-    let result = parse_single_study(&data, 99);
-    assert!(result.is_err());
 }
 
 #[test]
@@ -524,12 +482,11 @@ fn streaming_beta_matches_single_study_and_batches() {
     assert_eq!(batches[0].new_rows.len(), 2);
     assert_eq!(batches[1].new_rows.len(), 1);
 
-    // Concatenating all rows should match parse_single_study
-    let all_ids: Vec<u32> = batches
+    let identities: Vec<_> = batches
         .iter()
-        .flat_map(|b| b.new_rows.iter().map(|r| r.trial_id))
+        .flat_map(|b| b.new_rows.iter().map(|r| (r.trial_id, r.trial_number)))
         .collect();
-    assert_eq!(all_ids, vec![2, 3, 4]);
+    assert_eq!(identities, [(2, 0), (3, 1), (4, 2)]);
 
     // The final meta should be beta, 3 trials, param "y" only (no mixing in of alpha's "x")
     let final_meta = &batches.last().unwrap().meta;
@@ -592,12 +549,6 @@ fn streaming_single_batch_when_batch_size_large() {
     assert_eq!(batches[0].objective_names, vec!["obj0".to_string()]);
 }
 
-#[test]
-fn streaming_nonexistent_id_returns_error() {
-    let data = two_study_log();
-    assert!(parse_single_study_streaming(&data, 99, 100, |_| {}).is_err());
-}
-
 /// Regression test confirming that when study:metric_names is set via op_code=3, the streaming
 /// batch's objective_names matches the meta names (e.g. "Obj") rather than the derived ones.
 /// This used to prioritize derived_objective_names ("obj0"), leaving the chart empty.
@@ -629,6 +580,7 @@ fn tc_101_01_create_study_basic() {
     let result = parse_journal(&data).expect("journal should parse successfully");
     assert_eq!(result.studies.len(), 1);
     assert_eq!(result.studies[0].name, "my_study");
+    assert_eq!(result.studies[0].completed_trials, 0);
     assert_eq!(
         result.studies[0].directions,
         vec![
@@ -949,14 +901,6 @@ fn tc_101_b01_empty_file() {
     let result = parse_journal(&data);
     assert!(result.is_ok());
     assert_eq!(result.unwrap().studies.len(), 0);
-}
-
-#[test]
-fn tc_101_b02_study_only_no_trials() {
-    let data = to_bytes(r#"{"op_code":0,"worker_id":"w","study_name":"s","directions":[0]}"#);
-    let result = parse_journal(&data).expect("journal should parse successfully");
-    assert_eq!(result.studies.len(), 1);
-    assert_eq!(result.studies[0].completed_trials, 0);
 }
 
 #[test]

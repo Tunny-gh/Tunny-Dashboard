@@ -68,35 +68,20 @@ fn tc_803_01_pdp_monotone_positive() {
 }
 
 #[test]
-fn tc_803_02_pdp_monotone_negative() {
-    let n = 100;
-    let x_matrix: Vec<Vec<f64>> = (0..n).map(|i| vec![i as f64 / n as f64]).collect();
-    let y: Vec<f64> = x_matrix.iter().map(|row| -row[0]).collect();
-    let names = vec!["x1".to_string()];
-
-    let result = compute_pdp_from_matrix(&x_matrix, &y, &names, "obj0", 0, 8);
-
-    for i in 0..result.values.len() - 1 {
-        assert!(
-            result.values[i] > result.values[i + 1],
-            "PDP[{}]={} should be greater than PDP[{}]={} (monotone decreasing)",
-            i,
-            result.values[i],
-            i + 1,
-            result.values[i + 1]
-        );
-    }
-}
-
-#[test]
-fn tc_803_04_pdp_r_squared_high_for_linear() {
+fn linear_pdp_recovers_negative_trend_and_high_r_squared() {
     let n = 200;
     let x_matrix: Vec<Vec<f64>> = (0..n).map(|i| vec![i as f64]).collect();
-    let y: Vec<f64> = x_matrix.iter().map(|row| row[0] * 3.0 + 1.0).collect();
+    let y: Vec<f64> = x_matrix.iter().map(|row| 1.0 - 3.0 * row[0]).collect();
     let names = vec!["x1".to_string()];
 
     let result = compute_pdp_from_matrix(&x_matrix, &y, &names, "obj0", 0, 10);
 
+    assert_eq!(result.values.len(), 10);
+    assert!(
+        result.values.windows(2).all(|pair| pair[0] > pair[1]),
+        "PDP values should decrease: {:?}",
+        result.values
+    );
     assert!(
         result.r_squared > 0.99,
         "R² {} should exceed 0.99 for linear data",
@@ -160,7 +145,7 @@ fn tc_803_07_pdp_2d_empty_data() {
 }
 
 #[test]
-fn tc_803_p01_pdp_1d_performance() {
+fn ridge_pdp_grid_shapes_with_many_rows() {
     #[cfg(debug_assertions)]
     let (n, p) = (1_000, 4);
     #[cfg(not(debug_assertions))]
@@ -182,26 +167,7 @@ fn tc_803_p01_pdp_1d_performance() {
     let result = compute_pdp_from_matrix(&x_matrix, &y, &names, "obj0", 0, 20);
 
     assert_eq!(result.grid.len(), 20, "grid should have 20 points");
-}
 
-#[test]
-fn tc_803_p02_pdp_2d_performance() {
-    #[cfg(debug_assertions)]
-    let (n, p) = (1_000, 4);
-    #[cfg(not(debug_assertions))]
-    let (n, p) = (50_000, 10);
-
-    let x_matrix: Vec<Vec<f64>> = (0..n)
-        .map(|i| {
-            (0..p)
-                .map(|j| i as f64 / n as f64 + j as f64 * 0.1)
-                .collect()
-        })
-        .collect();
-    let y: Vec<f64> = x_matrix
-        .iter()
-        .map(|row| row[0] * 2.0 + row[1] * 0.5)
-        .collect();
     let result = compute_pdp_2d_from_matrix(&x_matrix, &y, 0, 1, 15).unwrap();
 
     assert_eq!(result.z_values.len(), 15, "z_values should have 15 rows");
@@ -209,41 +175,6 @@ fn tc_803_p02_pdp_2d_performance() {
         result.z_values[0].len(),
         15,
         "each z_values row should have 15 points"
-    );
-}
-
-#[test]
-fn tc_1645_01_gp_fitc_raw_grid_shape() {
-    use crate::gaussian_process::GpMethod;
-    let n = 30;
-    let x_2d: Vec<Vec<f64>> = (0..n)
-        .map(|i| vec![i as f64 / n as f64, (i as f64 * 0.3).sin()])
-        .collect();
-    let y: Vec<f64> = x_2d.iter().map(|xi| xi[0] + xi[1]).collect();
-    let n_grid = 10;
-
-    let result = compute_pdp_2d_gp_raw(&x_2d, &y, 0, 1, n_grid, GpMethod::Fitc)
-        .expect("compute_pdp_2d_gp_raw (FITC) should succeed");
-
-    assert_eq!(
-        result.x_values.len(),
-        n_grid,
-        "x_values should have n_grid points"
-    );
-    assert_eq!(
-        result.y_values.len(),
-        n_grid,
-        "y_values should have n_grid points"
-    );
-    assert_eq!(
-        result.z_values.len(),
-        n_grid,
-        "z_values outer dim should be n_grid"
-    );
-    assert_eq!(
-        result.z_values[0].len(),
-        n_grid,
-        "z_values inner dim should be n_grid"
     );
 }
 

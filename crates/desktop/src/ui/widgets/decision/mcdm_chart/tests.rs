@@ -281,14 +281,6 @@ fn mcdm_top_n_values() {
 }
 
 #[test]
-fn normalize_weights_three_equal() {
-    let result = normalize_weights(&[2.0, 2.0, 2.0]).unwrap();
-    for w in &result {
-        assert!((w - 1.0 / 3.0).abs() < 1e-9);
-    }
-}
-
-#[test]
 fn controls_run_preserves_negative_weights_for_error_propagation() {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
@@ -450,16 +442,6 @@ fn enumerate_ranked_scores_match_ranked_order() {
 }
 
 #[test]
-fn build_ranking_rows_top_n_limit() {
-    let scores: Vec<f64> = (0..20).map(|i| 1.0 - i as f64 / 20.0).collect();
-    let ranked: Vec<u32> = (0..20).collect();
-    let result = make_topsis_result(scores, ranked);
-    let view = make_simple_view(20);
-    let ranking = build_ranking_rows(&result, &view, &[], &[], 5);
-    assert_eq!(ranking.len(), 5);
-}
-
-#[test]
 fn build_ranking_rows_distinguishes_trial_id_and_number() {
     // Verify both are resolved correctly for a Study where trial_id (global, used
     // for pinning) and trial.number (for display) diverge (e.g. when it includes
@@ -518,7 +500,7 @@ fn multi_obj_data() -> Vec<Vec<f64>> {
 }
 
 #[test]
-fn topsis_full_pipeline_equal_weights() {
+fn topsis_ranking_stays_ordered_when_the_display_limit_changes() {
     let data = multi_obj_data();
     let objectives: Vec<f64> = data.iter().flat_map(|r| r.iter().copied()).collect();
     let weights = normalize_weights(&[1.0, 1.0]).unwrap();
@@ -529,8 +511,8 @@ fn topsis_full_pipeline_equal_weights() {
             .unwrap();
 
     let mcdm_result = McdmResult::Topsis(TopsisResult {
-        scores: core_result.scores.clone(),
-        ranked_indices: core_result.ranked_indices.clone(),
+        scores: core_result.scores,
+        ranked_indices: core_result.ranked_indices,
         duration_ms: core_result.duration_ms,
     });
 
@@ -544,32 +526,13 @@ fn topsis_full_pipeline_equal_weights() {
     for i in 1..ranking.len() {
         assert!(ranking[i - 1].score >= ranking[i].score);
     }
-}
-
-#[test]
-fn top_n_toggle_updates_display() {
-    let data = multi_obj_data();
-    let objectives: Vec<f64> = data.iter().flat_map(|r| r.iter().copied()).collect();
-    let weights = normalize_weights(&[1.0, 1.0]).unwrap();
-    let is_minimize = vec![true, true];
-
-    let core_result =
-        tdashboard_analysis::topsis::compute_topsis(&objectives, 5, 2, &weights, &is_minimize)
-            .unwrap();
-    let mcdm = McdmResult::Topsis(TopsisResult {
-        scores: core_result.scores,
-        ranked_indices: core_result.ranked_indices,
-        duration_ms: core_result.duration_ms,
-    });
-
-    let (view, obj_names) = make_view_with_objectives(&data);
-
-    let rows5 = build_ranking_rows(&mcdm, &view, &[], &obj_names, 5);
-    assert_eq!(rows5.len(), 5);
-
-    let rows3 = build_ranking_rows(&mcdm, &view, &[], &obj_names, 3);
+    let rows3 = build_ranking_rows(&mcdm_result, &view, &[], &obj_names, 3);
     assert_eq!(rows3.len(), 3);
+    assert!(rows3
+        .iter()
+        .zip(&ranking)
+        .all(|(shown, full)| shown.trial_id == full.trial_id));
 
-    let rows10 = build_ranking_rows(&mcdm, &view, &[], &obj_names, 10);
+    let rows10 = build_ranking_rows(&mcdm_result, &view, &[], &obj_names, 10);
     assert_eq!(rows10.len(), 5);
 }

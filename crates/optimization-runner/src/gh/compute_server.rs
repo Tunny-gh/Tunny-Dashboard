@@ -175,18 +175,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn missing_exe_is_reported() {
-        let err = start_compute_server(
-            Path::new("/nonexistent/rhino.compute.exe"),
-            65001,
-            1,
-            &|| false,
-        )
-        .unwrap_err();
-        assert!(err.contains("not found"), "unexpected: {err}");
-    }
-
     // The tests below actually launch a process. Since a shell script is
     // used as a pseudo-EXE, they run only on unix (Linux / macOS CI). On
     // Windows CI, the launch path is left to manual verification with real

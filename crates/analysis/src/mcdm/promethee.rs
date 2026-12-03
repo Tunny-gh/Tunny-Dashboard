@@ -440,19 +440,6 @@ mod tests {
         }
     }
 
-    // TC-PR-003-E01: n_trials=0 => Err
-    #[test]
-    fn tc_pr_003_e01_zero_trials() {
-        let result = compute_promethee(&[], 0, 2, &[0.5, 0.5], &[true, true]);
-        assert!(result.is_err(), "n_trials=0 must return Err");
-        let msg = result.unwrap_err();
-        assert!(
-            msg.contains("n_trials"),
-            "error message must contain 'n_trials': {}",
-            msg
-        );
-    }
-
     // TC-EDGE-PR-001: n_trials=1 => all flows 0.0
     #[test]
     fn tc_edge_pr_001_single_trial() {
@@ -519,27 +506,6 @@ mod tests {
             "trial1 (best) should have positive phi_net, got {}",
             r.phi_net[1]
         );
-    }
-
-    // Validation: values length mismatch
-    #[test]
-    fn tc_pr_003_e02_values_length_mismatch() {
-        let result = compute_promethee(&[1.0, 2.0, 3.0], 2, 2, &[0.5, 0.5], &[true, true]);
-        assert!(result.is_err());
-    }
-
-    // Validation: weights length mismatch
-    #[test]
-    fn tc_pr_003_e03_weights_length_mismatch() {
-        let result = compute_promethee(&[1.0, 2.0, 3.0, 4.0], 2, 2, &[1.0], &[true, true]);
-        assert!(result.is_err());
-    }
-
-    // Validation: is_minimize length mismatch
-    #[test]
-    fn tc_pr_003_e04_is_minimize_length_mismatch() {
-        let result = compute_promethee(&[1.0, 2.0, 3.0, 4.0], 2, 2, &[0.5, 0.5], &[true]);
-        assert!(result.is_err());
     }
 
     // TC-PR-NFR-001-02: 10,000 trials x 4 objectives, streaming O(n) flow computation.

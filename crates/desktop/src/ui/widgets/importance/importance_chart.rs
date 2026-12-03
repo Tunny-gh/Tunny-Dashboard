@@ -626,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn core_metric_none_only_for_sobol() {
+    fn importance_metrics_route_to_their_analysis_paths() {
         use ImportanceMetric::*;
         for metric in [Spearman, Ridge, RfAnova, Mdi, Shap, Permutation] {
             assert!(metric.analysis_method().metric().is_some(), "{metric:?}");
@@ -634,6 +634,8 @@ mod tests {
         for metric in [SobolFirst, SobolTotal, Ard] {
             assert!(metric.analysis_method().metric().is_none(), "{metric:?}");
         }
+        assert!(!Mdi.is_sobol());
+        assert!(!Permutation.is_sobol());
     }
 
     #[test]
@@ -672,44 +674,18 @@ mod tests {
         }
     }
 
-    fn make_result_with_rf_anova(params: &[&str], importances: Vec<Vec<f64>>) -> SensitivityResult {
-        SensitivityResult {
-            param_names: params.iter().map(|s| s.to_string()).collect(),
-            rf_anova: Some(TreeImportanceResult {
-                importances,
-                r_squared: vec![0.8],
-            }),
-            ..Default::default()
-        }
-    }
-
-    fn make_result_with_mdi(params: &[&str], importances: Vec<Vec<f64>>) -> SensitivityResult {
-        SensitivityResult {
-            param_names: params.iter().map(|s| s.to_string()).collect(),
-            mdi: Some(TreeImportanceResult {
-                importances,
-                r_squared: vec![0.8],
-            }),
-            ..Default::default()
-        }
-    }
-
     #[test]
-    fn sorted_importance_descending_order() {
-        let result = make_result(&["x", "y", "z"], vec![0.3, 0.8, 0.1]);
+    fn spearman_importance_sorts_by_magnitude() {
+        let result = make_result(&["x", "y", "z"], vec![0.3, -0.8, 0.1]);
         let sorted = compute_sorted_importance(&result, &ImportanceMetric::Spearman, 0);
-        assert_eq!(sorted.len(), 3);
-        assert_eq!(sorted[0].0, "y");
-        assert_eq!(sorted[1].0, "x");
-        assert_eq!(sorted[2].0, "z");
-    }
-
-    #[test]
-    fn sorted_importance_uses_abs_value() {
-        let result = make_result(&["x", "y"], vec![-0.9, 0.3]);
-        let sorted = compute_sorted_importance(&result, &ImportanceMetric::Spearman, 0);
-        assert_eq!(sorted[0].0, "x");
-        assert!((sorted[0].1 - 0.9).abs() < 1e-9);
+        assert_eq!(
+            sorted,
+            [
+                ("y".to_owned(), 0.8),
+                ("x".to_owned(), 0.3),
+                ("z".to_owned(), 0.1)
+            ]
+        );
     }
 
     #[test]
@@ -720,12 +696,14 @@ mod tests {
     }
 
     #[test]
-    fn importance_metric_labels_not_empty() {
+    fn importance_metric_labels_are_visible() {
         assert!(!ImportanceMetric::Spearman.label().is_empty());
         assert!(!ImportanceMetric::Ridge.label().is_empty());
         assert!(!ImportanceMetric::RfAnova.label().is_empty());
         assert!(!ImportanceMetric::SobolFirst.label().is_empty());
         assert!(!ImportanceMetric::SobolTotal.label().is_empty());
+        assert_eq!(ImportanceMetric::Mdi.label(), "MDI");
+        assert_eq!(ImportanceMetric::Permutation.label(), "Permutation");
     }
 
     #[test]
@@ -749,46 +727,45 @@ mod tests {
     }
 
     #[test]
-    fn sorted_importance_rf_anova_descending() {
-        // 2 params, 1 objective: param0 importance=0.3, param1 importance=0.7
-        let result = make_result_with_rf_anova(&["p0", "p1"], vec![vec![0.3], vec![0.7]]);
-        let sorted = compute_sorted_importance(&result, &ImportanceMetric::RfAnova, 0);
-        assert_eq!(sorted.len(), 2);
-        assert_eq!(sorted[0].0, "p1");
-        assert!((sorted[0].1 - 0.7).abs() < 1e-9);
+    fn tree_importance_sorts_each_methods_scores() {
+        let tree = |first, second| TreeImportanceResult {
+            importances: vec![vec![first], vec![second]],
+            r_squared: vec![0.8],
+        };
+        let result = SensitivityResult {
+            param_names: vec!["p0".into(), "p1".into()],
+            rf_anova: Some(tree(0.3, 0.7)),
+            mdi: Some(tree(0.2, 0.8)),
+            permutation: Some(tree(0.4, 0.6)),
+            ..Default::default()
+        };
+        for (metric, high, low) in [
+            (ImportanceMetric::RfAnova, 0.7, 0.3),
+            (ImportanceMetric::Mdi, 0.8, 0.2),
+            (ImportanceMetric::Permutation, 0.6, 0.4),
+        ] {
+            assert_eq!(
+                compute_sorted_importance(&result, &metric, 0),
+                [("p1".to_owned(), high), ("p0".to_owned(), low)],
+                "{metric:?}"
+            );
+        }
     }
 
     #[test]
-    fn sorted_importance_sobol_returns_empty_from_sensitivity() {
+    fn importance_does_not_fall_back_to_unrelated_scores() {
         let result = make_result(&["x"], vec![0.5]);
-        // SobolFirst/SobolTotal are handled by the Sobol branch, not compute_sorted_importance
-        let sorted = compute_sorted_importance(&result, &ImportanceMetric::SobolFirst, 0);
-        assert!(sorted.is_empty());
-        let sorted = compute_sorted_importance(&result, &ImportanceMetric::SobolTotal, 0);
-        assert!(sorted.is_empty());
-    }
-
-    #[test]
-    fn sorted_importance_mdi_descending() {
-        // 2 params, 1 objective: param0 importance=0.2, param1 importance=0.8
-        let result = make_result_with_mdi(&["p0", "p1"], vec![vec![0.2], vec![0.8]]);
-        let sorted = compute_sorted_importance(&result, &ImportanceMetric::Mdi, 0);
-        assert_eq!(sorted.len(), 2);
-        assert_eq!(sorted[0].0, "p1");
-        assert!((sorted[0].1 - 0.8).abs() < 1e-9);
-    }
-
-    #[test]
-    fn importance_metric_mdi_label() {
-        assert_eq!(ImportanceMetric::Mdi.label(), "MDI");
-        assert!(!ImportanceMetric::Mdi.is_sobol());
-    }
-
-    #[test]
-    fn sorted_importance_mdi_no_data_returns_empty() {
-        let result = make_result(&["x"], vec![0.5]);
-        let sorted = compute_sorted_importance(&result, &ImportanceMetric::Mdi, 0);
-        assert!(sorted.is_empty());
+        for metric in [
+            ImportanceMetric::Mdi,
+            ImportanceMetric::Permutation,
+            ImportanceMetric::SobolFirst,
+            ImportanceMetric::SobolTotal,
+        ] {
+            assert!(
+                compute_sorted_importance(&result, &metric, 0).is_empty(),
+                "{metric:?}"
+            );
+        }
     }
 
     #[test]
@@ -811,38 +788,5 @@ mod tests {
         assert_eq!(total[0].0, "p0");
         assert!((total[0].1 - 0.8).abs() < 1e-9);
         assert_eq!(total[1], ("p1".into(), 0.3));
-    }
-
-    #[test]
-    fn test_permutation_is_not_sobol() {
-        assert!(!ImportanceMetric::Permutation.is_sobol());
-    }
-
-    #[test]
-    fn test_permutation_label() {
-        assert_eq!(ImportanceMetric::Permutation.label(), "Permutation");
-    }
-
-    #[test]
-    fn sorted_importance_permutation_descending() {
-        let result = SensitivityResult {
-            param_names: vec!["p0".to_string(), "p1".to_string()],
-            permutation: Some(TreeImportanceResult {
-                importances: vec![vec![0.2], vec![0.8]],
-                r_squared: vec![0.85],
-            }),
-            ..Default::default()
-        };
-        let sorted = compute_sorted_importance(&result, &ImportanceMetric::Permutation, 0);
-        assert_eq!(sorted.len(), 2);
-        assert_eq!(sorted[0].0, "p1");
-        assert!((sorted[0].1 - 0.8).abs() < 1e-9);
-    }
-
-    #[test]
-    fn sorted_importance_permutation_no_data_returns_empty() {
-        let result = make_result(&["x"], vec![0.5]);
-        let sorted = compute_sorted_importance(&result, &ImportanceMetric::Permutation, 0);
-        assert!(sorted.is_empty());
     }
 }

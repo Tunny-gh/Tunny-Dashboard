@@ -261,18 +261,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn convert_placeholders_no_params() {
-        assert_eq!(
-            convert_placeholders("SELECT 1 FROM studies"),
-            "SELECT 1 FROM studies"
-        );
-    }
-
-    #[test]
-    fn convert_placeholders_multiple() {
-        assert_eq!(
-            convert_placeholders("SELECT ? FROM t WHERE a = ? AND b = ? OR c = ?"),
-            "SELECT $1 FROM t WHERE a = $2 AND b = $3 OR c = $4"
-        );
+    fn convert_placeholders_numbered_in_query_order() {
+        for (query, expected) in [
+            ("SELECT 1 FROM studies", "SELECT 1 FROM studies"),
+            (
+                "SELECT ? FROM t WHERE a = ? AND b = ? OR c = ?",
+                "SELECT $1 FROM t WHERE a = $2 AND b = $3 OR c = $4",
+            ),
+        ] {
+            assert_eq!(convert_placeholders(query), expected);
+        }
     }
 }

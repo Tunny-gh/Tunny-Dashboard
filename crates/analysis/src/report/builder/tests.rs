@@ -575,35 +575,6 @@ fn multi_objective_trade_off_finding() {
 // =============================================================================
 
 #[test]
-fn zero_trials_does_not_panic() {
-    let meta = meta_single();
-    let df = DataFrame::from_trials(
-        &[],
-        &["a".to_string(), "b".to_string()],
-        &["obj0".to_string()],
-        &[],
-        &[],
-        0,
-    );
-    let report = build_study_report(&meta, &df, None, &source(), &opts());
-
-    assert_eq!(report.overview.complete_trials, 0);
-    assert_eq!(report.convergence.status, ConvergenceStatus::Insufficient);
-    assert!(report.convergence.series.is_empty());
-    match &report.outcome {
-        Outcome::SingleObj { best_trial, top_n } => {
-            assert!(best_trial.is_none());
-            assert!(top_n.is_empty());
-        }
-        _ => panic!("expected SingleObj"),
-    }
-    assert!(report.importance.is_none());
-    // Rendering must not panic either.
-    let _ = render_markdown(&report, ReportLang::En);
-    let _ = render_markdown(&report, ReportLang::Ja);
-}
-
-#[test]
 fn single_trial_robustness() {
     let meta = meta_single();
     let rows = vec![row(0, &[("a", 1.0), ("b", 2.0)], &[3.0])];
@@ -713,7 +684,7 @@ fn extras_produce_execution_and_pruning() {
 // =============================================================================
 
 #[test]
-fn markdown_contains_all_sections_for_full_study() {
+fn markdown_renders_full_study_with_timestamp() {
     let report = build_study_report(&meta_single(), &df_single(), None, &source(), &opts());
     let md = render_markdown(&report, ReportLang::En);
     for heading in [
@@ -733,6 +704,7 @@ fn markdown_contains_all_sections_for_full_study() {
             "markdown must contain heading: {heading}"
         );
     }
+    assert!(md.contains("Generated at: 2023-11-14T22:13:20Z (unix 1700000000)"));
     let ja = render_markdown(&report, ReportLang::Ja);
     assert!(ja.contains("## まとめ"));
     assert!(ja.contains("## 最適化結果"));

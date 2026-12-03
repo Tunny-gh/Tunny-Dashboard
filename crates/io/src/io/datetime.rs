@@ -166,121 +166,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_round_epoch_value() {
-        // 2024-01-01T00:00:00 UTC == 1704067200
-        assert_eq!(
-            parse_naive_datetime("2024-01-01T00:00:00"),
-            Some(1_704_067_200.0)
-        );
+    fn datetime_conversion_matches_unix_seconds() {
+        for (text, seconds) in [
+            ("1970-01-01T00:00:00.000000", 0.0),
+            ("1970-01-01T00:00:01.000001", 1.000_001),
+            ("2000-02-29T00:00:00.000000", 951_782_400.0),
+            ("2023-02-28T00:00:00.000000", 1_677_542_400.0),
+            ("2024-02-29T23:59:59.999999", 1_709_251_199.999_999),
+            ("2026-07-16T10:30:00.123456", 1_784_197_800.123_456),
+        ] {
+            assert_eq!(parse_naive_datetime(text), Some(seconds), "{text}");
+            assert_eq!(format_naive_datetime(seconds), text, "{seconds}");
+        }
     }
 
     #[test]
-    fn epoch_zero() {
-        assert_eq!(parse_naive_datetime("1970-01-01T00:00:00"), Some(0.0));
+    fn parses_journal_and_sqlite_timestamp_formats() {
+        for (text, seconds) in [
+            ("1970-01-01T00:00:00", 0.0),
+            ("2024-01-01 00:00:00", 1_704_067_200.0),
+            ("2024-01-01T01:02:03", 1_704_070_923.0),
+            ("2024-01-01T00:00:00.500000", 1_704_067_200.5),
+            ("2024-01-01 00:00:00.123", 1_704_067_200.123),
+        ] {
+            assert_eq!(parse_naive_datetime(text), Some(seconds), "{text}");
+        }
     }
 
     #[test]
-    fn parses_space_separator() {
-        assert_eq!(
-            parse_naive_datetime("2024-01-01 00:00:00"),
-            Some(1_704_067_200.0)
-        );
-    }
-
-    #[test]
-    fn parses_fractional_seconds() {
-        let v = parse_naive_datetime("2024-01-01T00:00:00.500000").unwrap();
-        assert!((v - 1_704_067_200.5).abs() < 1e-9);
-        let v = parse_naive_datetime("2024-01-01 00:00:00.123").unwrap();
-        assert!((v - 1_704_067_200.123).abs() < 1e-9);
-    }
-
-    #[test]
-    fn parses_time_of_day() {
-        // 2024-01-01T01:02:03 == 1704067200 + 3600 + 120 + 3
-        assert_eq!(
-            parse_naive_datetime("2024-01-01T01:02:03"),
-            Some(1_704_070_923.0)
-        );
-    }
-
-    #[test]
-    fn rejects_garbage() {
-        assert_eq!(parse_naive_datetime(""), None);
-        assert_eq!(parse_naive_datetime("not a date"), None);
-        assert_eq!(parse_naive_datetime("2024-01-01"), None);
-        assert_eq!(parse_naive_datetime("2024-01-01X00:00:00"), None);
-        assert_eq!(parse_naive_datetime("2024/01/01T00:00:00"), None);
-        assert_eq!(parse_naive_datetime("2024-13-01T00:00:00"), None);
-        assert_eq!(parse_naive_datetime("2024-01-01T25:00:00"), None);
-        assert_eq!(parse_naive_datetime("2024-01-01T00:00:00."), None);
-        assert_eq!(parse_naive_datetime("2024-01-01T00:00:xx"), None);
-    }
-
-    #[test]
-    fn rejects_invalid_day_for_month() {
-        // A day exceeding the month's day count is invalid (previously a uniform
-        // 1..=31 check would have accepted 2/31).
-        assert_eq!(parse_naive_datetime("2024-02-31T00:00:00"), None);
-        assert_eq!(parse_naive_datetime("2024-04-31T00:00:00"), None);
-        assert_eq!(parse_naive_datetime("2024-06-31T00:00:00"), None);
-        assert_eq!(parse_naive_datetime("2024-01-32T00:00:00"), None);
-        assert_eq!(parse_naive_datetime("2024-01-00T00:00:00"), None);
-    }
-
-    #[test]
-    fn leap_day_rules() {
-        // 2024 is a leap year (multiple of 4) → 2/29 is valid.
-        assert!(parse_naive_datetime("2024-02-29T00:00:00").is_some());
-        // 2023 is not a leap year → 2/29 is invalid.
-        assert_eq!(parse_naive_datetime("2023-02-29T00:00:00"), None);
-        // 1900 is a multiple of 100 (but not 400) → not a leap year.
-        assert_eq!(parse_naive_datetime("1900-02-29T00:00:00"), None);
-        // 2000 is a multiple of 400 → a leap year.
-        assert!(parse_naive_datetime("2000-02-29T00:00:00").is_some());
-        // 2/28 in a non-leap year is valid.
-        assert!(parse_naive_datetime("2023-02-28T00:00:00").is_some());
-    }
-
-    #[test]
-    fn leap_year_and_later_date() {
-        // 2024-02-29T12:00:00 (leap day). Compute via days_from_civil sanity.
-        let v = parse_naive_datetime("2024-02-29T12:00:00").unwrap();
-        // 2024-02-29 == day 19782 from epoch; *86400 + 43200
-        assert_eq!(v, 19_782.0 * 86_400.0 + 43_200.0);
-    }
-
-    /// `format_naive_datetime` always outputs 6 fixed digits of microseconds with a "T" separator.
-    #[test]
-    fn format_naive_datetime_epoch() {
-        assert_eq!(format_naive_datetime(0.0), "1970-01-01T00:00:00.000000");
-    }
-
-    #[test]
-    fn format_naive_datetime_matches_expected_string() {
-        let t = parse_naive_datetime("2026-07-16T10:30:00.123456").unwrap();
-        assert_eq!(format_naive_datetime(t), "2026-07-16T10:30:00.123456");
-    }
-
-    /// Round trip: for representative timestamps (epoch, normal time, leap-year
-    /// boundary), `parse_naive_datetime(&format_naive_datetime(t))` matches to
-    /// microsecond precision.
-    #[test]
-    fn datetime_roundtrip_representative_values() {
-        let cases = [
-            0.0,
-            parse_naive_datetime("2026-07-16T10:30:00.123456").unwrap(),
-            parse_naive_datetime("2024-02-29T23:59:59.999999").unwrap(),
-            parse_naive_datetime("2000-02-29T00:00:00.000000").unwrap(),
-            parse_naive_datetime("1970-01-01T00:00:01.000001").unwrap(),
-        ];
-        for t in cases {
-            let formatted = format_naive_datetime(t);
-            let roundtripped = parse_naive_datetime(&formatted).unwrap();
-            assert!(
-                (roundtripped - t).abs() < 1e-6,
-                "roundtrip mismatch: t={t} formatted={formatted} roundtripped={roundtripped}"
-            );
+    fn rejects_malformed_or_impossible_datetimes() {
+        for text in [
+            "",
+            "2024-01-01",
+            "2024-01-01X00:00:00",
+            "2024/01/01T00:00:00",
+            "2024-13-01T00:00:00",
+            "2024-01-01T25:00:00",
+            "2024-01-01T00:00:00.",
+            "2024-01-01T00:00:xx",
+            "2024-02-31T00:00:00",
+            "2024-04-31T00:00:00",
+            "2024-01-32T00:00:00",
+            "2024-01-00T00:00:00",
+            "2023-02-29T00:00:00",
+            "1900-02-29T00:00:00",
+        ] {
+            assert_eq!(parse_naive_datetime(text), None, "{text:?}");
         }
     }
 

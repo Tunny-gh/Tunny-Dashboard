@@ -228,14 +228,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_nested_chunks_and_items() {
+    fn parses_nested_chunks_and_preserves_escaped_names_and_values() {
         let xml = r#"<?xml version="1.0" encoding="utf-8"?>
-<Archive name="Root">
+<Archive name="Root &amp; 枝">
   <!--comment-->
-  <items count="1">
+  <items count="3">
     <item name="ArchiveVersion" type_name="gh_version" type_code="80">
       <Major>0</Major><Minor>2</Minor><Revision>2</Revision>
     </item>
+    <item name="名前 &quot;A&quot;" type_name="gh_string">値 &amp; &#x03B1; &#946;</item>
+    <item name="空" type_name="gh_string" />
   </items>
   <chunks count="1">
     <chunk name="Definition">
@@ -263,7 +265,9 @@ mod tests {
   </chunks>
 </Archive>"#;
         let root = parse_archive(xml).unwrap();
-        assert_eq!(root.name, "Root");
+        assert_eq!(root.name, "Root & 枝");
+        assert_eq!(root.item_text("名前 \"A\""), Some("値 & α β"));
+        assert_eq!(root.item_text("空"), Some(""));
         // A compound-type item's child element text doesn't leak into the value
         assert_eq!(root.item_text("ArchiveVersion"), Some(""));
         let objects = root
@@ -279,18 +283,6 @@ mod tests {
         );
         // XML escapes are unescaped
         assert_eq!(objs[1].item_text("Name"), Some("A & B"));
-    }
-
-    #[test]
-    fn preserves_unicode_and_escaped_names_and_values() {
-        let xml = r#"<Archive name="Root &amp; 枝">
-  <item name="名前 &quot;A&quot;" type_name="gh_string">値 &amp; &#x03B1; &#946;</item>
-  <item name="空" type_name="gh_string" />
-</Archive>"#;
-        let root = parse_archive(xml).unwrap();
-        assert_eq!(root.name, "Root & 枝");
-        assert_eq!(root.item_text("名前 \"A\""), Some("値 & α β"));
-        assert_eq!(root.item_text("空"), Some(""));
     }
 
     #[test]

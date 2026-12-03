@@ -266,143 +266,82 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_postgresql_scheme() {
-        let url = RdbUrl::parse("postgresql://user:pass@localhost:5432/db").unwrap();
-        assert_eq!(url.kind, RdbKind::Postgres);
-        assert_eq!(url.url, "postgresql://user:pass@localhost:5432/db");
+    fn parse_normalizes_supported_schemes() {
+        let location = "://user:pass@localhost:5432/db?connect_timeout=10";
+        for (scheme, kind, normalized_scheme) in [
+            ("postgresql", RdbKind::Postgres, "postgresql"),
+            ("postgres", RdbKind::Postgres, "postgresql"),
+            ("postgresql+psycopg2", RdbKind::Postgres, "postgresql"),
+            ("postgres+psycopg2", RdbKind::Postgres, "postgresql"),
+            ("mysql", RdbKind::Mysql, "mysql"),
+            ("mysql+pymysql", RdbKind::Mysql, "mysql"),
+        ] {
+            let parsed = RdbUrl::parse(&format!("{scheme}{location}"))
+                .unwrap_or_else(|| panic!("unrecognized scheme {scheme}"));
+            assert_eq!(parsed.kind, kind, "{scheme}");
+            assert_eq!(
+                parsed.url,
+                format!("{normalized_scheme}{location}"),
+                "{scheme}"
+            );
+        }
     }
 
     #[test]
-    fn parse_postgres_short_scheme_normalizes() {
-        let url = RdbUrl::parse("postgres://user:pass@localhost/db").unwrap();
-        assert_eq!(url.kind, RdbKind::Postgres);
-        assert_eq!(url.url, "postgresql://user:pass@localhost/db");
+    fn parse_rejects_non_server_locations() {
+        for location in [
+            "sqlite:///path/to/db.sqlite3",
+            "mongodb://localhost/db",
+            "/path/to/file.db",
+            "",
+        ] {
+            assert!(RdbUrl::parse(location).is_none(), "{location:?}");
+        }
     }
 
     #[test]
-    fn parse_mysql_scheme() {
-        let url = RdbUrl::parse("mysql://user:pass@localhost:3306/db").unwrap();
-        assert_eq!(url.kind, RdbKind::Mysql);
-        assert_eq!(url.url, "mysql://user:pass@localhost:3306/db");
+    fn masked_urls_without_passwords_are_unchanged() {
+        for input in [
+            "postgresql://tunny@127.0.0.1:5432/tunny_test",
+            "postgresql://127.0.0.1:5432/tunny_test",
+        ] {
+            assert_eq!(RdbUrl::parse(input).unwrap().masked(), input);
+        }
     }
 
     #[test]
-    fn parse_strips_sqlalchemy_driver_suffix_postgres() {
-        let url = RdbUrl::parse("postgresql+psycopg2://user:pass@localhost/db").unwrap();
-        assert_eq!(url.kind, RdbKind::Postgres);
-        assert_eq!(url.url, "postgresql://user:pass@localhost/db");
+    fn masked_replaces_password_and_preserves_other_url_parts() {
+        for (input, expected) in [
+            (
+                "postgresql://u:p@localhost:5432/db?sslmode=disable",
+                "postgresql://u:***@localhost:5432/db?sslmode=disable",
+            ),
+            (
+                "mysql://root:secret@localhost/db",
+                "mysql://root:***@localhost/db",
+            ),
+            (
+                "postgresql://user:p%40ss@localhost/db",
+                "postgresql://user:***@localhost/db",
+            ),
+            (
+                "postgresql://user:pa:ss@localhost/db",
+                "postgresql://user:***@localhost/db",
+            ),
+        ] {
+            assert_eq!(RdbUrl::parse(input).unwrap().masked(), expected, "{input}");
+        }
     }
 
     #[test]
-    fn parse_strips_sqlalchemy_driver_suffix_mysql() {
-        let url = RdbUrl::parse("mysql+pymysql://user:pass@localhost/db").unwrap();
-        assert_eq!(url.kind, RdbKind::Mysql);
-        assert_eq!(url.url, "mysql://user:pass@localhost/db");
-    }
-
-    #[test]
-    fn parse_strips_driver_suffix_postgres_short_scheme() {
-        let url = RdbUrl::parse("postgres+psycopg2://user:pass@localhost/db").unwrap();
-        assert_eq!(url.kind, RdbKind::Postgres);
-        assert_eq!(url.url, "postgresql://user:pass@localhost/db");
-    }
-
-    #[test]
-    fn parse_rejects_sqlite() {
-        assert!(RdbUrl::parse("sqlite:///path/to/db.sqlite3").is_none());
-    }
-
-    #[test]
-    fn parse_rejects_unknown_scheme() {
-        assert!(RdbUrl::parse("mongodb://localhost/db").is_none());
-        assert!(RdbUrl::parse("/path/to/file.db").is_none());
-        assert!(RdbUrl::parse("").is_none());
-    }
-
-    #[test]
-    fn masked_replaces_password() {
-        let url = RdbUrl::parse("postgresql://tunny:tunnypass@127.0.0.1:5432/tunny_test").unwrap();
-        assert_eq!(
-            url.masked(),
-            "postgresql://tunny:***@127.0.0.1:5432/tunny_test"
-        );
-    }
-
-    #[test]
-    fn masked_no_password_unchanged() {
-        let url = RdbUrl::parse("postgresql://tunny@127.0.0.1:5432/tunny_test").unwrap();
-        assert_eq!(url.masked(), "postgresql://tunny@127.0.0.1:5432/tunny_test");
-    }
-
-    #[test]
-    fn masked_no_userinfo_unchanged() {
-        let url = RdbUrl::parse("postgresql://127.0.0.1:5432/tunny_test").unwrap();
-        assert_eq!(url.masked(), "postgresql://127.0.0.1:5432/tunny_test");
-    }
-
-    #[test]
-    fn masked_without_port() {
-        let url = RdbUrl::parse("mysql://root:secret@localhost/db").unwrap();
-        assert_eq!(url.masked(), "mysql://root:***@localhost/db");
-    }
-
-    #[test]
-    fn masked_percent_encoded_password_is_kept_opaque() {
-        // Even when the password contains a percent-encoded '@' (=%40), the
-        // authority boundary check only looks at raw '@', so it is not
-        // misjudged (the %40 stays in the authority as-is).
-        let url = RdbUrl::parse("postgresql://user:p%40ss@localhost/db").unwrap();
-        assert_eq!(url.masked(), "postgresql://user:***@localhost/db");
-    }
-
-    #[test]
-    fn masked_password_with_colon_takes_first_colon_as_boundary() {
-        // Even when the password itself contains ':' (an unexpected case where
-        // it is not percent-encoded), the first ':' is treated as the
-        // user/password boundary, and everything after it is treated as the
-        // password and hidden.
-        let url = RdbUrl::parse("postgresql://user:pa:ss@localhost/db").unwrap();
-        assert_eq!(url.masked(), "postgresql://user:***@localhost/db");
-    }
-
-    #[test]
-    fn masked_with_query_string_and_path() {
-        let url = RdbUrl::parse("postgresql://u:p@localhost:5432/db?sslmode=disable").unwrap();
-        assert_eq!(
-            url.masked(),
-            "postgresql://u:***@localhost:5432/db?sslmode=disable"
-        );
-    }
-
-    #[test]
-    fn masked_password_with_unencoded_slash_fails_closed() {
-        // When the password contains an un-encoded '/', the authority boundary
-        // check cuts off earlier, and the real '@' appears afterward. Confirm
-        // it is fully masked by the fail-closed path, and that neither the raw
-        // password nor the raw URL appears in the output.
-        let url = RdbUrl::parse("postgresql://user:pa/ss@host/db").unwrap();
-        let masked = url.masked();
-        assert!(!masked.contains("pa/ss"));
-        assert!(!masked.contains(&url.url));
-        assert_eq!(masked, "postgresql://***");
-    }
-
-    #[test]
-    fn masked_password_with_unencoded_question_mark_fails_closed() {
-        let url = RdbUrl::parse("postgresql://user:pa?ss@host/db").unwrap();
-        let masked = url.masked();
-        assert!(!masked.contains("pa?ss"));
-        assert!(!masked.contains(&url.url));
-        assert_eq!(masked, "postgresql://***");
-    }
-
-    #[test]
-    fn masked_password_with_unencoded_hash_fails_closed() {
-        let url = RdbUrl::parse("mysql://user:pa#ss@host/db").unwrap();
-        let masked = url.masked();
-        assert!(!masked.contains("pa#ss"));
-        assert!(!masked.contains(&url.url));
-        assert_eq!(masked, "mysql://***");
+    fn masked_password_with_unencoded_authority_delimiters_fails_closed() {
+        for (input, expected) in [
+            ("postgresql://user:pa/ss@host/db", "postgresql://***"),
+            ("postgresql://user:pa?ss@host/db", "postgresql://***"),
+            ("mysql://user:pa#ss@host/db", "mysql://***"),
+        ] {
+            assert_eq!(RdbUrl::parse(input).unwrap().masked(), expected, "{input}");
+        }
     }
 
     #[test]
@@ -417,109 +356,70 @@ mod tests {
     }
 
     #[test]
-    fn check_tls_precondition_sslmode_require_is_err() {
-        let err = check_tls_precondition("postgresql://u:p@localhost/db?sslmode=require")
-            .expect_err("sslmode=require should be rejected");
-        assert!(err.contains("sslmode=require"));
+    fn check_tls_precondition_rejects_unsupported_tls_options() {
+        for (input, option) in [
+            (
+                "postgresql://u:p@localhost/db?sslmode=require",
+                "sslmode=require",
+            ),
+            (
+                "postgresql://u:p@db.example.com/db?sslmode=require",
+                "sslmode=require",
+            ),
+            (
+                "mysql://u:p@localhost/db?ssl-mode=REQUIRED",
+                "ssl-mode=REQUIRED",
+            ),
+        ] {
+            let err = check_tls_precondition(input).expect_err("TLS options must be rejected");
+            assert!(err.contains(option), "{input}: {err}");
+        }
     }
-
-    #[test]
-    fn check_tls_precondition_sslmode_disable_is_ok() {
-        assert!(check_tls_precondition("postgresql://u:p@localhost/db?sslmode=disable").is_ok());
-    }
-
-    #[test]
-    fn check_tls_precondition_sslmode_disable_case_insensitive_is_ok() {
-        // Case variants of "disable" are accepted.
-        assert!(check_tls_precondition("postgresql://u:p@localhost/db?sslmode=DISABLE").is_ok());
-    }
-
-    #[test]
-    fn check_tls_precondition_sslmode_disabled_word_is_ok() {
-        // Both "disable" and "DISABLED" notations are accepted case-insensitively.
-        assert!(check_tls_precondition("postgresql://u:p@localhost/db?sslmode=DISABLED").is_ok());
-    }
-
-    #[test]
-    fn check_tls_precondition_mysql_ssl_mode_required_is_err() {
-        let err = check_tls_precondition("mysql://u:p@localhost/db?ssl-mode=REQUIRED")
-            .expect_err("ssl-mode=REQUIRED should be rejected");
-        assert!(err.contains("ssl-mode=REQUIRED"));
-    }
-
-    #[test]
-    fn check_tls_precondition_mysql_ssl_mode_disable_is_ok() {
-        assert!(check_tls_precondition("mysql://u:p@localhost/db?ssl-mode=disable").is_ok());
-    }
-
-    #[test]
-    fn check_tls_precondition_other_query_params_are_ignored() {
-        assert!(check_tls_precondition("postgresql://u:p@localhost/db?connect_timeout=10").is_ok());
-    }
-
-    #[test]
-    fn check_tls_precondition_ignores_fragment() {
-        // Everything after '#' is a fragment, so even if a string like
-        // sslmode=... appears there, it is not treated as a query parameter.
-        assert!(
-            check_tls_precondition("postgresql://u:p@localhost/db?a=1#sslmode=require").is_ok()
-        );
-    }
-
-    // ── M9: plaintext connections to non-local hosts require explicit opt-in ───────────────────
 
     #[test]
     fn check_tls_precondition_loopback_hosts_allow_plaintext_without_sslmode() {
-        // Loopback allows a plaintext connection even without sslmode specified.
-        assert!(check_tls_precondition("postgresql://u:p@localhost/db").is_ok());
-        assert!(check_tls_precondition("postgresql://u:p@localhost:5432/db").is_ok());
-        assert!(check_tls_precondition("postgresql://u:p@127.0.0.1:5432/db").is_ok());
-        assert!(check_tls_precondition("postgresql://u:p@127.1.2.3/db").is_ok());
-        assert!(check_tls_precondition("postgresql://u:p@[::1]:5432/db").is_ok());
-        assert!(check_tls_precondition("mysql://u:p@LOCALHOST:3306/db").is_ok());
-        // Same even without userinfo.
-        assert!(check_tls_precondition("postgresql://127.0.0.1/db").is_ok());
+        for input in [
+            "postgresql://u:p@localhost/db",
+            "postgresql://u:p@localhost:5432/db?connect_timeout=10#sslmode=require",
+            "postgresql://u:p@127.0.0.1:5432/db",
+            "postgresql://127.1.2.3/db",
+            "postgresql://u:p@[::1]:5432/db",
+            "mysql://u:p@LOCALHOST:3306/db",
+            "mysql://u@127.0.0.1?connect_timeout=10",
+        ] {
+            assert_eq!(check_tls_precondition(input), Ok(()), "{input}");
+        }
     }
 
     #[test]
-    fn check_tls_precondition_remote_host_without_sslmode_is_err() {
-        let err = check_tls_precondition("postgresql://u:p@db.example.com:5432/db")
-            .expect_err("remote host without sslmode must be rejected");
-        assert!(err.contains("sslmode=disable"), "err: {err}");
-    }
-
-    #[test]
-    fn check_tls_precondition_remote_mysql_without_ssl_mode_is_err() {
-        let err = check_tls_precondition("mysql://u:p@10.0.0.5:3306/db")
-            .expect_err("remote host without ssl-mode must be rejected");
-        assert!(err.contains("ssl-mode=disable"), "err: {err}");
-    }
-
-    #[test]
-    fn check_tls_precondition_remote_host_with_sslmode_disable_is_ok() {
-        // Even for a non-local host, a plaintext connection is allowed if disable is explicitly given (opt-in).
-        assert!(
-            check_tls_precondition("postgresql://u:p@db.example.com:5432/db?sslmode=disable")
-                .is_ok()
-        );
-        assert!(check_tls_precondition("mysql://u:p@10.0.0.5/db?ssl-mode=disable").is_ok());
-    }
-
-    #[test]
-    fn check_tls_precondition_remote_host_with_sslmode_require_is_err() {
-        // Even for a non-local host, require-style values are blocked as before
-        // (an explicit error, not a nudge toward disable).
-        let err = check_tls_precondition("postgresql://u:p@db.example.com/db?sslmode=require")
-            .expect_err("sslmode=require must be rejected");
-        assert!(err.contains("sslmode=require"), "err: {err}");
+    fn check_tls_precondition_remote_hosts_require_plaintext_opt_in() {
+        for (host, option, spellings) in [
+            (
+                "postgresql://u:p@db.example.com:5432/db",
+                "sslmode",
+                &["disable", "DISABLE", "DISABLED"][..],
+            ),
+            ("mysql://u:p@10.0.0.5:3306/db", "ssl-mode", &["disable"][..]),
+        ] {
+            let err = check_tls_precondition(host).expect_err("explicit opt-in is required");
+            assert!(err.contains(&format!("{option}=disable")), "{host}: {err}");
+            for spelling in spellings {
+                let input = format!("{host}?{option}={spelling}");
+                assert_eq!(check_tls_precondition(&input), Ok(()), "{input}");
+            }
+        }
     }
 
     #[test]
     fn check_tls_precondition_lookalike_hosts_are_not_loopback() {
-        // Do not mistakenly allow non-local hosts that resemble localhost / 127.*.
-        assert!(check_tls_precondition("postgresql://u:p@localhost.evil.com/db").is_err());
-        assert!(check_tls_precondition("postgresql://u:p@127.0.0.1.evil.com/db").is_err());
-        assert!(check_tls_precondition("postgresql://u:p@1127.0.0.1/db").is_err());
+        for input in [
+            "postgresql://u:p@localhost.evil.com/db",
+            "postgresql://u:p@127.0.0.1.evil.com/db",
+            "postgresql://u:p@1127.0.0.1/db",
+            "not-a-url",
+        ] {
+            assert!(check_tls_precondition(input).is_err(), "{input}");
+        }
     }
 
     // ── explicit opt-in detection for plaintext connections (for UI pre-notification) ────────────────────
@@ -551,23 +451,5 @@ mod tests {
         assert!(!has_explicit_plaintext_optin(
             "postgresql://u:p@h/db#sslmode=disable"
         ));
-    }
-
-    #[test]
-    fn extract_host_variants() {
-        assert_eq!(
-            extract_host("postgresql://u:p@localhost:5432/db"),
-            Some("localhost")
-        );
-        assert_eq!(
-            extract_host("postgresql://db.example.com/db"),
-            Some("db.example.com")
-        );
-        assert_eq!(extract_host("postgresql://u:p@[::1]:5432/db"), Some("::1"));
-        assert_eq!(
-            extract_host("mysql://u@127.0.0.1?ssl-mode=disable"),
-            Some("127.0.0.1")
-        );
-        assert_eq!(extract_host("not-a-url"), None);
     }
 }

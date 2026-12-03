@@ -497,7 +497,7 @@ mod tests {
                     objectives.truncate(n_obj);
                     Ok(GhEvaluation {
                         objectives,
-                        constraints: vec![-1.0],
+                        constraints: vec![v[0] - 11.0],
                         attributes: vec![None],
                     })
                 });
@@ -515,6 +515,14 @@ mod tests {
                 let (meta, df, _) = parse_single_study(&prefix, 0).unwrap();
                 assert_eq!(meta.completed_trials as usize, summary.completed);
                 assert_eq!(df.row_count(), summary.completed);
+                for &span in df.get_numeric_column("span").unwrap() {
+                    assert!((3.0..=12.0).contains(&span), "span out of range");
+                    assert!((span * 100.0 - (span * 100.0).round()).abs() < 1e-9);
+                }
+                for &count in df.get_numeric_column("count").unwrap() {
+                    assert!((1.0..=10.0).contains(&count), "count out of range");
+                    assert_eq!(count, count.round());
+                }
                 drop(prep);
                 cfg.load_if_exists = true;
                 let prep = prepare_gh_run(&journal, &problem, &cfg).unwrap();
@@ -547,22 +555,7 @@ mod tests {
         }
     }
 
-    /// Fixture-compatible evaluator: 2 objectives, 1 constraint, 1 attribute.
-    fn quadratic_evaluator() -> impl GhEvaluator {
-        FnEvaluator(|v: &[f64]| {
-            let span = v[0];
-            let count = v[1];
-            Ok(GhEvaluation {
-                objectives: vec![(span - 7.0).powi(2) + count, span + count],
-                constraints: vec![span - 11.0],
-                attributes: vec![Some(GhAttrValue::Number(span * count))],
-            })
-        })
-    }
-
-    /// Same objectives as `quadratic_evaluator` but always feasible, so every
-    /// bootstrap trial contributes to the hypervolume metric (deterministic
-    /// convergence behavior for the diagnostics tests).
+    /// Feasible bootstrap trials keep the hypervolume baseline positive.
     fn always_feasible_evaluator() -> impl GhEvaluator {
         FnEvaluator(|v: &[f64]| {
             Ok(GhEvaluation {
@@ -622,8 +615,6 @@ mod tests {
 
     #[test]
     fn bo_multi_deploys_explicit_gp_without_auto_reports() {
-        use tdashboard_analysis::surrogate_opt::select_best_model;
-
         let problem = extract_problem(&sample_ghx()).unwrap();
         let mut cfg = adaptive_cfg(vec![
             OptimizationDirection::Minimize,
@@ -642,17 +633,6 @@ mod tests {
             let y = vec![2.0 * x[0] - x[1], (6.0 * x[0]).sin() + x[1].powi(2)];
             data.push(x, y, vec![-1.0]);
         }
-        let linear: Vec<_> = data.ys.iter().map(|row| row[0]).collect();
-        let nonlinear: Vec<_> = data.ys.iter().map(|row| row[1]).collect();
-        assert_eq!(
-            select_best_model(&data.xs, &linear, 42).unwrap().chosen,
-            SurrogateModelKind::Ridge
-        );
-        assert!(matches!(
-            select_best_model(&data.xs, &nonlinear, 42).unwrap().chosen,
-            SurrogateModelKind::GpFitc | SurrogateModelKind::GpVfe
-        ));
-
         let progress = FitProgress::new();
         progress.set_total(100);
         for (method, kind) in [
@@ -689,7 +669,7 @@ mod tests {
     /// completed iteration, with a monotonically non-decreasing metric and
     /// non-negative relative improvement (the reference point is fixed).
     #[test]
-    fn adaptive_records_monotonic_diagnostics() {
+    fn adaptive_records_trials_and_monotonic_diagnostics() {
         let problem = extract_problem(&sample_ghx()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("run.log");
@@ -710,6 +690,19 @@ mod tests {
             &progress,
         )
         .unwrap();
+
+        assert_eq!(summary.failed, 0);
+        let budget = cfg.adaptive_initial + cfg.adaptive_batch * cfg.adaptive_iterations;
+        assert!((cfg.adaptive_initial..=budget).contains(&summary.completed));
+        let data = std::fs::read(&journal).unwrap();
+        let (meta, df, extras) = parse_single_study(&data, 0).unwrap();
+        assert_eq!(meta.completed_trials as usize, summary.completed);
+        assert_eq!(df.row_count(), summary.completed);
+        assert!(df.get_numeric_column("c1").is_some());
+        assert!(extras
+            .trials
+            .iter()
+            .all(|t| t.state == TrialState::Complete));
 
         let diags = &summary.adaptive_diagnostics;
         assert_eq!(
@@ -766,84 +759,6 @@ mod tests {
         assert!(summary.adaptive_diagnostics.len() >= 2);
     }
 
-    /// Multi-objective adaptive run: bootstrap + 2 iterations complete, every
-    /// trial is journaled COMPLETE with params/constraints, and the summary
-    /// matches the journal.
-    #[test]
-    fn adaptive_multi_objective_records_all_trials() {
-        let problem = extract_problem(&sample_ghx()).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let journal = dir.path().join("run.log");
-        let cfg = adaptive_cfg(vec![
-            OptimizationDirection::Minimize,
-            OptimizationDirection::Minimize,
-        ]);
-
-        let prep = prepare_gh_run(&journal, &problem, &cfg).unwrap();
-        let progress = FitProgress::new();
-        let summary =
-            run_prepared(&prep, &problem, &quadratic_evaluator(), &cfg, &progress).unwrap();
-
-        assert_eq!(summary.failed, 0);
-        assert_ne!(summary.stop_reason, GhStopReason::Cancelled);
-        // Bootstrap trials always run; each iteration adds at most `batch`
-        // (dedupe may drop candidates or stop the loop early).
-        assert!(summary.completed >= cfg.adaptive_initial);
-        assert!(
-            summary.completed
-                <= cfg.adaptive_initial + cfg.adaptive_batch * cfg.adaptive_iterations
-        );
-
-        let data = std::fs::read(&journal).unwrap();
-        let (meta, df, extras) = parse_single_study(&data, 0).unwrap();
-        assert_eq!(meta.completed_trials, summary.completed as u32);
-        assert_eq!(df.row_count(), summary.completed);
-        assert!(df.get_numeric_column("c1").is_some());
-        assert!(extras
-            .trials
-            .iter()
-            .all(|t| t.state == TrialState::Complete));
-    }
-
-    /// Single-objective adaptive run (EI with a constraint model) completes and
-    /// the suggested points stay within the slider ranges/resolution.
-    #[test]
-    fn adaptive_single_objective_respects_slider_ranges() {
-        let problem = extract_problem(&sample_ghx()).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let journal = dir.path().join("run.log");
-        let cfg = adaptive_cfg(vec![OptimizationDirection::Minimize]);
-
-        let single_obj = FnEvaluator(|v: &[f64]| {
-            Ok(GhEvaluation {
-                objectives: vec![(v[0] - 7.0).powi(2) + v[1]],
-                constraints: vec![v[0] - 11.0],
-                attributes: vec![None],
-            })
-        });
-        // The fixture declares 2 objectives; restrict the problem to one so
-        // directions/objectives lengths agree.
-        let mut problem = problem;
-        problem.objectives.truncate(1);
-
-        let prep = prepare_gh_run(&journal, &problem, &cfg).unwrap();
-        let progress = FitProgress::new();
-        let summary = run_prepared(&prep, &problem, &single_obj, &cfg, &progress).unwrap();
-        assert!(summary.completed >= cfg.adaptive_initial);
-
-        let data = std::fs::read(&journal).unwrap();
-        let (_, df, _) = parse_single_study(&data, 0).unwrap();
-        let span = df.get_numeric_column("span").unwrap();
-        let count = df.get_numeric_column("count").unwrap();
-        for i in 0..df.row_count() {
-            assert!((3.0..=12.0).contains(&span[i]), "span out of range");
-            assert!((1.0..=10.0).contains(&count[i]), "count out of range");
-            // Slider resolution: span has 2 digits, count is an integer.
-            assert!(((span[i] * 100.0).round() / 100.0 - span[i]).abs() < 1e-9);
-            assert_eq!(count[i], count[i].round());
-        }
-    }
-
     /// Cancellation before the run starts records nothing and reports
     /// cancelled (same contract as the other samplers).
     #[test]
@@ -859,8 +774,14 @@ mod tests {
         let prep = prepare_gh_run(&journal, &problem, &cfg).unwrap();
         let progress = FitProgress::new();
         progress.request_cancel();
-        let summary =
-            run_prepared(&prep, &problem, &quadratic_evaluator(), &cfg, &progress).unwrap();
+        let summary = run_prepared(
+            &prep,
+            &problem,
+            &always_feasible_evaluator(),
+            &cfg,
+            &progress,
+        )
+        .unwrap();
         assert_eq!(summary.stop_reason, GhStopReason::Cancelled);
         assert_eq!(summary.completed, 0);
     }

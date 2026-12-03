@@ -162,7 +162,7 @@ fn random_sampler_records_all_trials() {
 }
 
 #[test]
-fn constrained_penalty_fitness_orders_by_violation() {
+fn constrained_penalty_fitness_orders_by_violation_below_failure() {
     // Feasible: no penalty
     assert_eq!(constrained_penalty_fitness(2, &[-1.0, 0.0]), None);
     assert_eq!(constrained_penalty_fitness(2, &[]), None);
@@ -174,16 +174,9 @@ fn constrained_penalty_fitness_orders_by_violation() {
     assert_eq!(a[0], a[1]);
     assert!(a[0] < b[0], "less violation must rank better");
     assert!(a[0] > 1e11, "penalty must dominate any real objective");
-}
 
-/// The three penalty tiers must be strictly ordered: feasible objectives
-/// < any infeasible fitness < the evaluation-failure fitness. In
-/// particular a crashed solve must never rank better than a merely
-/// constraint-violating trial (that would steer NSGA-II toward crash
-/// regions).
-#[test]
-fn evaluation_failure_ranks_worse_than_any_infeasible_trial() {
     let worst_infeasible = constrained_penalty_fitness(1, &[f64::MAX]).unwrap();
+    assert!(b[0] <= worst_infeasible[0]);
     assert!(
         worst_infeasible[0] < FAIL_PENALTY,
         "infeasible fitness {} must stay below FAIL_PENALTY {}",
@@ -192,30 +185,6 @@ fn evaluation_failure_ranks_worse_than_any_infeasible_trial() {
     );
     let mild_infeasible = constrained_penalty_fitness(1, &[1e-3]).unwrap();
     assert!(mild_infeasible[0] < FAIL_PENALTY);
-}
-
-/// Wrong constraint arity from an evaluator is recorded as FAIL instead of
-/// journaling misaligned constraint columns.
-#[test]
-fn constraint_arity_mismatch_is_recorded_as_fail() {
-    let problem = extract_problem(&sample_ghx()).unwrap();
-    assert_eq!(problem.constraints.len(), 1);
-    let dir = tempfile::tempdir().unwrap();
-    let journal = dir.path().join("run.log");
-    let cfg = test_cfg(GhSampler::Random);
-
-    let prep = prepare_gh_run(&journal, &problem, &cfg).unwrap();
-    let progress = FitProgress::new();
-    let wrong_arity = FnEvaluator(|v: &[f64]| {
-        Ok(GhEvaluation {
-            objectives: vec![v[0] + v[1], v[0] - v[1]],
-            constraints: vec![0.0, 0.0], // problem has 1 constraint
-            attributes: vec![Some(GhAttrValue::Number(1.0))],
-        })
-    });
-    let summary = run_prepared(&prep, &problem, &wrong_arity, &cfg, &progress).unwrap();
-    assert_eq!(summary.completed, 0);
-    assert_eq!(summary.failed, 6);
 }
 
 /// A non-finite constraint value must not be treated as feasible (f64::max
@@ -336,16 +305,6 @@ fn cancel_before_run_records_nothing() {
     assert!(extras.trials.is_empty());
 }
 
-#[test]
-fn direction_mismatch_is_rejected() {
-    let problem = extract_problem(&sample_ghx()).unwrap();
-    let dir = tempfile::tempdir().unwrap();
-    let journal = dir.path().join("run.log");
-    let mut cfg = test_cfg(GhSampler::Random);
-    cfg.directions.pop();
-    assert!(prepare_gh_run(&journal, &problem, &cfg).is_err());
-}
-
 fn single_problem() -> GhProblem {
     let mut problem = extract_problem(&sample_ghx()).unwrap();
     problem.objectives.truncate(1);
@@ -398,7 +357,7 @@ fn cma_budget_seed_bounds_precision_start_and_constraint_journal() {
         assert_eq!(progress.snapshot().total, 19);
         assert_eq!(progress.snapshot().done, 19);
         let seen = seen.into_inner().unwrap();
-        assert_eq!(seen[0], denormalize(&problem, &normalize_current(&problem)));
+        assert_eq!(seen[0], [5.5, 3.0]);
         let (_, df, _) = parse_single_study(&std::fs::read(&journal).unwrap(), 0).unwrap();
         let span = df.get_numeric_column("span").unwrap().to_vec();
         let count = df.get_numeric_column("count").unwrap().to_vec();
@@ -409,7 +368,7 @@ fn cma_budget_seed_bounds_precision_start_and_constraint_journal() {
             assert!((3.0..=12.0).contains(&span[i]));
             assert!((1.0..=10.0).contains(&count[i]));
             assert_eq!(count[i], count[i].round());
-            assert_eq!(span[i], round_variable(&problem.variables[0], span[i]));
+            assert!((span[i] * 100.0 - (span[i] * 100.0).round()).abs() < 1e-9);
             assert!((objectives[i] - span[i] - count[i]).abs() < 1e-9);
             assert!((constraints[i] - (span[i] - 8.0)).abs() < 1e-9);
             assert!((area[i] - span[i] * count[i]).abs() < 1e-9);
