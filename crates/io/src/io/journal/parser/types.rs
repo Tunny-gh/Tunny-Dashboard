@@ -1,9 +1,4 @@
-/// The optimization direction (minimize / maximize).
-#[derive(Debug, Clone, PartialEq)]
-pub enum OptimizationDirection {
-    Minimize,
-    Maximize,
-}
+pub use tdashboard_study::Direction as OptimizationDirection;
 
 /// Study metadata (parameter/objective/attribute name lists, trial counts, etc.).
 #[derive(Debug, Clone)]

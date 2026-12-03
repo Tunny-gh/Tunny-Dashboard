@@ -737,7 +737,7 @@ fn check_pdp_rebound_consumers(two_dimensional: bool) {
                     );
                     assert_eq!(widgets.pdp_chart.result.is_some(), finished);
                     if let Some(result) = &widgets.pdp_chart.result {
-                        assert_eq!(result.x_values.len(), 5);
+                        assert_eq!(result.grid.len(), 5);
                         assert_eq!(result.param_name, "x");
                     }
                     assert_eq!(widgets.pdp_chart.cache.is_empty(), !finished);

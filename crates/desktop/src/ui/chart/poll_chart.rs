@@ -160,9 +160,7 @@ fn poll_importance_chart(
         ArdResult, MdiResult, PermutationResult, RfAnovaResult, RidgeResult, SensitivityResult,
         ShapResult, SobolResult,
     };
-    use crate::ui::widgets::importance_chart::{
-        core_sensitivity_metric, ImportanceMetric, SOBOL_SAMPLE_COUNT,
-    };
+    use crate::ui::widgets::importance_chart::{ImportanceMetric, SOBOL_SAMPLE_COUNT};
     let cached = if metric.is_sobol() {
         app_state
             .sobol_cache
@@ -178,7 +176,7 @@ fn poll_importance_chart(
         return;
     }
     let selection = Preparation::Sensitivity {
-        method: heatmap_method(metric),
+        method: metric.analysis_method(),
         objective: Some(obj_idx),
         feasible_only,
         samples: SOBOL_SAMPLE_COUNT,
@@ -237,7 +235,9 @@ fn poll_importance_chart(
                     }
                 }
                 _ => {
-                    let core = core_sensitivity_metric(metric)
+                    let core = metric
+                        .analysis_method()
+                        .metric()
                         .expect("A non-Sobol/ARD metric has a core method");
                     let Some(r) = core.compute_checked(df, obj_idx) else {
                         return AppMessage::SensitivityError(
@@ -320,7 +320,7 @@ fn poll_sensitivity_heatmap(
         AnalysisKind::Heatmap,
         (metric.cache_id(), feasible_only),
         Preparation::Sensitivity {
-            method: heatmap_method(metric),
+            method: metric.analysis_method(),
             objective: None,
             feasible_only,
             samples: crate::ui::widgets::importance_chart::SOBOL_SAMPLE_COUNT,
@@ -385,16 +385,7 @@ fn poll_pdp_chart(
                 objective,
                 model_type,
                 feasible_only,
-                result: crate::state::messages::PdpResult1d {
-                    x_values: r.grid,
-                    y_values: r.values,
-                    y_upper: r.y_upper,
-                    y_lower: r.y_lower,
-                    ice_lines: vec![],
-                    r2: Some(r.r_squared),
-                    param_name: r.param_name,
-                    objective_name: r.objective_name,
-                },
+                result: r,
             }
         },
     );
@@ -432,15 +423,7 @@ fn poll_pdp_chart_2d(
             req.n_grid,
             &req.model_type,
         ) {
-            Some(r) => AppMessage::Pdp2dDone(crate::state::messages::PdpResult2d {
-                x_values: r.x_values,
-                y_values: r.y_values,
-                z_values: r.z_values,
-                param1_name: r.param1_name,
-                param2_name: r.param2_name,
-                objective_name: r.objective_name,
-                uncertainties: r.uncertainties,
-            }),
+            Some(r) => AppMessage::Pdp2dDone(r),
             None => AppMessage::Error("PDP 2D computation failed".into()),
         },
     );
@@ -509,7 +492,6 @@ fn poll_mcdm_charts(
     chart_id: &ChartId,
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
-    let ctx = app_state.current_study.as_ref().unwrap();
     let (controls, source) = match chart_id {
         ChartId::McdmRankChart => (&mut widgets.mcdm_chart.controls, McdmChartSource::Rank),
         ChartId::McdmScatterChart => (
@@ -521,23 +503,7 @@ fn poll_mcdm_charts(
             McdmChartSource::Scatter3D,
         ),
     };
-    dispatch_mcdm_entropy(
-        app_state,
-        controls,
-        ctx,
-        &ctx.meta.objective_names,
-        source,
-        tx,
-    );
-    dispatch_mcdm_compute(
-        app_state,
-        controls,
-        ctx,
-        &ctx.meta.objective_names,
-        &ctx.meta.directions,
-        source,
-        tx,
-    );
+    dispatch_mcdm(app_state, controls, source, tx);
 }
 fn poll_artifact_gallery(
     app_state: &AppState,
@@ -545,33 +511,18 @@ fn poll_artifact_gallery(
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
     use crate::ui::widgets::artifact_gallery::ArtifactViewMode;
-    let ctx = app_state.current_study.as_ref().unwrap();
     match widgets.artifact_gallery.mode {
         ArtifactViewMode::Cluster if !app_state.study_streaming => {
             if let Some(req) = widgets.artifact_gallery.cluster_pending.take() {
                 dispatch_cluster(app_state, req, ClusterChartSource::ArtifactGallery, tx);
             }
         }
-        ArtifactViewMode::Mcdm => {
-            let controls = &mut widgets.artifact_gallery.mcdm;
-            dispatch_mcdm_entropy(
-                app_state,
-                controls,
-                ctx,
-                &ctx.meta.objective_names,
-                McdmChartSource::ArtifactGallery,
-                tx,
-            );
-            dispatch_mcdm_compute(
-                app_state,
-                controls,
-                ctx,
-                &ctx.meta.objective_names,
-                &ctx.meta.directions,
-                McdmChartSource::ArtifactGallery,
-                tx,
-            );
-        }
+        ArtifactViewMode::Mcdm => dispatch_mcdm(
+            app_state,
+            &mut widgets.artifact_gallery.mcdm,
+            McdmChartSource::ArtifactGallery,
+            tx,
+        ),
         _ => {}
     }
 }
@@ -633,35 +584,21 @@ pub(crate) fn poll_trial_table_work(
 ) {
     app_state.analysis_consumer.set(widgets.analysis_consumer);
     use crate::ui::widgets::trial_table::TrialTableMode;
-    let Some(ctx) = app_state.current_study.as_ref() else {
+    if app_state.current_study.is_none() {
         return;
-    };
+    }
     match widgets.trial_table.mode {
         TrialTableMode::Cluster if !app_state.study_streaming => {
             if let Some(req) = widgets.trial_table.cluster.pending_compute.take() {
                 dispatch_cluster(app_state, req, ClusterChartSource::Table, tx);
             }
         }
-        TrialTableMode::Mcdm => {
-            let controls = &mut widgets.trial_table.mcdm.controls;
-            dispatch_mcdm_entropy(
-                app_state,
-                controls,
-                ctx,
-                &ctx.meta.objective_names,
-                McdmChartSource::Table,
-                tx,
-            );
-            dispatch_mcdm_compute(
-                app_state,
-                controls,
-                ctx,
-                &ctx.meta.objective_names,
-                &ctx.meta.directions,
-                McdmChartSource::Table,
-                tx,
-            );
-        }
+        TrialTableMode::Mcdm => dispatch_mcdm(
+            app_state,
+            &mut widgets.trial_table.mcdm.controls,
+            McdmChartSource::Table,
+            tx,
+        ),
         _ => {}
     }
 }

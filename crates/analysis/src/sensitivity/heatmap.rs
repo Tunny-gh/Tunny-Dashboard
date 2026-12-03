@@ -2,6 +2,7 @@
 //! from single-metric readiness/errors.
 use super::*;
 use crate::dataframe::DataFrame;
+use crate::results::HeatmapMatrix;
 
 #[derive(Clone, Copy, Debug)]
 pub enum HeatmapMethod {
@@ -16,24 +17,17 @@ pub enum HeatmapMethod {
     Ard,
 }
 
-pub struct HeatmapData {
-    pub param_names: Vec<String>,
-    pub unsupported_categorical: Vec<String>,
-    pub objective_names: Vec<String>,
-    pub values: Vec<Vec<f64>>,
-    pub signed: bool,
-}
-
 impl HeatmapMethod {
-    fn metric(self) -> Option<Box<dyn SensitivityMetric>> {
+    /// Returns the shared single-objective metric when this method has one.
+    pub fn metric(self) -> Option<&'static dyn SensitivityMetric> {
         match self {
-            Self::Spearman => Some(Box::new(SpearmanMetric)),
-            Self::Ridge => Some(Box::new(RidgeMetric)),
-            Self::RfAnova => Some(Box::new(RfAnovaMetric)),
-            Self::Mdi => Some(Box::new(MdiMetric)),
-            Self::Shap => Some(Box::new(ShapMetric)),
-            Self::Permutation => Some(Box::new(PermutationMetric)),
-            _ => None,
+            Self::Spearman => Some(&SpearmanMetric),
+            Self::Ridge => Some(&RidgeMetric),
+            Self::RfAnova => Some(&RfAnovaMetric),
+            Self::Mdi => Some(&MdiMetric),
+            Self::Shap => Some(&ShapMetric),
+            Self::Permutation => Some(&PermutationMetric),
+            Self::SobolFirst | Self::SobolTotal | Self::Ard => None,
         }
     }
 
@@ -68,7 +62,7 @@ impl HeatmapMethod {
     }
 }
 
-pub fn compute_heatmap(df: &DataFrame, method: HeatmapMethod, n_samples: usize) -> HeatmapData {
+pub fn compute_heatmap(df: &DataFrame, method: HeatmapMethod, n_samples: usize) -> HeatmapMatrix {
     let signed = matches!(method, HeatmapMethod::Spearman | HeatmapMethod::Ridge);
     let (param_names, unsupported_categorical): (Vec<_>, Vec<_>) = df
         .param_col_names()
@@ -102,7 +96,7 @@ pub fn compute_heatmap(df: &DataFrame, method: HeatmapMethod, n_samples: usize) 
             }
         }
     }
-    HeatmapData {
+    HeatmapMatrix {
         param_names,
         unsupported_categorical,
         objective_names,

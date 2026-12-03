@@ -17,7 +17,7 @@ use tdashboard_analysis::extras::StudyExtras;
 use tdashboard_analysis::report::ReportLang;
 
 #[cfg(test)]
-use crate::state::app_state::{Direction, StudyMeta};
+use crate::state::app_state::StudyMeta;
 use crate::state::messages::AppMessage;
 use crate::ui::widgets::report_modal::{export_paths, ReportFormat};
 
@@ -148,16 +148,7 @@ fn to_core_meta(
     df: &DataFrame,
     extras: Option<&StudyExtras>,
 ) -> tdashboard_analysis::projection::StudyMeta {
-    use tdashboard_analysis::projection::{OptimizationDirection, StudyMeta as CoreStudyMeta};
-
-    let directions = meta
-        .directions
-        .iter()
-        .map(|d| match d {
-            Direction::Minimize => OptimizationDirection::Minimize,
-            Direction::Maximize => OptimizationDirection::Maximize,
-        })
-        .collect();
+    use tdashboard_analysis::projection::StudyMeta as CoreStudyMeta;
 
     let mut user_attr_names: Vec<String> = df
         .user_attr_numeric_col_names()
@@ -175,7 +166,7 @@ fn to_core_meta(
     CoreStudyMeta {
         study_id: meta.study_id,
         name: meta.name.clone(),
-        directions,
+        directions: meta.directions.clone(),
         completed_trials: meta.completed_trials as u32,
         total_trials,
         param_names: meta.param_names.clone(),
@@ -271,7 +262,7 @@ mod tests {
         StudyMeta {
             study_id: 1,
             name: "study-a".to_string(),
-            directions: vec![Direction::Minimize],
+            directions: vec![tdashboard_study::Direction::Minimize],
             completed_trials: 3,
             param_names: vec!["x".to_string()],
             objective_names: vec!["y".to_string()],

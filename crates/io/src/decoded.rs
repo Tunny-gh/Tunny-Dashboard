@@ -57,10 +57,7 @@ pub(crate) fn metadata(meta: &crate::journal::parser::StudyMeta) -> StudyMetadat
             .map(|(i, d)| ObjectiveDescriptor {
                 index: ObjectiveIndex(i as u32),
                 name: meta.objective_names.get(i).cloned(),
-                direction: match d {
-                    crate::journal::parser::OptimizationDirection::Minimize => Direction::Minimize,
-                    crate::journal::parser::OptimizationDirection::Maximize => Direction::Maximize,
-                },
+                direction: *d,
             })
             .collect(),
         declared_bounds: meta

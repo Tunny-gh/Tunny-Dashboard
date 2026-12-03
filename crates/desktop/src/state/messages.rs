@@ -4,6 +4,7 @@ use crate::state::app_state::{
 use crate::state::results::{ConvergenceHistory, EntropyResult};
 use crate::ui::widgets::cluster_scatter::ClusterCacheKey;
 use crate::ui::widgets::mcdm_chart::McdmCacheKey;
+use tdashboard_analysis::pdp::{PdpResult1d, PdpResult2d};
 
 /// The chart that started clustering. Results are shared via the config key,
 /// but execution state (spinner / error) must be reflected on the originating
@@ -26,34 +27,6 @@ pub enum McdmChartSource {
     Scatter3D,
     Table,
     ArtifactGallery,
-}
-
-// ============================================================
-// PDP Result types (placeholder for TASK-2025)
-// ============================================================
-
-#[derive(Debug, Clone)]
-pub struct PdpResult1d {
-    pub x_values: Vec<f64>,
-    pub y_values: Vec<f64>,
-    pub y_upper: Option<Vec<f64>>,
-    pub y_lower: Option<Vec<f64>>,
-    pub ice_lines: Vec<Vec<f64>>,
-    pub r2: Option<f64>,
-    pub param_name: String,
-    pub objective_name: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct PdpResult2d {
-    pub x_values: Vec<f64>,
-    pub y_values: Vec<f64>,
-    pub z_values: Vec<Vec<f64>>,
-    pub param1_name: String,
-    pub param2_name: String,
-    pub objective_name: String,
-    /// Posterior variance grid (GP methods only).
-    pub uncertainties: Option<Vec<Vec<f64>>>,
 }
 
 #[derive(Debug, Clone)]

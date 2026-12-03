@@ -315,7 +315,11 @@ fn sqlite_snapshot_interleaved_acquisition() {
                         Change::Transition => {
                             assert_eq!(actual["meta"]["name"], "old");
                             assert_eq!(actual["extras"][1]["state"], "RUNNING");
-                            assert_eq!(actual["rows"].as_array().unwrap().len(), 2);
+                            assert_eq!(actual["meta"]["complete"], old["meta"]["complete"]);
+                            assert_eq!(
+                                actual["rows"].as_array().unwrap().len(),
+                                old["rows"].as_array().unwrap().len()
+                            );
                             assert_eq!(actual["rows"][0]["values"], json!([20.0]));
                         }
                     }

@@ -5778,7 +5778,6 @@ version = "0.1.0"
 dependencies = [
  "mysql",
  "postgres",
- "rayon",
  "regex",
  "rusqlite",
  "serde",

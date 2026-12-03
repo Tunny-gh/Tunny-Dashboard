@@ -162,7 +162,7 @@ pub(super) fn build_sensitivity_csv(
 
 pub(super) fn build_pdp_csv(_app_state: &AppState, widgets: &WidgetStates) -> Option<String> {
     let r = widgets.pdp_chart.result.as_ref()?;
-    if r.x_values.is_empty() {
+    if r.grid.is_empty() {
         return None;
     }
     let mut w = CsvWriter::new();
@@ -173,7 +173,7 @@ pub(super) fn build_pdp_csv(_app_state: &AppState, widgets: &WidgetStates) -> Op
         "lower_ci",
         "upper_ci",
     ]);
-    for (i, (&x, &y)) in r.x_values.iter().zip(r.y_values.iter()).enumerate() {
+    for (i, (&x, &y)) in r.grid.iter().zip(&r.values).enumerate() {
         let lower = r.y_lower.as_ref().and_then(|v| v.get(i)).copied();
         let upper = r.y_upper.as_ref().and_then(|v| v.get(i)).copied();
         w.row([

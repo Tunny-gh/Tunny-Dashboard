@@ -434,7 +434,7 @@ fn cma_minimizes_and_maximizes_real_objective() {
     ] {
         let cfg = GhRunConfig {
             sampler: GhSampler::CmaEs,
-            directions: vec![direction.clone()],
+            directions: vec![direction],
             cma_generations: 10,
             ..GhRunConfig::default()
         };

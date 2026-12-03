@@ -4,10 +4,10 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use std::sync::Arc;
-use tdashboard_study::{AttributeValue, Number, ObjectiveIndex};
+use tdashboard_study::{AttributeValue, Number, ObjectiveIndex, TrialState};
 
 use crate::decoded::TrialRow;
-use crate::extras::{StudyExtras, TrialExtra, TrialState};
+use crate::extras::{parse_rdb_trial_state, StudyExtras, TrialExtra};
 use crate::io::datetime::parse_naive_datetime;
 use crate::io::journal::parser::distribution::Distribution;
 use crate::io::journal::parser::StudyMeta;
@@ -16,6 +16,7 @@ use crate::io::rdb::backend::{OptunaBackend, SqlParam, SqlValue};
 use super::study_list::{fetch_directions, fetch_metric_names, objective_names_for};
 use super::{ensure_optuna_schema, query_scalar_i64};
 
+#[derive(Default)]
 struct TrialAccum {
     observations: std::collections::BTreeMap<String, tdashboard_study::ParameterObservation>,
     attributes: std::collections::BTreeMap<String, Arc<AttributeValue>>,
@@ -64,15 +65,8 @@ impl RdbStudyRows {
             .into_iter()
             .zip(self.extras.trials)
             .map(|(record, extra)| {
-                let state = match extra.state {
-                    crate::extras::TrialState::Running => tdashboard_study::TrialState::Running,
-                    crate::extras::TrialState::Complete => tdashboard_study::TrialState::Complete,
-                    crate::extras::TrialState::Pruned => tdashboard_study::TrialState::Pruned,
-                    crate::extras::TrialState::Fail => tdashboard_study::TrialState::Fail,
-                    crate::extras::TrialState::Waiting => tdashboard_study::TrialState::Waiting,
-                };
                 let mut trial =
-                    TrialRecord::new(key, record.id, StudyTrialNumber(record.number), state);
+                    TrialRecord::new(key, record.id, StudyTrialNumber(record.number), extra.state);
                 metadata
                     .observed_parameters
                     .extend(record.parameters.keys().cloned());
@@ -92,7 +86,7 @@ impl RdbStudyRows {
                         .map(|(s, v)| (s, Number(v)))
                         .collect(),
                 );
-                if state == tdashboard_study::TrialState::Complete {
+                if extra.state == TrialState::Complete {
                     trial.completed_order = Some(order);
                     order += 1;
                 }
@@ -103,11 +97,7 @@ impl RdbStudyRows {
     }
 }
 
-/// Phase 2: reads all COMPLETE trials for the given study, and returns the
-/// finalized metadata and row data.
-/// Since this is the intermediate representation before `DataFrame` assembly,
-/// `parse_single_study` is just a wrapper that passes it straight to
-/// `DataFrame::from_trials`.
+/// Reads the selected study and returns owned records for all trial states.
 ///
 /// This decoder does not start a read transaction. The caller must supply a
 /// backend session spanning all queries when a consistent snapshot is required.
@@ -147,64 +137,21 @@ pub fn parse_single_study_rows(
     // ── extras: supplementary info for all trials (all states) — state / datetime / intermediate values ──
     let extras = fetch_study_extras(backend, sid)?;
 
-    // ── trials (COMPLETE only, ascending trial_id) ────────────────────────
-    let mut trial_order: Vec<u32> = Vec::new();
-    let mut accum: HashMap<u32, TrialAccum> = HashMap::new();
-    backend.query_for_each(
-        "SELECT trial_id, number FROM trials \
-         WHERE study_id = ? AND state = 'COMPLETE' ORDER BY trial_id",
-        &[SqlParam::I64(sid)],
-        &mut |row| {
-            let trial_id = row[0]
-                .as_i64()
-                .ok_or_else(|| "Failed to read trials: trial_id is not an integer".to_string())?;
-            let number = row[1]
-                .as_i64()
-                .ok_or_else(|| "Failed to read trials: number is not an integer".to_string())?;
-            // Skip rows whose id column doesn't fit in u32 (don't silently truncate).
-            let (Ok(trial_id), Ok(number)) = (u32::try_from(trial_id), u32::try_from(number))
-            else {
-                return Ok(());
-            };
-            trial_order.push(trial_id);
-            accum.insert(
-                trial_id,
-                TrialAccum {
-                    observations: Default::default(),
-                    attributes: Default::default(),
-                    constraint_present: false,
-                    distribution_metadata: Default::default(),
-                    trial_number: number,
-                    objective_values: Vec::new(),
-                    param_display: HashMap::new(),
-                    param_category_label: HashMap::new(),
-                    user_attrs_numeric: HashMap::new(),
-                    user_attrs_string: HashMap::new(),
-                    user_attrs_json: HashMap::new(),
-                    constraint_values: Vec::new(),
-                },
-            );
-            Ok(())
-        },
-    )?;
-
-    let complete: std::collections::HashSet<_> = trial_order.iter().copied().collect();
+    let mut trial_order = Vec::new();
+    let mut accum = HashMap::with_capacity(extras.trials.len());
     for trial in &extras.trials {
-        accum.entry(trial.trial_id).or_insert_with(|| TrialAccum {
-            observations: Default::default(),
-            attributes: Default::default(),
-            constraint_present: false,
-            distribution_metadata: Default::default(),
-            trial_number: trial.trial_number,
-            objective_values: Vec::new(),
-            param_display: HashMap::new(),
-            param_category_label: HashMap::new(),
-            user_attrs_numeric: HashMap::new(),
-            user_attrs_string: HashMap::new(),
-            user_attrs_json: HashMap::new(),
-            constraint_values: Vec::new(),
-        });
+        if trial.state == TrialState::Complete {
+            trial_order.push(trial.trial_id);
+        }
+        accum.insert(
+            trial.trial_id,
+            TrialAccum {
+                trial_number: trial.trial_number,
+                ..Default::default()
+            },
+        );
     }
+    let complete: std::collections::HashSet<_> = trial_order.iter().copied().collect();
 
     // ── trial_values ──────────────────────────────────────────────────
     backend.query_for_each(
@@ -530,7 +477,7 @@ fn fetch_study_extras(backend: &mut dyn OptunaBackend, sid: i64) -> Result<Study
             trials.push(TrialExtra {
                 trial_id,
                 trial_number: number,
-                state: TrialState::from_rdb_str(state),
+                state: parse_rdb_trial_state(state),
                 datetime_start: datetime_start.and_then(parse_naive_datetime),
                 datetime_complete: datetime_complete.and_then(parse_naive_datetime),
                 intermediate_values: Vec::new(),

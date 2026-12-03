@@ -1,12 +1,12 @@
-use crate::state::messages::PdpResult1d;
 use crate::state::types::StudyView;
 use crate::theme::chart_colors::{
-    COLOR_ICE_LINE, COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO, COLOR_PDP_CI,
-    COLOR_PDP_CI_LEGEND, COLOR_PDP_LINE,
+    COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO, COLOR_PDP_CI, COLOR_PDP_CI_LEGEND,
+    COLOR_PDP_LINE,
 };
 use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
 use std::collections::HashMap;
+use tdashboard_analysis::pdp::PdpResult1d;
 
 /// Classification of an observed point (colored using the same scheme as the scatter
 /// chart family). Shared by the observed-data overlays of 1D / 2D PDP.
@@ -384,10 +384,8 @@ impl PdpChart {
         result: &PdpResult1d,
         observed: &[([f64; 2], ObservedKind)],
     ) {
-        // Display R²
-        if let Some(r2) = result.r2 {
-            ui.label(format!("R²: {:.2} ({})", r2, r2_quality(r2)));
-        }
+        let r2 = result.r_squared;
+        ui.label(format!("R²: {:.2} ({})", r2, r2_quality(r2)));
 
         egui_plot::Plot::new("pdp_1d_plot")
             .unified_nav()
@@ -401,7 +399,7 @@ impl PdpChart {
                 // interval renders it accurately.
                 if let (Some(upper), Some(lower)) = (&result.y_upper, &result.y_lower) {
                     let fill = COLOR_PDP_CI();
-                    let xs = &result.x_values;
+                    let xs = &result.grid;
                     let n = xs.len();
                     for i in 0..n.saturating_sub(1) {
                         let quad = vec![
@@ -426,26 +424,11 @@ impl PdpChart {
                     );
                 }
 
-                // ICE lines
-                for ice in &result.ice_lines {
-                    let pts: egui_plot::PlotPoints = result
-                        .x_values
-                        .iter()
-                        .zip(ice.iter())
-                        .map(|(&x, &y)| [x, y])
-                        .collect();
-                    plot_ui.line(
-                        egui_plot::Line::new("", pts)
-                            .width(0.5)
-                            .color(COLOR_ICE_LINE()),
-                    );
-                }
-
                 // PDP mean curve
                 let main_pts: egui_plot::PlotPoints = result
-                    .x_values
+                    .grid
                     .iter()
-                    .zip(result.y_values.iter())
+                    .zip(&result.values)
                     .map(|(&x, &y)| [x, y])
                     .collect();
                 plot_ui.line(
@@ -493,18 +476,17 @@ mod tests {
             "ridge",
             false,
             PdpResult1d {
-                x_values: vec![0.0],
-                y_values: vec![0.8],
+                grid: vec![0.0],
+                values: vec![0.8],
                 y_upper: None,
                 y_lower: None,
-                ice_lines: vec![],
-                r2: Some(0.8),
+                r_squared: 0.8,
                 param_name: "x".into(),
                 objective_name: "y".into(),
             },
         );
         chart.queue_compute("y");
-        assert_eq!(chart.result.as_ref().unwrap().y_values, [0.8]);
+        assert_eq!(chart.result.as_ref().unwrap().values, [0.8]);
         let request = chart
             .pending_compute
             .as_ref()
@@ -535,12 +517,11 @@ mod tests {
             ModelType::Ridge.to_str(),
             false,
             PdpResult1d {
-                x_values: vec![0.0, 1.0],
-                y_values: vec![1.0, 2.0],
+                grid: vec![0.0, 1.0],
+                values: vec![1.0, 2.0],
                 y_upper: None,
                 y_lower: None,
-                ice_lines: vec![],
-                r2: Some(0.9),
+                r_squared: 0.9,
                 param_name: "x0".to_string(),
                 objective_name: "obj0".into(),
             },

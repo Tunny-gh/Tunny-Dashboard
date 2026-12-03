@@ -1,6 +1,7 @@
 use super::comparison::{objective_color, paint_scores, ObjectiveImportance};
 use crate::state::app_state::{SensitivityResult, SobolResult};
 use crate::theme::chart_colors::{COLOR_FIT_HIGH, COLOR_FIT_LOW, COLOR_FIT_MID};
+use tdashboard_analysis::sensitivity::heatmap::HeatmapMethod;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
@@ -19,6 +20,20 @@ pub enum ImportanceMetric {
 }
 
 impl ImportanceMetric {
+    pub(crate) fn analysis_method(self) -> HeatmapMethod {
+        match self {
+            Self::Spearman => HeatmapMethod::Spearman,
+            Self::Ridge => HeatmapMethod::Ridge,
+            Self::RfAnova => HeatmapMethod::RfAnova,
+            Self::Mdi => HeatmapMethod::Mdi,
+            Self::Shap => HeatmapMethod::Shap,
+            Self::Permutation => HeatmapMethod::Permutation,
+            Self::SobolFirst => HeatmapMethod::SobolFirst,
+            Self::SobolTotal => HeatmapMethod::SobolTotal,
+            Self::Ard => HeatmapMethod::Ard,
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             ImportanceMetric::Spearman => "Spearman",
@@ -77,29 +92,6 @@ pub const SOBOL_SAMPLE_COUNT: usize = 1024;
 
 pub const ALL_OBJECTIVES: usize = usize::MAX;
 pub type ImportanceKey = (u8, usize, bool);
-
-/// Constructs the corresponding core sensitivity metric from an
-/// `ImportanceMetric`. Returns `None` for Sobol, since it uses the dedicated
-/// `compute_sobol_from_df` path. Lets ImportanceChart and Sensitivity Heatmap
-/// share the same mapping table.
-pub fn core_sensitivity_metric(
-    metric: ImportanceMetric,
-) -> Option<Box<dyn tdashboard_analysis::sensitivity::SensitivityMetric>> {
-    use tdashboard_analysis::sensitivity::{
-        MdiMetric, PermutationMetric, RfAnovaMetric, RidgeMetric, ShapMetric, SpearmanMetric,
-    };
-    Some(match metric {
-        ImportanceMetric::Spearman => Box::new(SpearmanMetric),
-        ImportanceMetric::Ridge => Box::new(RidgeMetric),
-        ImportanceMetric::RfAnova => Box::new(RfAnovaMetric),
-        ImportanceMetric::Mdi => Box::new(MdiMetric),
-        ImportanceMetric::Shap => Box::new(ShapMetric),
-        ImportanceMetric::Permutation => Box::new(PermutationMetric),
-        ImportanceMetric::SobolFirst | ImportanceMetric::SobolTotal | ImportanceMetric::Ard => {
-            return None
-        }
-    })
-}
 
 /// Sensitivity analysis bar chart widget
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -627,14 +619,13 @@ mod tests {
 
     #[test]
     fn core_metric_none_only_for_sobol() {
-        assert!(core_sensitivity_metric(ImportanceMetric::Spearman).is_some());
-        assert!(core_sensitivity_metric(ImportanceMetric::Ridge).is_some());
-        assert!(core_sensitivity_metric(ImportanceMetric::RfAnova).is_some());
-        assert!(core_sensitivity_metric(ImportanceMetric::Mdi).is_some());
-        assert!(core_sensitivity_metric(ImportanceMetric::Shap).is_some());
-        assert!(core_sensitivity_metric(ImportanceMetric::Permutation).is_some());
-        assert!(core_sensitivity_metric(ImportanceMetric::SobolFirst).is_none());
-        assert!(core_sensitivity_metric(ImportanceMetric::SobolTotal).is_none());
+        use ImportanceMetric::*;
+        for metric in [Spearman, Ridge, RfAnova, Mdi, Shap, Permutation] {
+            assert!(metric.analysis_method().metric().is_some(), "{metric:?}");
+        }
+        for metric in [SobolFirst, SobolTotal, Ard] {
+            assert!(metric.analysis_method().metric().is_none(), "{metric:?}");
+        }
     }
 
     #[test]

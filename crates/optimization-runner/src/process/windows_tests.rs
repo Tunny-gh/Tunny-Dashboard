@@ -62,6 +62,22 @@ fn windows_retry_counts_attempts_and_preserves_failure_text() {
 }
 
 #[test]
+fn mismatched_parameter_count_is_rejected_before_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let evaluator = ProcessEvaluator::new(definition(command(
+        "Set-Content started.txt started; Write-Output 'f=1'",
+        dir.path(),
+    )))
+    .unwrap();
+
+    assert_eq!(
+        evaluator.evaluate(&[]).unwrap_err(),
+        "expected 1 parameter values, got 0"
+    );
+    assert!(!dir.path().join("started.txt").exists());
+}
+
+#[test]
 fn windows_timeout_kills_hanging_command() {
     let dir = tempfile::tempdir().unwrap();
     let mut cmd = command("Start-Sleep -Seconds 10", dir.path());

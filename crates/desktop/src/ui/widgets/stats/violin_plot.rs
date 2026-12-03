@@ -3,18 +3,10 @@ use std::sync::Arc;
 
 use crate::state::types::StudyView;
 use crate::theme::chart_colors::{COLOR_BAR_ACCENT, COLOR_BAR_PRIMARY};
-use crate::ui::widgets::common::axis_labels::{draw_plot_x_labels, plot_x_label_band};
-use crate::ui::widgets::common::plot_legend::AutoLegend;
-use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
-use crate::ui::widgets::distribution::{DistributionCache, DistributionSelection, ViolinData};
+use crate::ui::widgets::distribution::{
+    show_grouped_plot, DistributionCache, DistributionSelection, ViolinData,
+};
 use tdashboard_analysis::statistics::ViolinCurve;
-
-/// Width assumed for the y axis on the very first frame, before the plot has reported
-/// its actual frame. From the second frame on, the measured width is used instead.
-const Y_AXIS_WIDTH_GUESS: f32 = 56.0;
-
-/// Floor on the plot height, so a long rotated label band cannot collapse the violins.
-const MIN_PLOT_HEIGHT: f32 = 80.0;
 
 /// Half-width of a violin at its widest point (in x-axis units). Every violin is
 /// scaled to this same maximum width.
@@ -61,41 +53,19 @@ impl ViolinPlotChart {
             return;
         }
         let labels: Vec<String> = curves.iter().map(|(name, _)| name.clone()).collect();
-        // Each group is placed at its integer index; reserve a band below the plot
-        // for rotated/slanted names, exactly like the box plot does.
-        let avail = ui.available_size();
-        let width_memo_id = ui.id().with("violin_plot_x_label_band_width");
-        let plot_width = ui
-            .data(|d| d.get_temp::<f32>(width_memo_id))
-            .filter(|w| *w > 0.0)
-            .unwrap_or_else(|| (avail.x - Y_AXIS_WIDTH_GUESS).max(1.0));
-        let plan = plot_x_label_band(ui, &labels, plot_width, self.selection.group_by.as_deref());
-        let plot_height =
-            (avail.y - plan.height - ui.spacing().item_spacing.y).max(MIN_PLOT_HEIGHT);
-        let resp = egui_plot::Plot::new("violin_plot_plot")
-            .unified_nav()
-            .show_axes([false, true])
-            .height(plot_height)
-            .y_axis_label(
-                self.selection
-                    .value
-                    .as_ref()
-                    .map(|v| v.label())
-                    .unwrap_or_default(),
-            )
-            .show_with_auto_legend(ui, |plot_ui| {
-                apply_wheel_zoom(plot_ui);
+        show_grouped_plot(
+            ui,
+            "violin_plot_plot",
+            &labels,
+            &self.selection,
+            |plot_ui| {
                 plot_ui.add(ViolinItem::new(
                     curves,
                     COLOR_BAR_PRIMARY(),
                     COLOR_BAR_ACCENT(),
                 ));
-            });
-        let measured_width = resp.transform.frame().width();
-        ui.data_mut(|d| d.insert_temp(width_memo_id, measured_width));
-        let (band, _) =
-            ui.allocate_exact_size(egui::vec2(avail.x, plan.height), egui::Sense::hover());
-        draw_plot_x_labels(ui, band, &resp.transform, &labels, &plan);
+            },
+        );
     }
 }
 

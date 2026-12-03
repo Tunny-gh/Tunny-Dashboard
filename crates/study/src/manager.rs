@@ -279,7 +279,26 @@ impl StudyManager {
             if record.study != self.key
                 || record.key.source != self.key.source
                 || !changed_keys.insert(record.key)
+                || record.artifacts.iter().any(|a| a.trial != record.key)
+                || record
+                    .intermediate
+                    .windows(2)
+                    .any(|pair| pair[0].0 > pair[1].0)
             {
+                return Err(StudyError::InvalidRecord);
+            }
+            if record.parameters.values().any(|observation| {
+                matches!(
+                    (&observation.distribution, &observation.value),
+                    (
+                        Some(Distribution::Categorical { .. }),
+                        ParameterValue::Numeric(_)
+                    ) | (
+                        Some(Distribution::Numeric { .. }),
+                        ParameterValue::Category(_)
+                    )
+                )
+            }) {
                 return Err(StudyError::InvalidRecord);
             }
             if let Some(old) = base.trial(record.key) {
@@ -343,36 +362,8 @@ impl StudyManager {
             width: 0,
         };
         for trial in candidate.trials.iter() {
-            if !numbers.insert(trial.number) || trial.artifacts.iter().any(|a| a.trial != trial.key)
-            {
+            if !numbers.insert(trial.number) {
                 return Err(StudyError::InvalidRecord);
-            }
-            if trial
-                .intermediate
-                .windows(2)
-                .any(|pair| pair[0].0 > pair[1].0)
-            {
-                return Err(StudyError::InvalidRecord);
-            }
-            for observation in trial.parameters.values() {
-                match (&observation.distribution, &observation.value) {
-                    (Some(Distribution::Categorical { .. }), ParameterValue::Numeric(_))
-                    | (Some(Distribution::Numeric { .. }), ParameterValue::Category(_)) => {
-                        return Err(StudyError::InvalidRecord)
-                    }
-                    (
-                        Some(Distribution::Numeric {
-                            kind,
-                            step,
-                            discrete,
-                            ..
-                        }),
-                        _,
-                    ) if *discrete != kind.is_discrete(step.map(|s| s.0)) => {
-                        return Err(StudyError::InvalidRecord)
-                    }
-                    _ => {}
-                }
             }
             if trial.state == TrialState::Complete {
                 let order = trial.completed_order.ok_or(StudyError::InvalidRecord)?;

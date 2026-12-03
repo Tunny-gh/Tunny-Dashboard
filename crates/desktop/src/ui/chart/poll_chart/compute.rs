@@ -10,30 +10,22 @@ pub(crate) fn numeric_param_names(ctx: &StudyContext) -> Vec<String> {
 /// Computes the all-parameter x all-objective sensitivity matrix `values[param][obj]` for the selected
 /// method. For Sobol (First/Total), indices are extracted from a single all-objective computation;
 /// for other methods, each column is filled by evaluating the single-objective metric per objective.
-/// The method-to-core-metric mapping is shared with ImportanceChart via `core_sensitivity_metric`.
 pub(super) fn compute_sensitivity_heatmap(
     metric: crate::ui::widgets::importance_chart::ImportanceMetric,
     feasible_only: bool,
     df: &tdashboard_analysis::dataframe::DataFrame,
 ) -> AppMessage {
-    use crate::state::results::HeatmapMatrix;
     use crate::ui::widgets::importance_chart::SOBOL_SAMPLE_COUNT;
     let result = tdashboard_analysis::sensitivity::heatmap::compute_heatmap(
         df,
-        heatmap_method(metric),
+        metric.analysis_method(),
         SOBOL_SAMPLE_COUNT,
     );
 
     AppMessage::SensitivityHeatmapDone {
         metric,
         feasible_only,
-        result: HeatmapMatrix {
-            param_names: result.param_names,
-            unsupported_categorical: result.unsupported_categorical,
-            objective_names: result.objective_names,
-            values: result.values,
-            signed: result.signed,
-        },
+        result,
     }
 }
 
@@ -46,31 +38,13 @@ fn single_obj_param_score(
     metric: crate::ui::widgets::importance_chart::ImportanceMetric,
     param_idx: usize,
 ) -> f64 {
-    heatmap_method(metric).score(r, param_idx)
-}
-
-pub(super) fn heatmap_method(
-    metric: crate::ui::widgets::importance_chart::ImportanceMetric,
-) -> tdashboard_analysis::sensitivity::heatmap::HeatmapMethod {
-    use crate::ui::widgets::importance_chart::ImportanceMetric as M;
-    use tdashboard_analysis::sensitivity::heatmap::HeatmapMethod as H;
-    match metric {
-        M::Spearman => H::Spearman,
-        M::Ridge => H::Ridge,
-        M::RfAnova => H::RfAnova,
-        M::Mdi => H::Mdi,
-        M::Shap => H::Shap,
-        M::Permutation => H::Permutation,
-        M::SobolFirst => H::SobolFirst,
-        M::SobolTotal => H::SobolTotal,
-        M::Ard => H::Ard,
-    }
+    metric.analysis_method().score(r, param_idx)
 }
 
 #[cfg(test)]
 mod categorical_tests {
     use super::*;
-    use crate::ui::widgets::importance_chart::{core_sensitivity_metric, ImportanceMetric};
+    use crate::ui::widgets::importance_chart::ImportanceMetric;
     use tdashboard_analysis::dataframe::{DataFrame, TrialRow};
 
     #[test]
@@ -112,7 +86,7 @@ mod categorical_tests {
                 assert_eq!(result.values.len(), usize::from(mixed));
                 if mixed {
                     assert_eq!(result.param_names, vec!["x"]);
-                    let core = core_sensitivity_metric(metric).unwrap();
+                    let core = metric.analysis_method().metric().unwrap();
                     let scores = &result.values[0];
                     assert_eq!(scores.len(), 2);
                     for (obj, score) in scores.iter().enumerate() {

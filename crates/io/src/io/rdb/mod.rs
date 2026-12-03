@@ -2,9 +2,7 @@
 //!
 //! Isolates the per-backend (SQLite/PostgreSQL/MySQL) differences in connection
 //! handling and type conversion into the `OptunaBackend` trait (`backend.rs`),
-//! consolidating the query-building logic itself into `generic.rs`. Phase A
-//! provides only the SQLite implementation (`sqlite_backend.rs`), with
-//! `crate::io::sqlite` acting as a thin compatibility layer that delegates here.
+//! consolidating shared queries in `generic.rs`.
 
 mod backend;
 mod generic;
@@ -22,8 +20,6 @@ pub use backend::{OptunaBackend, SqlParam, SqlValue};
 pub use generic::{
     parse_single_study_rows, scan_study_list, study_fingerprint, RdbStudyRows, StudyFingerprint,
 };
-// `RdbFingerprintSession` is defined within this module (mod.rs), so no re-export is needed
-// (the `pub struct` can already be referenced directly as `tdashboard_io::rdb::RdbFingerprintSession`).
 pub use mysql_backend::MysqlBackend;
 pub use postgres_backend::PostgresBackend;
 pub use sqlite_backend::SqliteBackend;
@@ -67,41 +63,9 @@ pub fn parse_single_study_rows_url(url: &RdbUrl, study_id: u32) -> Result<RdbStu
     }
 }
 
-/// A reusable connection session for public fingerprint queries.
-///
-/// `study_fingerprint_url` connects and disconnects on every call, which incurs
-/// the cost of re-establishing a connection for callers that repeatedly query.
-/// This session holds a
-/// connection (`Box<dyn OptunaBackend>`) and reuses it across `fingerprint`
-/// calls. If fetching the fingerprint fails, the connection itself may be
-/// broken, so this type does not auto-reconnect internally; instead the caller
-/// is expected to drop the session and `connect` again next time.
-/// The Dashboard itself uses explicit Reload rather than polling.
-pub struct RdbFingerprintSession {
-    backend: Box<dyn OptunaBackend>,
-}
-
-impl RdbFingerprintSession {
-    /// Connects to the `RdbUrl` and creates a reusable session.
-    pub fn connect(url: &RdbUrl) -> Result<Self, String> {
-        let backend = connect(url)?;
-        Ok(Self { backend })
-    }
-
-    /// Fetches the fingerprint by reusing the held connection
-    /// (does not reconnect; see `study_fingerprint` for details).
-    pub fn fingerprint(&mut self, study_id: u32) -> Result<StudyFingerprint, String> {
-        study_fingerprint(self.backend.as_mut(), study_id)
-    }
-}
-
 /// URL variant of the public change-detection query. See `study_fingerprint`
 /// for coverage, attribute scan cost and limitations.
-///
-/// A compatibility API for one-shot use that connects and disconnects on every
-/// call. For repeated calls such as polling, use `RdbFingerprintSession`,
-/// which reuses the connection.
 pub fn study_fingerprint_url(url: &RdbUrl, study_id: u32) -> Result<StudyFingerprint, String> {
-    let mut session = RdbFingerprintSession::connect(url)?;
-    session.fingerprint(study_id)
+    let mut backend = connect(url)?;
+    study_fingerprint(backend.as_mut(), study_id)
 }

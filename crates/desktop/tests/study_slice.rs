@@ -93,7 +93,6 @@ fn journal_slice_retains_all_states_without_exposing_noncomplete_columns() {
         trials[0].parameters["x"].distribution,
         Some(Distribution::Numeric {
             log: true,
-            discrete: true,
             step: Some(Number(0.5)),
             ..
         })

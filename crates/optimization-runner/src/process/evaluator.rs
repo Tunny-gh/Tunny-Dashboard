@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use super::definition::{CommandSpec, InputSpec, OutputSource, OutputSpec, ProcessDefinition};
 use super::extract::extract_value;
-use super::substitute::{build_args, build_env, build_json_stdin, render_template};
+use super::substitute::{build_args, build_json_stdin, format_value, render_template};
 
 /// Result of evaluating one trial.
 #[derive(Debug, Clone, PartialEq)]
@@ -151,32 +151,33 @@ impl ProcessEvaluator {
             .unwrap_or_else(|| PathBuf::from("."));
 
         // ── Input substitution ──────────────────────────────────────────────
-        let named: HashMap<&str, f64> = self
+        let params = self
             .def
             .param_names
             .iter()
             .map(String::as_str)
-            .zip(values.iter().copied())
-            .collect();
+            .zip(values.iter().copied());
 
         let mut extra_args: Vec<String> = Vec::new();
         let mut env: Vec<(String, String)> = Vec::new();
         let mut stdin_data: Option<String> = None;
         match &self.def.input {
             InputSpec::Template { template, path } => {
-                let rendered = render_template(template, &named)?;
+                let rendered = render_template(template, &params.collect())?;
                 let target = work_dir.join(path);
                 std::fs::write(&target, rendered)
                     .map_err(|e| format!("failed to write input file {}: {e}", target.display()))?;
             }
             InputSpec::Env => {
-                env = build_env(&self.def.param_names, values)?;
+                env = params
+                    .map(|(name, value)| (name.to_owned(), format_value(value)))
+                    .collect();
             }
             InputSpec::JsonStdin => {
-                stdin_data = Some(build_json_stdin(&self.def.param_names, values)?);
+                stdin_data = Some(build_json_stdin(params)?);
             }
             InputSpec::Args { arg_template } => {
-                extra_args = build_args(arg_template, &self.def.param_names, values)?;
+                extra_args = build_args(arg_template, params)?;
             }
         }
 

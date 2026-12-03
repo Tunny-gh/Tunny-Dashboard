@@ -15,9 +15,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use crate::extras::TrialState;
 use crate::io::datetime::format_naive_datetime;
 use crate::io::journal::parser::OptimizationDirection;
+use tdashboard_study::TrialState;
 
 /// Default value for worker_id (included in every record for compatibility with the original Optuna reader).
 const DEFAULT_WORKER_ID: &str = "tunny-dashboard";

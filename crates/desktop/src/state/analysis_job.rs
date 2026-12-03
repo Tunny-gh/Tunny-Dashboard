@@ -2431,14 +2431,13 @@ pub(crate) mod tests {
         }
     }
 
-    fn pdp_fixture(value: f64) -> crate::state::messages::PdpResult1d {
-        crate::state::messages::PdpResult1d {
-            x_values: vec![0.0],
-            y_values: vec![value],
+    fn pdp_fixture(value: f64) -> tdashboard_analysis::pdp::PdpResult1d {
+        tdashboard_analysis::pdp::PdpResult1d {
+            grid: vec![0.0],
+            values: vec![value],
             y_upper: None,
             y_lower: None,
-            ice_lines: vec![],
-            r2: Some(value),
+            r_squared: value,
             param_name: "x".into(),
             objective_name: "y".into(),
         }
@@ -2614,7 +2613,7 @@ pub(crate) mod tests {
                         [vec![0.8]]
                     ),
                     _ => {
-                        assert_eq!(widgets.pdp_chart.result.as_ref().unwrap().y_values, [0.8]);
+                        assert_eq!(widgets.pdp_chart.result.as_ref().unwrap().values, [0.8]);
                         assert!(!widgets.pdp_chart.cache.contains_key(
                             &crate::ui::widgets::pdp_chart::cache_key("x", "y", "gp_fitc", false)
                         ));

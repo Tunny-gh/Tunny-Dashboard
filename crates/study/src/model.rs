@@ -233,7 +233,6 @@ pub enum Distribution {
         high: Option<Number>,
         step: Option<Number>,
         log: bool,
-        discrete: bool,
     },
     Categorical {
         choices: Arc<Vec<Value>>,
