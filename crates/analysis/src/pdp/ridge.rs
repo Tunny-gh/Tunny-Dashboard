@@ -76,32 +76,17 @@ pub(crate) fn compute_pdp_from_matrix(
 pub(crate) fn compute_pdp_2d_from_matrix(
     x_matrix: &[Vec<f64>],
     y: &[f64],
-    param_names: &[String],
-    objective_name: &str,
     param1_idx: usize,
     param2_idx: usize,
     n_grid: usize,
-) -> PdpResult2d {
-    let p1_name = param_names.get(param1_idx).cloned().unwrap_or_default();
-    let p2_name = param_names.get(param2_idx).cloned().unwrap_or_default();
-    let empty = PdpResult2d {
-        param1_name: p1_name.clone(),
-        param2_name: p2_name.clone(),
-        objective_name: objective_name.to_string(),
-        x_values: vec![],
-        y_values: vec![],
-        z_values: vec![],
-        r_squared: 0.0,
-        uncertainties: None,
-    };
-
+) -> Option<PdpResult2d> {
     let n = y.len();
     if n < 2 || !super::utils::valid_xy(x_matrix, y) || n_grid == 0 {
-        return empty;
+        return None;
     }
     let p = x_matrix[0].len();
     if param1_idx >= p || param2_idx >= p {
-        return empty;
+        return None;
     }
 
     let ridge = compute_ridge(x_matrix, y, 1.0);
@@ -129,14 +114,11 @@ pub(crate) fn compute_pdp_2d_from_matrix(
         })
         .collect();
 
-    PdpResult2d {
-        param1_name: p1_name,
-        param2_name: p2_name,
-        objective_name: objective_name.to_string(),
+    Some(PdpResult2d {
         x_values,
         y_values,
         z_values,
         r_squared: ridge.r_squared,
-        uncertainties: None,
-    }
+        ..Default::default()
+    })
 }

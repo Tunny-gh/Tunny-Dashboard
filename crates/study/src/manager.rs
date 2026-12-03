@@ -374,23 +374,29 @@ impl StudyManager {
             schema.present |= trial.constraints.present || !trial.constraints.values.is_empty();
             schema.width = schema.width.max(trial.constraints.values.len());
         }
-        let mut objectives = BTreeSet::new();
-        if candidate
-            .metadata
-            .objectives
-            .iter()
-            .any(|o| !objectives.insert(o.index))
-        {
-            return Err(StudyError::InvalidMetadata);
-        }
-        if candidate.metadata == base.metadata {
+        let metadata_changed = !Arc::ptr_eq(&candidate.metadata, &base.metadata)
+            && candidate.metadata != base.metadata;
+        if metadata_changed {
+            let mut objectives = BTreeSet::new();
+            if candidate
+                .metadata
+                .objectives
+                .iter()
+                .any(|o| !objectives.insert(o.index))
+            {
+                return Err(StudyError::InvalidMetadata);
+            }
+        } else {
             candidate.metadata = base.metadata.clone();
         }
-        if candidate.trials == base.trials {
+        let trials_changed =
+            !Arc::ptr_eq(&candidate.trials, &base.trials) && candidate.trials != base.trials;
+        if !trials_changed {
             candidate.trials = base.trials.clone();
         }
         candidate.schema = schema;
-        let changed = first || *base != candidate;
+        // The schema is derived from the metadata and trials.
+        let changed = first || metadata_changed || trials_changed;
         let revision = if changed {
             next(op.revision)?
         } else {

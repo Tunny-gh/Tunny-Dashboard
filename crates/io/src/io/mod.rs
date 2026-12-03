@@ -8,4 +8,3 @@ pub mod optuna_json;
 pub mod rdb;
 pub mod sqlite;
 pub mod storage;
-pub mod user_attrs;

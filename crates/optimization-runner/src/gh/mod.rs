@@ -28,8 +28,7 @@ pub use compute::{ComputeConfig, ComputeEvaluator, GhAttrValue, GhEvaluation, Gh
 pub use compute_def::{build_compute_definition, ComputeDefinition};
 pub use compute_run::{prepare_compute_run, ComputeLaunchConfig, PreparedComputeRun};
 pub use compute_server::{
-    classify_compute_input, start_compute_server, start_compute_server_tracked,
-    ComputeServerHandle, ComputeTarget,
+    classify_compute_input, start_compute_server, ComputeServerHandle, ComputeTarget,
 };
 pub use problem::{
     extract_problem, GenePoolSlot, GhAttribute, GhConstraint, GhObjective, GhProblem, GhVariable,

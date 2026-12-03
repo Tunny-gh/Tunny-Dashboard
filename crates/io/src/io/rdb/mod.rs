@@ -11,9 +11,6 @@ mod postgres_backend;
 mod sqlite_backend;
 mod url;
 
-#[cfg(test)]
-mod server_snapshot_tests;
-
 use crate::io::journal::parser::StudyMeta;
 
 pub use backend::{OptunaBackend, SqlParam, SqlValue};
@@ -47,8 +44,8 @@ pub fn scan_study_list_url(url: &RdbUrl) -> Result<Vec<StudyMeta>, String> {
     scan_study_list(backend.as_mut())
 }
 
-/// URL variant: reads all COMPLETE trials of the given study and returns the
-/// finalized metadata and row data. See `parse_single_study_rows` for details.
+/// URL variant: reads the selected study's metadata and trials in all states.
+/// See `parse_single_study_rows` for details.
 /// Related queries share a read-only REPEATABLE READ transaction. The session
 /// and connection end before returning owned rows. MySQL requires ordinary
 /// transactional Optuna tables (validated with InnoDB); its first data read
@@ -68,4 +65,40 @@ pub fn parse_single_study_rows_url(url: &RdbUrl, study_id: u32) -> Result<RdbStu
 pub fn study_fingerprint_url(url: &RdbUrl, study_id: u32) -> Result<StudyFingerprint, String> {
     let mut backend = connect(url)?;
     study_fingerprint(backend.as_mut(), study_id)
+}
+
+#[cfg(test)]
+mod server_snapshot_tests;
+#[cfg(test)]
+mod snapshot_view {
+    use std::sync::{Arc, OnceLock};
+    use tdashboard_study::{
+        IdentityAllocator, SourceInstanceId, StudyBatch, StudyKey, StudyMetadata, TrialRecord,
+    };
+
+    use super::{RdbStudyRows, StudyMeta};
+
+    #[derive(Debug, PartialEq)]
+    pub(super) struct SnapshotView {
+        pub(super) meta: StudyMeta,
+        pub(super) metadata: StudyMetadata,
+        pub(super) trials: Vec<Arc<TrialRecord>>,
+    }
+
+    pub(super) fn view(load: RdbStudyRows) -> SnapshotView {
+        static SOURCE: OnceLock<SourceInstanceId> = OnceLock::new();
+        let meta = load.meta.clone();
+        let key = StudyKey {
+            source: *SOURCE.get_or_init(|| IdentityAllocator::new().unwrap().source().unwrap()),
+            stored_id: meta.study_id,
+        };
+        let StudyBatch::Replace { metadata, trials } = load.into_batch(key) else {
+            panic!("Expected a whole Study");
+        };
+        SnapshotView {
+            meta,
+            metadata,
+            trials,
+        }
+    }
 }

@@ -49,15 +49,16 @@ pub fn show(ctx: &egui::Context, state: &mut GhOptDialogState) -> Option<GhxOptA
         .unwrap_or("(unknown)")
         .to_string();
 
-    let compute_ok = if state.compute_use_exe {
-        !state.compute_exe_path.trim().is_empty()
+    let prefs = &mut state.prefs;
+    let compute_ok = if prefs.compute_use_exe {
+        !prefs.compute_exe_path.trim().is_empty()
     } else {
-        !state.compute_url.trim().is_empty()
+        !prefs.compute_url.trim().is_empty()
     };
     let can_run = !state.study_name.trim().is_empty()
         && !state.journal_path.trim().is_empty()
         && compute_ok
-        && state
+        && prefs
             .sampler
             .supports_objectives(state.problem.objectives.len());
 
@@ -168,14 +169,14 @@ pub fn show(ctx: &egui::Context, state: &mut GhOptDialogState) -> Option<GhxOptA
             // ── Rhino.Compute connection settings ────────────────────────────────
             ui.label(RichText::new("Rhino.Compute").strong());
             ui.horizontal(|ui| {
-                ui.radio_value(&mut state.compute_use_exe, true, "Launch EXE");
-                ui.radio_value(&mut state.compute_use_exe, false, "Server URL");
+                ui.radio_value(&mut prefs.compute_use_exe, true, "Launch EXE");
+                ui.radio_value(&mut prefs.compute_use_exe, false, "Server URL");
             });
-            if state.compute_use_exe {
+            if prefs.compute_use_exe {
                 ui.horizontal(|ui| {
                     ui.label("EXE path:");
                     ui.add(
-                        egui::TextEdit::singleline(&mut state.compute_exe_path)
+                        egui::TextEdit::singleline(&mut prefs.compute_exe_path)
                             .hint_text(r"...\rhino.compute\rhino.compute.exe")
                             .desired_width(200.0),
                     );
@@ -184,13 +185,13 @@ pub fn show(ctx: &egui::Context, state: &mut GhOptDialogState) -> Option<GhxOptA
                             .add_filter("rhino.compute (*.exe)", &["exe"])
                             .pick_file()
                         {
-                            state.compute_exe_path = path.to_string_lossy().into_owned();
+                            prefs.compute_exe_path = path.to_string_lossy().into_owned();
                         }
                     }
                 });
                 ui.horizontal(|ui| {
                     ui.label("Port:");
-                    ui.add(egui::DragValue::new(&mut state.compute_port).range(1..=65535));
+                    ui.add(egui::DragValue::new(&mut prefs.compute_port).range(1..=65535));
                     ui.label(
                         RichText::new("Launches the EXE and connects (stopped when the run ends)")
                             .color(crate::theme::TEXT_SECONDARY()),
@@ -200,7 +201,7 @@ pub fn show(ctx: &egui::Context, state: &mut GhOptDialogState) -> Option<GhxOptA
                 ui.horizontal(|ui| {
                     ui.label("Server URL:");
                     ui.add(
-                        egui::TextEdit::singleline(&mut state.compute_url)
+                        egui::TextEdit::singleline(&mut prefs.compute_url)
                             .hint_text("http://localhost:6500")
                             .desired_width(240.0),
                     );
@@ -209,14 +210,14 @@ pub fn show(ctx: &egui::Context, state: &mut GhOptDialogState) -> Option<GhxOptA
             ui.horizontal(|ui| {
                 ui.label("API key:");
                 ui.add(
-                    egui::TextEdit::singleline(&mut state.api_key)
+                    egui::TextEdit::singleline(&mut prefs.api_key)
                         .password(true)
                         .desired_width(240.0),
                 );
             });
             ui.horizontal(|ui| {
                 ui.label("Max parallel:");
-                ui.add(egui::DragValue::new(&mut state.max_parallel).range(1..=16));
+                ui.add(egui::DragValue::new(&mut prefs.max_parallel).range(1..=16));
             });
             ui.add_space(8.0);
 
@@ -226,33 +227,33 @@ pub fn show(ctx: &egui::Context, state: &mut GhOptDialogState) -> Option<GhxOptA
             ui.horizontal(|ui| {
                 ui.label("Method:");
                 egui::ComboBox::from_id_salt("ghx_opt_sampler")
-                    .selected_text(state.sampler.label())
+                    .selected_text(prefs.sampler.label())
                     .show_ui(ui, |ui| {
                         for choice in GhSamplerChoice::ALL {
                             ui.add_enabled_ui(
                                 choice.supports_objectives(state.problem.objectives.len()),
-                                |ui| { ui.selectable_value(&mut state.sampler, choice, choice.label()); },
+                                |ui| { ui.selectable_value(&mut prefs.sampler, choice, choice.label()); },
                             ).response.on_disabled_hover_text("CMA-ES supports exactly one objective.");
                         }
                     });
             });
-            match state.sampler {
+            match prefs.sampler {
                 GhSamplerChoice::Random => {
                     ui.horizontal(|ui| {
                         ui.label("Trials:");
-                        ui.add(egui::DragValue::new(&mut state.n_trials).range(1..=1_000_000));
+                        ui.add(egui::DragValue::new(&mut prefs.n_trials).range(1..=1_000_000));
                     });
                 }
                 GhSamplerChoice::Nsga2 => {
                     ui.horizontal(|ui| {
                         ui.label("Population:");
-                        ui.add(egui::DragValue::new(&mut state.population_size).range(4..=10_000));
+                        ui.add(egui::DragValue::new(&mut prefs.population_size).range(4..=10_000));
                     });
                     ui.horizontal(|ui| {
                         ui.label("Generations:");
-                        ui.add(egui::DragValue::new(&mut state.generations).range(0..=100_000));
+                        ui.add(egui::DragValue::new(&mut prefs.generations).range(0..=100_000));
                     });
-                    let total = nsga2_total_evaluations(state.population_size, state.generations);
+                    let total = nsga2_total_evaluations(prefs.population_size, prefs.generations);
                     ui.label(
                         RichText::new(format!("Total evaluations = {total}"))
                             .color(crate::theme::TEXT_SECONDARY()),
@@ -263,11 +264,11 @@ pub fn show(ctx: &egui::Context, state: &mut GhOptDialogState) -> Option<GhxOptA
                     // objectives; keep Run disabled rather than scalarizing.
                     ui.horizontal(|ui| {
                         ui.label("Generations:");
-                        ui.add(egui::DragValue::new(&mut state.cma_generations).range(1..=100_000));
+                        ui.add(egui::DragValue::new(&mut prefs.cma_generations).range(1..=100_000));
                     });
                     let d = state.problem.variables.len().max(1);
                     let lambda = 4 + (3.0 * (d as f64).ln()).floor() as usize;
-                    let total = 1 + lambda * state.cma_generations;
+                    let total = 1 + lambda * prefs.cma_generations;
                     ui.label(format!("Up to {total} evaluations (1 + {lambda} × generations). Starts from saved sliders; normalized sigma = 0.3."));
                 }
                 GhSamplerChoice::BoGpFitc | GhSamplerChoice::BoGpVfe => {
@@ -275,50 +276,50 @@ pub fn show(ctx: &egui::Context, state: &mut GhOptDialogState) -> Option<GhxOptA
                     ui.horizontal(|ui| {
                         ui.label("Initial random trials:");
                         ui.add(
-                            egui::DragValue::new(&mut state.adaptive_initial).range(10..=10_000),
+                            egui::DragValue::new(&mut prefs.adaptive_initial).range(10..=10_000),
                         );
                     });
                     ui.horizontal(|ui| {
                         ui.label("Batch size:");
-                        ui.add(egui::DragValue::new(&mut state.adaptive_batch).range(1..=100));
+                        ui.add(egui::DragValue::new(&mut prefs.adaptive_batch).range(1..=100));
                     });
                     ui.horizontal(|ui| {
                         ui.label("Iterations:");
                         ui.add(
-                            egui::DragValue::new(&mut state.adaptive_iterations).range(1..=10_000),
+                            egui::DragValue::new(&mut prefs.adaptive_iterations).range(1..=10_000),
                         );
                     });
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut state.adaptive_early_stop, "Stop early on convergence");
+                        ui.checkbox(&mut prefs.adaptive_early_stop, "Stop early on convergence");
                     });
-                    if state.adaptive_early_stop {
+                    if prefs.adaptive_early_stop {
                         ui.horizontal(|ui| {
                             ui.label("Patience (iterations):");
                             ui.add(
-                                egui::DragValue::new(&mut state.adaptive_patience).range(1..=1_000),
+                                egui::DragValue::new(&mut prefs.adaptive_patience).range(1..=1_000),
                             );
                         });
                         ui.horizontal(|ui| {
                             ui.label("Min improvement (%):");
                             ui.add(
-                                egui::DragValue::new(&mut state.adaptive_min_improvement_pct)
+                                egui::DragValue::new(&mut prefs.adaptive_min_improvement_pct)
                                     .range(0.0..=100.0)
                                     .speed(0.1),
                             );
                         });
                     }
                     let total = adaptive_total_evaluations(
-                        state.adaptive_initial,
-                        state.adaptive_batch,
-                        state.adaptive_iterations,
+                        prefs.adaptive_initial,
+                        prefs.adaptive_batch,
+                        prefs.adaptive_iterations,
                     );
-                    let hint = if state.adaptive_early_stop {
+                    let hint = if prefs.adaptive_early_stop {
                         format!(
                             "Up to {total} evaluations (stops early once the hypervolume / best \
                              value improves by less than {:.1}% for {} iterations). Each iteration \
                               fits the selected GP and evaluates the best candidates \
                              (EI / EHVI).",
-                            state.adaptive_min_improvement_pct, state.adaptive_patience
+                            prefs.adaptive_min_improvement_pct, prefs.adaptive_patience
                         )
                     } else {
                         format!(
@@ -334,7 +335,7 @@ pub fn show(ctx: &egui::Context, state: &mut GhOptDialogState) -> Option<GhxOptA
             }
             ui.horizontal(|ui| {
                 ui.label("Seed:");
-                ui.add(egui::DragValue::new(&mut state.seed));
+                ui.add(egui::DragValue::new(&mut prefs.seed));
             });
             ui.add_space(8.0);
 
@@ -418,6 +419,7 @@ mod tests {
             std::path::PathBuf::from("/tmp/model.ghx"),
             "<xml/>".to_string(),
             make_problem(2),
+            Default::default(),
         )
     }
 
@@ -437,7 +439,7 @@ mod tests {
         for method in GhSamplerChoice::ALL {
             let ctx = egui::Context::default();
             let mut state = make_state();
-            state.sampler = method;
+            state.prefs.sampler = method;
             for _ in 0..2 {
                 let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
                     show(ui.ctx(), &mut state);

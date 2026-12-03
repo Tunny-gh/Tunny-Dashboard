@@ -1,7 +1,7 @@
 pub use tdashboard_study::Direction as OptimizationDirection;
 
 /// Study metadata (parameter/objective/attribute name lists, trial counts, etc.).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StudyMeta {
     pub study_id: u32,
     pub name: String,

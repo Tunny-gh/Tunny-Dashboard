@@ -185,7 +185,7 @@ pub fn build_compute_definition(
             2,
         ));
     }
-    uniquify_nicks(&mut relays);
+    uniquify_nicks(relays.iter_mut().map(|(nick, ..)| nick));
 
     for (nick, name, source_guid, kind) in relays {
         let relay_guid = synthetic_guid(&working, &mut guid_counter);
@@ -274,25 +274,8 @@ fn group_inputs(variables: &[super::problem::GhVariable]) -> Vec<InputGroup<'_>>
         });
         i += span;
     }
-    uniquify_input_names(&mut groups);
+    uniquify_nicks(groups.iter_mut().map(|group| &mut group.name));
     groups
-}
-
-/// Makes RH_IN group names pairwise-unique by appending `_2`, `_3`, … to later
-/// duplicates (mirrors `dedupe_names` / `uniquify_nicks`).
-fn uniquify_input_names(groups: &mut [InputGroup<'_>]) {
-    for i in 1..groups.len() {
-        let mut suffix = 2;
-        while groups[..i].iter().any(|g| g.name == groups[i].name) {
-            let base = &groups[i].name;
-            let trimmed = base
-                .rfind('_')
-                .filter(|&pos| base[pos + 1..].chars().all(|c| c.is_ascii_digit()))
-                .map_or(base.as_str(), |pos| &base[..pos]);
-            groups[i].name = format!("{trimmed}_{suffix}");
-            suffix += 1;
-        }
-    }
 }
 
 /// Repoints every `<item name="Source">` whose text equals `from_guid` to
@@ -481,23 +464,21 @@ fn locate_definition_objects(xml: &str) -> Result<Anchors, String> {
     })
 }
 
-/// Makes every relay nick unique across the union of the three output kinds by
-/// appending `_2`, `_3`, … to later duplicates (matching `dedupe_names` on the
-/// problem side). The final nick is what gets pushed into
-/// `output_params`/`constraint_params`/`attr_params`, so response mapping by
-/// ParamName stays unambiguous.
-fn uniquify_nicks(relays: &mut [(String, &str, &str, usize)]) {
-    for i in 1..relays.len() {
+/// Compute identifies groups by nickname. Resolve collisions in document order
+/// so each request input and response output has an unambiguous name.
+fn uniquify_nicks<'a>(names: impl IntoIterator<Item = &'a mut String>) {
+    let mut seen = std::collections::HashSet::new();
+    for name in names {
         let mut suffix = 2;
-        while relays[..i].iter().any(|(n, ..)| *n == relays[i].0) {
-            let base = &relays[i].0;
-            let trimmed = base
+        while seen.contains(name.as_str()) {
+            let base = name
                 .rfind('_')
-                .filter(|&pos| base[pos + 1..].chars().all(|c| c.is_ascii_digit()))
-                .map_or(base.as_str(), |pos| &base[..pos]);
-            relays[i].0 = format!("{trimmed}_{suffix}");
+                .filter(|&pos| name[pos + 1..].chars().all(|c| c.is_ascii_digit()))
+                .map_or(name.as_str(), |pos| &name[..pos]);
+            *name = format!("{base}_{suffix}");
             suffix += 1;
         }
+        seen.insert(name.as_str());
     }
 }
 
@@ -669,6 +650,13 @@ mod tests {
     use super::*;
     use crate::gh::fixtures::{sample_ghx, sample_ghx_gene_pool};
     use crate::gh::problem::{extract_problem, GhVariable};
+
+    #[test]
+    fn nick_suffixes_keep_document_order_and_skip_taken_names() {
+        let mut names = ["a", "a", "a_2", "a", "a_2_4", "a_2_4"].map(str::to_owned);
+        uniquify_nicks(&mut names);
+        assert_eq!(names, ["a", "a_2", "a_3", "a_4", "a_2_4", "a_2_2"]);
+    }
 
     #[test]
     fn injects_groups_and_relays() {

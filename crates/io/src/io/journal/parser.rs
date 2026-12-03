@@ -1,6 +1,6 @@
 //! Journal scanning and owned all-state bulk/incremental replay.
 mod builders;
-pub mod distribution;
+pub(crate) mod distribution;
 mod snapshot;
 mod state;
 pub mod study;

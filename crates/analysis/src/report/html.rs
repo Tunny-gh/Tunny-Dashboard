@@ -27,6 +27,7 @@
 use std::fmt::Write as _;
 
 use super::model::StudyReport;
+use super::text::{dir_label, tr, yes_no};
 use super::theme;
 use super::ReportLang;
 

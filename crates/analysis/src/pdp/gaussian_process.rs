@@ -242,70 +242,13 @@ pub(crate) fn compute_pdp_2d_gp_raw(
     let r_sq = r_squared(y, &y_pred_2d);
 
     Some(PdpResult2d {
-        param1_name: String::new(),
-        param2_name: String::new(),
-        objective_name: String::new(),
         x_values,
         y_values,
         z_values,
         r_squared: r_sq,
         uncertainties: Some(uncertainties),
+        ..Default::default()
     })
-}
-
-/// Compute 2D PDP surface using a GP model (FITC / VFE / mixture-of-experts).
-///
-/// All three methods use M = min(N, 100) inducing points. MoE falls back to FITC
-/// on training failure (degenerate cluster structure). Delegates to
-/// [`compute_pdp_2d_gp_raw`], which trains on the full feature matrix and
-/// marginalises over every non-target dimension (a genuine partial dependence
-/// plot).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn compute_pdp_2d_gp(
-    x_matrix: &[Vec<f64>],
-    y: &[f64],
-    param_names: &[String],
-    objective_name: &str,
-    param1_idx: usize,
-    param2_idx: usize,
-    n_grid: usize,
-    method: GpMethod,
-) -> PdpResult2d {
-    let p1_name = param_names.get(param1_idx).cloned().unwrap_or_default();
-    let p2_name = param_names.get(param2_idx).cloned().unwrap_or_default();
-    let empty = PdpResult2d {
-        param1_name: p1_name.clone(),
-        param2_name: p2_name.clone(),
-        objective_name: objective_name.to_string(),
-        x_values: vec![],
-        y_values: vec![],
-        z_values: vec![],
-        r_squared: 0.0,
-        uncertainties: None,
-    };
-
-    let n = y.len();
-    if n < 3 || n_grid == 0 {
-        return empty;
-    }
-    // Guard against an empty feature matrix (e.g. y populated but x rows missing).
-    let Some(first_row) = x_matrix.first() else {
-        return empty;
-    };
-    let p = first_row.len();
-    if param1_idx >= p || param2_idx >= p {
-        return empty;
-    }
-
-    match compute_pdp_2d_gp_raw(x_matrix, y, param1_idx, param2_idx, n_grid, method) {
-        Some(mut result) => {
-            result.param1_name = p1_name;
-            result.param2_name = p2_name;
-            result.objective_name = objective_name.to_string();
-            result
-        }
-        None => empty,
-    }
 }
 
 /// Train a GP model, retrying once with FITC when MoE training fails.

@@ -23,7 +23,7 @@ mod types;
 pub(crate) mod validation;
 
 pub use acquisition::{suggest_candidates, AcquisitionKind, SuggestedCandidate};
-pub use ard::{compute_ard_importance_from_df, ArdImportanceResult};
+pub use ard::compute_ard_importance_from_df;
 pub use ehvi::{suggest_candidates_multi, MultiSuggestedCandidate};
 pub use models::SurrogateModelKind;
 pub use optimizers::OptimizerKind;

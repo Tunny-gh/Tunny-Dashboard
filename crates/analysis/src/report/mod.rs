@@ -60,7 +60,7 @@ pub fn generate_prepared_report(
         return Err("Report table belongs to another input".into());
     }
     use crate::session::*;
-    let mut session = AnalysisSession::default();
+    let mut session = AnalysisSession::with_projection(table);
     let request = AnalysisRequest {
         kind: AnalysisKind::Report,
         conditions: vec![
@@ -84,10 +84,9 @@ pub fn generate_prepared_report(
             ),
         ],
     };
-    let mut prepared = session
+    let prepared = session
         .prepare(vec![input], request, &[])
         .map_err(|e| format!("Report unavailable: {e:?}"))?;
-    prepared.tables = vec![table];
     let WorkOrShared::Work(work) = session.start(prepared, ReuseOrRerun::Rerun)? else {
         unreachable!()
     };

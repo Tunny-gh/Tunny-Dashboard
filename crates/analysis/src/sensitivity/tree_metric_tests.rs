@@ -51,7 +51,7 @@ fn tc_2260_05_rf_anova_compute_valid() {
     assert!(r.mdi.is_none());
     assert!(r.shap.is_none());
     assert!(r.permutation.is_none());
-    let rf = r.rf_anova.unwrap().0;
+    let rf = r.rf_anova.unwrap();
     assert_eq!(rf.importances.len(), 2);
     assert_eq!(rf.importances[0].len(), 1);
     assert_eq!(rf.r_squared.len(), 1);

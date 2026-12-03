@@ -12,8 +12,30 @@
 //! renderer uniformly escapes every span, literals pass through unchanged
 //! while user strings are sanitized, yielding deterministic and safe output.
 
-use super::model::{FindingKind, KeyFinding};
+use super::model::{Direction, FindingKind, KeyFinding};
 use super::{format_number, pct, ReportLang};
+
+pub(super) fn tr(lang: ReportLang, en: &'static str, ja: &'static str) -> &'static str {
+    match lang {
+        ReportLang::En => en,
+        ReportLang::Ja => ja,
+    }
+}
+
+pub(super) fn dir_label(lang: ReportLang, direction: Direction) -> &'static str {
+    match direction {
+        Direction::Minimize => tr(lang, "Minimize", "最小化"),
+        Direction::Maximize => tr(lang, "Maximize", "最大化"),
+    }
+}
+
+pub(super) fn yes_no(lang: ReportLang, value: bool) -> &'static str {
+    if value {
+        tr(lang, "yes", "はい")
+    } else {
+        tr(lang, "no", "いいえ")
+    }
+}
 
 /// One segment making up the wording.
 pub(crate) struct Span {

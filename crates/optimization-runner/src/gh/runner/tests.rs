@@ -115,7 +115,6 @@ fn random_sampler_records_all_trials() {
 
     assert_eq!(summary.completed, 6);
     assert_eq!(summary.failed, 0);
-    assert!(!summary.cancelled);
     assert!(summary.adaptive_diagnostics.is_empty());
     assert_eq!(summary.stop_reason, GhStopReason::Completed);
 
@@ -328,7 +327,7 @@ fn cancel_before_run_records_nothing() {
     progress.request_cancel();
     let summary = run_prepared(&prep, &problem, &sum_diff_evaluator(), &cfg, &progress).unwrap();
 
-    assert!(summary.cancelled);
+    assert_eq!(summary.stop_reason, GhStopReason::Cancelled);
     assert_eq!(summary.completed, 0);
     assert_eq!(summary.failed, 0);
     let data = std::fs::read(&journal).unwrap();

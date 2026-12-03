@@ -124,21 +124,12 @@ impl ProcessEvaluator {
                 values.len()
             ));
         }
-        let attempts = self.def.command.retries + 1;
-        let mut last_err = String::new();
-        for attempt in 0..attempts {
-            match self.evaluate_once(values) {
-                Ok(eval) => return Ok(eval),
-                Err(e) => {
-                    last_err = if attempt + 1 < attempts {
-                        format!("attempt {}/{attempts} failed: {e}", attempt + 1)
-                    } else {
-                        e
-                    };
-                }
+        for _ in 0..self.def.command.retries {
+            if let Ok(eval) = self.evaluate_once(values) {
+                return Ok(eval);
             }
         }
-        Err(last_err)
+        self.evaluate_once(values)
     }
 
     fn evaluate_once(&self, values: &[f64]) -> Result<ProcessEvaluation, String> {
@@ -183,25 +174,21 @@ impl ProcessEvaluator {
 
         // ── Pre-command ─────────────────────────────────────────────────────
         if let Some(pre) = &self.def.pre_command {
-            let out = run_command(pre, &work_dir, &[], &[], None)?;
-            fail_on_nonzero(&pre.program, &out)?;
+            run_command(pre, &work_dir, &[], &[], None)?;
         }
 
         // ── Evaluation command ──────────────────────────────────────────────
-        let out = run_command(
+        let stdout = run_command(
             &self.def.command,
             &work_dir,
             &extra_args,
             &env,
             stdin_data.as_deref(),
         )?;
-        fail_on_nonzero(&self.def.command.program, &out)?;
-        let stdout = out.stdout;
 
         // ── Post-command ────────────────────────────────────────────────────
         if let Some(post) = &self.def.post_command {
-            let out = run_command(post, &work_dir, &[], &[], None)?;
-            fail_on_nonzero(&post.program, &out)?;
+            run_command(post, &work_dir, &[], &[], None)?;
         }
 
         // ── Extraction ──────────────────────────────────────────────────────
@@ -252,35 +239,16 @@ struct CommandOutput {
     stderr: String,
 }
 
-/// Returns an error when the command exited non-zero, including a stderr tail.
-fn fail_on_nonzero(program: &str, out: &CommandOutput) -> Result<(), String> {
-    if out.status.success() {
-        return Ok(());
-    }
-    let tail: String = out.stderr.chars().rev().take(400).collect::<String>();
-    let tail: String = tail.chars().rev().collect();
-    Err(format!(
-        "command \"{program}\" exited with {} (stderr: {})",
-        out.status
-            .code()
-            .map(|c| c.to_string())
-            .unwrap_or_else(|| "signal".to_string()),
-        tail.trim()
-    ))
-}
-
 /// Runs a command with its literal fixed args plus `extra_args`/`env`/
-/// `stdin_data`, enforcing `spec.timeout_secs`. Fixed args are passed verbatim
-/// (parameters reach the command only through the chosen `InputSpec`), so a
-/// script argument full of braces — awk, shell — is never mistaken for a
-/// parameter template.
+/// `stdin_data` and returns stdout on success. Fixed args are passed verbatim
+/// so e.g. braces in a shell script are never treated as parameter placeholders.
 fn run_command(
     spec: &CommandSpec,
     work_dir: &Path,
     extra_args: &[String],
     env: &[(String, String)],
     stdin_data: Option<&str>,
-) -> Result<CommandOutput, String> {
+) -> Result<String, String> {
     let mut cmd = Command::new(&spec.program);
     // Each command honors its own working directory (pre/post commands may run
     // elsewhere than the main command); `work_dir` is the fallback.
@@ -299,7 +267,21 @@ fn run_command(
     for (key, value) in env {
         cmd.env(key, value);
     }
-    run_with_timeout(cmd, stdin_data, spec.timeout_secs)
+    let out = run_with_timeout(cmd, stdin_data, spec.timeout_secs)?;
+    if out.status.success() {
+        return Ok(out.stdout);
+    }
+    let tail: String = out.stderr.chars().rev().take(400).collect();
+    let tail: String = tail.chars().rev().collect();
+    Err(format!(
+        "command \"{}\" exited with {} (stderr: {})",
+        spec.program,
+        out.status
+            .code()
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| "signal".to_string()),
+        tail.trim()
+    ))
 }
 
 /// Spawns `cmd`, feeds `stdin_data`, drains stdout/stderr on separate threads

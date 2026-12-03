@@ -239,6 +239,27 @@ fn invalid_batches_are_atomic_and_do_not_consume_sequence() {
         m.apply(header, delta(vec![Arc::new(wrong_kind)])),
         Err(StudyError::InvalidRecord)
     );
+    let objective = ObjectiveDescriptor {
+        index: ObjectiveIndex(0),
+        name: None,
+        direction: Direction::Minimize,
+    };
+    assert_eq!(
+        m.apply(
+            header,
+            StudyBatch::Delta {
+                upserts: vec![],
+                removals: vec![],
+                metadata: MetadataEdit::Set(StudyMetadata {
+                    objectives: vec![objective.clone(), objective],
+                    ..Default::default()
+                }),
+            },
+        ),
+        Err(StudyError::InvalidMetadata)
+    );
+    assert_eq!(m.header(ticket).unwrap(), header);
+    assert!(Arc::ptr_eq(m.acquire().unwrap().data(), input.data()));
     m.fail(ticket).unwrap();
     assert_eq!(
         m.apply(header, delta(vec![])),
@@ -485,6 +506,17 @@ fn classifier_preserves_invalid_positions_empty_presence_and_violation_priority(
         (vec![f64::NEG_INFINITY, 0.1], 2, Infeasible),
     ] {
         assert_eq!(FeasibilityState::classify(&values, width), expected);
+        assert_eq!(
+            ConstraintSchema {
+                present: true,
+                width,
+            }
+            .classify(&ConstraintObservation {
+                present: true,
+                values: Arc::new(values.into_iter().map(Number).collect()),
+            }),
+            expected
+        );
     }
     let schema = ConstraintSchema {
         present: true,

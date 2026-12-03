@@ -29,7 +29,7 @@ pub struct PdpResult1d {
 /// `z_values[i][j]` is the surrogate's predicted mean objective value when
 /// the two target parameters are fixed at `(x_values[i], y_values[j])` and
 /// all remaining parameters are marginalized over the observed data.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PdpResult2d {
     /// Name of the parameter varied along `x_values`.

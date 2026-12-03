@@ -1,42 +1,6 @@
 //! Shared analysis payloads. Row positions refer to the retained result's input map.
 
-#[derive(Debug, Clone)]
-pub struct SensitivityResult {
-    pub param_names: Vec<String>,
-    pub unsupported_categorical: Vec<String>,
-    pub spearman: Vec<Vec<f64>>,
-    pub ridge: Vec<RidgeResult>,
-    pub rf_anova: Option<RfAnovaResult>,
-    pub mdi: Option<MdiResult>,
-    pub shap: Option<ShapResult>,
-    pub permutation: Option<PermutationResult>,
-    pub ard: Option<ArdResult>,
-}
-
-/// Parameter importance derived from ARD (GP length scales), for one objective.
-/// `importances[param]` is in the same order as `param_names`, summing to 1.0.
-#[derive(Debug, Clone)]
-pub struct ArdResult {
-    pub importances: Vec<f64>,
-    pub r_squared: f64,
-}
-
-#[derive(Debug, Clone)]
-pub struct RidgeResult {
-    pub beta: Vec<f64>,
-    pub r_squared: f64,
-}
-
-#[derive(Debug, Clone)]
-pub struct TreeImportanceResult {
-    pub importances: Vec<Vec<f64>>,
-    pub r_squared: Vec<f64>,
-}
-
-pub type RfAnovaResult = TreeImportanceResult;
-pub type MdiResult = TreeImportanceResult;
-pub type ShapResult = TreeImportanceResult;
-pub type PermutationResult = TreeImportanceResult;
+pub use crate::sensitivity::{RidgeResult, SensitivityResult, SobolResult, TreeImportanceResult};
 
 /// Sensitivity matrix for the Sensitivity Heatmap, for one method. `values[param][objective]`.
 /// Selected per method and acquired input by the caller's analysis session.
@@ -61,14 +25,6 @@ impl HeatmapMatrix {
                 .iter()
                 .all(|row| row.len() == self.objective_names.len())
     }
-}
-
-#[derive(Debug, Clone)]
-pub struct SobolResult {
-    pub param_names: Vec<String>,
-    pub first_order: Vec<Vec<f64>>,
-    pub total_effect: Vec<Vec<f64>>,
-    pub r_squared: Vec<f64>,
 }
 
 #[derive(Debug, Clone)]

@@ -156,10 +156,6 @@ fn poll_importance_chart(
     };
     widgets.importance.active = Some((metric, obj_idx, feasible_only));
     widgets.importance.computing = true;
-    use crate::state::results::{
-        ArdResult, MdiResult, PermutationResult, RfAnovaResult, RidgeResult, SensitivityResult,
-        ShapResult, SobolResult,
-    };
     use crate::ui::widgets::importance_chart::{ImportanceMetric, SOBOL_SAMPLE_COUNT};
     let cached = if metric.is_sobol() {
         app_state
@@ -196,14 +192,9 @@ fn poll_importance_chart(
                         df,
                         SOBOL_SAMPLE_COUNT,
                     ) {
-                        Some(r) => AppMessage::SobolDone {
+                        Some(result) => AppMessage::SobolDone {
                             key: (obj_idx, feasible_only),
-                            result: SobolResult {
-                                param_names: r.param_names,
-                                first_order: r.first_order,
-                                total_effect: r.total_effect,
-                                r_squared: r.r_squared,
-                            },
+                            result,
                         },
                         None => AppMessage::SensitivityError("Sobol computation failed".into()),
                     }
@@ -212,23 +203,7 @@ fn poll_importance_chart(
                     match tdashboard_analysis::surrogate_opt::compute_ard_importance_from_df(
                         df, obj_idx,
                     ) {
-                        Some(r) => AppMessage::SensitivityDone {
-                            key,
-                            result: SensitivityResult {
-                                param_names: r.param_names,
-                                unsupported_categorical: vec![],
-                                spearman: vec![],
-                                ridge: vec![],
-                                rf_anova: None,
-                                mdi: None,
-                                shap: None,
-                                permutation: None,
-                                ard: Some(ArdResult {
-                                    importances: r.importances,
-                                    r_squared: r.r_squared,
-                                }),
-                            },
-                        },
+                        Some(result) => AppMessage::SensitivityDone { key, result },
                         None => AppMessage::SensitivityError(
                             "ARD importance requires a GP fit (need more trials)".into(),
                         ),
@@ -239,57 +214,11 @@ fn poll_importance_chart(
                         .analysis_method()
                         .metric()
                         .expect("A non-Sobol/ARD metric has a core method");
-                    let Some(r) = core.compute_checked(df, obj_idx) else {
-                        return AppMessage::SensitivityError(
-                            "Sensitivity computation failed".into(),
-                        );
-                    };
-                    let n = r.spearman.len();
-                    let spearman = if n > 0 {
-                        vec![(0..n)
-                            .map(|i| {
-                                r.spearman
-                                    .get(i)
-                                    .and_then(|r| r.first())
-                                    .copied()
-                                    .unwrap_or(0.0)
-                            })
-                            .collect()]
-                    } else {
-                        vec![]
-                    };
-                    AppMessage::SensitivityDone {
-                        key,
-                        result: SensitivityResult {
-                            param_names: r.param_names,
-                            unsupported_categorical: r.unsupported_categorical,
-                            spearman,
-                            ridge: r
-                                .ridge
-                                .into_iter()
-                                .map(|r| RidgeResult {
-                                    beta: r.beta,
-                                    r_squared: r.r_squared,
-                                })
-                                .collect(),
-                            rf_anova: r.rf_anova.map(|r| RfAnovaResult {
-                                importances: r.0.importances,
-                                r_squared: r.0.r_squared,
-                            }),
-                            mdi: r.mdi.map(|r| MdiResult {
-                                importances: r.0.importances,
-                                r_squared: r.0.r_squared,
-                            }),
-                            shap: r.shap.map(|r| ShapResult {
-                                importances: r.0.importances,
-                                r_squared: r.0.r_squared,
-                            }),
-                            permutation: r.permutation.map(|r| PermutationResult {
-                                importances: r.0.importances,
-                                r_squared: r.0.r_squared,
-                            }),
-                            ard: None,
-                        },
+                    match core.compute_checked(df, obj_idx) {
+                        Some(result) => AppMessage::SensitivityDone { key, result },
+                        None => {
+                            AppMessage::SensitivityError("Sensitivity computation failed".into())
+                        }
                     }
                 }
             }
@@ -372,9 +301,9 @@ fn poll_pdp_chart(
         move |p| {
             let data = p.data().pdp();
             let r = tdashboard_analysis::pdp::compute_pdp_from_data(
-                data.x.clone(),
-                data.y.clone(),
-                data.names.clone(),
+                &data.x,
+                &data.y,
+                &data.names,
                 &data.objective,
                 data.targets[0],
                 n_grid,

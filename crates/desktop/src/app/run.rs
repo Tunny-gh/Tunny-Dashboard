@@ -17,7 +17,8 @@ impl TunnyApp {
     pub(super) fn start_ghx_run(&mut self, mut dialog: crate::state::app_state::GhOptDialogState) {
         // Remember the confirmed settings as the defaults for the next dialog
         // (persisted across sessions via eframe storage).
-        self.app_state.gh_compute_prefs = crate::state::app_state::GhComputePrefs::capture(&dialog);
+        let prefs = &dialog.prefs;
+        self.app_state.gh_compute_prefs = prefs.clone();
 
         use tdashboard_analysis::surrogate_opt::FitProgress;
         use tdashboard_io::journal::parser::OptimizationDirection;
@@ -41,37 +42,37 @@ impl TunnyApp {
             study_name: dialog.study_name.clone(),
             load_if_exists: dialog.load_if_exists,
             directions,
-            sampler: dialog.sampler.to_core(),
-            n_trials: dialog.n_trials,
-            population_size: dialog.population_size,
-            generations: dialog.generations,
-            cma_generations: dialog.cma_generations,
-            adaptive_initial: dialog.adaptive_initial,
-            adaptive_batch: dialog.adaptive_batch,
-            adaptive_iterations: dialog.adaptive_iterations,
+            sampler: prefs.sampler.to_core(),
+            n_trials: prefs.n_trials,
+            population_size: prefs.population_size,
+            generations: prefs.generations,
+            cma_generations: prefs.cma_generations,
+            adaptive_initial: prefs.adaptive_initial,
+            adaptive_batch: prefs.adaptive_batch,
+            adaptive_iterations: prefs.adaptive_iterations,
             // Patience 0 disables early stopping on the core side.
-            adaptive_patience: if dialog.adaptive_early_stop {
-                dialog.adaptive_patience.max(1)
+            adaptive_patience: if prefs.adaptive_early_stop {
+                prefs.adaptive_patience.max(1)
             } else {
                 0
             },
-            adaptive_min_improvement: dialog.adaptive_min_improvement_pct / 100.0,
-            seed: dialog.seed,
+            adaptive_min_improvement: prefs.adaptive_min_improvement_pct / 100.0,
+            seed: prefs.seed,
         };
         // In EXE mode the path comes from the dedicated field; in URL mode a
         // pasted EXE path is still tolerated via classification.
-        let target = if dialog.compute_use_exe {
-            ComputeTarget::Exe(std::path::PathBuf::from(dialog.compute_exe_path.trim()))
+        let target = if prefs.compute_use_exe {
+            ComputeTarget::Exe(std::path::PathBuf::from(prefs.compute_exe_path.trim()))
         } else {
-            classify_compute_input(&dialog.compute_url)
+            classify_compute_input(&prefs.compute_url)
         };
-        let compute_port = dialog.compute_port;
-        let api_key = if dialog.api_key.trim().is_empty() {
+        let compute_port = prefs.compute_port;
+        let api_key = if prefs.api_key.trim().is_empty() {
             None
         } else {
-            Some(dialog.api_key.clone())
+            Some(prefs.api_key.clone())
         };
-        let max_parallel = dialog.max_parallel;
+        let max_parallel = prefs.max_parallel;
 
         let journal_path = std::path::PathBuf::from(&dialog.journal_path);
         let prep =

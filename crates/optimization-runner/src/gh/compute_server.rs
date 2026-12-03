@@ -15,8 +15,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use tdashboard_analysis::surrogate_opt::FitProgress;
-
 /// Result of interpreting user input (a URL or an EXE path).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ComputeTarget {
@@ -104,23 +102,6 @@ pub fn start_compute_server(
     let mut handle = ComputeServerHandle { child, url };
     wait_until_ready(&mut handle, startup_timeout_secs, should_abort)?;
     Ok(handle)
-}
-
-/// Launches rhino.compute, wiring up stage display and cancellation via `FitProgress`.
-///
-/// A thin wrapper for calling from the UI (stage setting is done here since
-/// it's a crate-internal-only API). While waiting to start, it displays
-/// "Starting rhino.compute…", and `progress.request_cancel()` can interrupt the wait.
-pub fn start_compute_server_tracked(
-    exe_path: &Path,
-    port: u16,
-    startup_timeout_secs: u64,
-    progress: &FitProgress,
-) -> Result<ComputeServerHandle, String> {
-    progress.set_stage("Starting rhino.compute…");
-    start_compute_server(exe_path, port, startup_timeout_secs, &|| {
-        progress.is_cancelled()
-    })
 }
 
 /// Polls until HTTP responds.

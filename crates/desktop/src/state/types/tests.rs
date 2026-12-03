@@ -83,58 +83,62 @@ fn make_gh_problem(n_objectives: usize) -> tdashboard_optimization_runner::gh::G
     }
 }
 
-/// The persisted prefs round-trip: capture from a dialog, apply onto a
-/// fresh one, and the connection/sampler settings carry over while
-/// per-file values (study name, journal path) stay derived from the path.
+/// The reopened dialog keeps its connection and sampler preferences and
+/// derives its study name and journal path from the new definition.
 #[test]
-fn gh_compute_prefs_capture_and_apply_roundtrip() {
+fn gh_compute_prefs_carry_over_when_opening_another_definition() {
     let path = PathBuf::from("/tmp/a/model.ghx");
-    let mut first = GhOptDialogState::new(path.clone(), "<xml/>".to_string(), make_gh_problem(1));
-    first.compute_use_exe = false;
-    first.compute_url = "http://build-server:9900".to_string();
-    first.compute_exe_path = r"C:\compute\rhino.compute.exe".to_string();
-    first.compute_port = 9900;
-    first.api_key = "secret".to_string();
-    first.max_parallel = 8;
-    first.sampler = GhSamplerChoice::BoGpVfe;
-    first.adaptive_initial = 20;
-    first.adaptive_batch = 6;
-    first.adaptive_iterations = 3;
-    first.n_trials = 123;
-    first.population_size = 32;
-    first.generations = 5;
-    first.cma_generations = 17;
-    first.seed = 7;
+    let mut first = GhOptDialogState::new(
+        path,
+        "<xml/>".to_string(),
+        make_gh_problem(1),
+        GhComputePrefs::default(),
+    );
+    first.prefs.compute_use_exe = false;
+    first.prefs.compute_url = "http://build-server:9900".to_string();
+    first.prefs.compute_exe_path = r"C:\compute\rhino.compute.exe".to_string();
+    first.prefs.compute_port = 9900;
+    first.prefs.api_key = "secret".to_string();
+    first.prefs.max_parallel = 8;
+    first.prefs.sampler = GhSamplerChoice::BoGpVfe;
+    first.prefs.adaptive_initial = 20;
+    first.prefs.adaptive_batch = 6;
+    first.prefs.adaptive_iterations = 3;
+    first.prefs.n_trials = 123;
+    first.prefs.population_size = 32;
+    first.prefs.generations = 5;
+    first.prefs.cma_generations = 17;
+    first.prefs.seed = 7;
 
-    let prefs = GhComputePrefs::capture(&first);
     let other = PathBuf::from("/tmp/b/other.ghx");
-    let mut second = GhOptDialogState::new(other.clone(), "<xml/>".to_string(), make_gh_problem(1));
-    prefs.apply_to(&mut second);
+    let second =
+        GhOptDialogState::new(other, "<xml/>".to_string(), make_gh_problem(1), first.prefs);
 
-    assert!(!second.compute_use_exe);
-    assert_eq!(second.compute_url, "http://build-server:9900");
-    assert_eq!(second.compute_exe_path, r"C:\compute\rhino.compute.exe");
-    assert_eq!(second.compute_port, 9900);
-    assert_eq!(second.api_key, "secret");
-    assert_eq!(second.max_parallel, 8);
-    assert_eq!(second.sampler, GhSamplerChoice::BoGpVfe);
-    assert_eq!(second.adaptive_initial, 20);
-    assert_eq!(second.adaptive_batch, 6);
-    assert_eq!(second.adaptive_iterations, 3);
-    assert_eq!(second.n_trials, 123);
-    assert_eq!(second.population_size, 32);
-    assert_eq!(second.generations, 5);
-    assert_eq!(second.cma_generations, 17);
-    assert_eq!(second.seed, 7);
+    let prefs = &second.prefs;
+    assert!(!prefs.compute_use_exe);
+    assert_eq!(prefs.compute_url, "http://build-server:9900");
+    assert_eq!(prefs.compute_exe_path, r"C:\compute\rhino.compute.exe");
+    assert_eq!(prefs.compute_port, 9900);
+    assert_eq!(prefs.api_key, "secret");
+    assert_eq!(prefs.max_parallel, 8);
+    assert_eq!(prefs.sampler, GhSamplerChoice::BoGpVfe);
+    assert_eq!(prefs.adaptive_initial, 20);
+    assert_eq!(prefs.adaptive_batch, 6);
+    assert_eq!(prefs.adaptive_iterations, 3);
+    assert_eq!(prefs.n_trials, 123);
+    assert_eq!(prefs.population_size, 32);
+    assert_eq!(prefs.generations, 5);
+    assert_eq!(prefs.cma_generations, 17);
+    assert_eq!(prefs.seed, 7);
     // Per-file values stay derived from the new path.
     assert!(second.study_name.starts_with("other-"));
     assert!(second.journal_path.contains("other_optuna"));
 }
 
 /// Out-of-range persisted values (hand-edited or from an older version)
-/// are clamped on apply instead of propagating into the run config.
+/// are clamped when opening the dialog.
 #[test]
-fn gh_compute_prefs_apply_clamps_invalid_values() {
+fn gh_compute_dialog_clamps_invalid_preferences() {
     let prefs = GhComputePrefs {
         max_parallel: 0,
         n_trials: 0,
@@ -143,17 +147,17 @@ fn gh_compute_prefs_apply_clamps_invalid_values() {
         cma_generations: 0,
         ..GhComputePrefs::default()
     };
-    let mut dialog = GhOptDialogState::new(
+    let dialog = GhOptDialogState::new(
         PathBuf::from("/tmp/m.ghx"),
         "<xml/>".to_string(),
         make_gh_problem(1),
+        prefs,
     );
-    prefs.apply_to(&mut dialog);
-    assert_eq!(dialog.max_parallel, 1);
-    assert_eq!(dialog.n_trials, 1);
-    assert_eq!(dialog.population_size, 1);
-    assert_eq!(dialog.generations, 1);
-    assert_eq!(dialog.cma_generations, 1);
+    assert_eq!(dialog.prefs.max_parallel, 1);
+    assert_eq!(dialog.prefs.n_trials, 1);
+    assert_eq!(dialog.prefs.population_size, 1);
+    assert_eq!(dialog.prefs.generations, 1);
+    assert_eq!(dialog.prefs.cma_generations, 1);
 }
 
 #[test]
@@ -183,36 +187,38 @@ fn gh_methods_labels_restrictions_and_persisted_settings() {
             PathBuf::from("model.ghx"),
             String::new(),
             make_gh_problem(1),
+            GhComputePrefs::default(),
         );
-        dialog.sampler = method;
-        dialog.cma_generations = 17;
-        dialog.adaptive_initial = 23;
-        dialog.adaptive_batch = 7;
-        dialog.adaptive_iterations = 9;
-        dialog.adaptive_early_stop = true;
-        dialog.adaptive_patience = 5;
-        dialog.adaptive_min_improvement_pct = 2.5;
-        let json = serde_json::to_string(&GhComputePrefs::capture(&dialog)).unwrap();
+        dialog.prefs.sampler = method;
+        dialog.prefs.cma_generations = 17;
+        dialog.prefs.adaptive_initial = 23;
+        dialog.prefs.adaptive_batch = 7;
+        dialog.prefs.adaptive_iterations = 9;
+        dialog.prefs.adaptive_early_stop = true;
+        dialog.prefs.adaptive_patience = 5;
+        dialog.prefs.adaptive_min_improvement_pct = 2.5;
+        let json = serde_json::to_string(&dialog.prefs).unwrap();
         let prefs: GhComputePrefs = serde_json::from_str(&json).unwrap();
-        let mut dialog = GhOptDialogState::new(
+        let dialog = GhOptDialogState::new(
             PathBuf::from("other.ghx"),
             String::new(),
             make_gh_problem(1),
+            prefs,
         );
-        prefs.apply_to(&mut dialog);
-        assert_eq!(dialog.sampler, method);
-        assert_eq!(dialog.cma_generations, 17);
+        let prefs = &dialog.prefs;
+        assert_eq!(prefs.sampler, method);
+        assert_eq!(prefs.cma_generations, 17);
         assert_eq!(
             (
-                dialog.adaptive_initial,
-                dialog.adaptive_batch,
-                dialog.adaptive_iterations
+                prefs.adaptive_initial,
+                prefs.adaptive_batch,
+                prefs.adaptive_iterations
             ),
             (23, 7, 9)
         );
-        assert!(dialog.adaptive_early_stop);
-        assert_eq!(dialog.adaptive_patience, 5);
-        assert_eq!(dialog.adaptive_min_improvement_pct, 2.5);
+        assert!(prefs.adaptive_early_stop);
+        assert_eq!(prefs.adaptive_patience, 5);
+        assert_eq!(prefs.adaptive_min_improvement_pct, 2.5);
     }
 }
 
@@ -234,7 +240,12 @@ fn gh_compute_prefs_serde_tolerates_missing_fields() {
 #[test]
 fn gh_opt_dialog_state_derives_defaults_from_path() {
     let path = PathBuf::from("/tmp/some_dir/model.ghx");
-    let state = GhOptDialogState::new(path.clone(), "<xml/>".to_string(), make_gh_problem(2));
+    let state = GhOptDialogState::new(
+        path.clone(),
+        "<xml/>".to_string(),
+        make_gh_problem(2),
+        GhComputePrefs::default(),
+    );
 
     assert_eq!(state.ghx_path, path);
     assert_eq!(state.ghx_text, "<xml/>");
@@ -253,17 +264,17 @@ fn gh_opt_dialog_state_derives_defaults_from_path() {
         .display()
         .to_string();
     assert_eq!(state.journal_path, expected_journal);
-    assert!(state.compute_use_exe);
-    assert_eq!(state.compute_url, "http://localhost:6500");
-    assert_eq!(state.compute_exe_path, "");
-    assert_eq!(state.compute_port, 6500);
-    assert_eq!(state.api_key, "");
-    assert_eq!(state.max_parallel, 4);
-    assert_eq!(state.sampler, GhSamplerChoice::Nsga2);
-    assert_eq!(state.n_trials, 50);
-    assert_eq!(state.population_size, 16);
-    assert_eq!(state.generations, 10);
-    assert_eq!(state.seed, 42);
+    assert!(state.prefs.compute_use_exe);
+    assert_eq!(state.prefs.compute_url, "http://localhost:6500");
+    assert_eq!(state.prefs.compute_exe_path, "");
+    assert_eq!(state.prefs.compute_port, 6500);
+    assert_eq!(state.prefs.api_key, "");
+    assert_eq!(state.prefs.max_parallel, 4);
+    assert_eq!(state.prefs.sampler, GhSamplerChoice::Nsga2);
+    assert_eq!(state.prefs.n_trials, 50);
+    assert_eq!(state.prefs.population_size, 16);
+    assert_eq!(state.prefs.generations, 10);
+    assert_eq!(state.prefs.seed, 42);
     assert!(state.error.is_none());
 }
 

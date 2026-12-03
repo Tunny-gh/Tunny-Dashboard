@@ -2107,9 +2107,11 @@ pub(crate) mod tests {
             (0, false),
             fixture_result(crate::state::results::SobolResult {
                 param_names: vec!["x".into()],
+                objective_names: vec!["obj".into()],
                 first_order: vec![vec![1.0]],
                 total_effect: vec![vec![1.0]],
                 r_squared: vec![1.0],
+                n_samples: crate::ui::widgets::importance_chart::SOBOL_SAMPLE_COUNT,
             }),
         );
         let mut widgets = WidgetStates::default();
@@ -2407,17 +2409,12 @@ pub(crate) mod tests {
     fn sensitivity_fixture(value: f64) -> crate::state::results::SensitivityResult {
         crate::state::results::SensitivityResult {
             param_names: vec!["x".into()],
-            unsupported_categorical: vec![],
             spearman: vec![vec![value]],
             ridge: vec![crate::state::results::RidgeResult {
                 beta: vec![value],
                 r_squared: value,
             }],
-            rf_anova: None,
-            mdi: None,
-            shap: None,
-            permutation: None,
-            ard: None,
+            ..Default::default()
         }
     }
 
@@ -2524,9 +2521,11 @@ pub(crate) mod tests {
                             (0, false),
                             fixture_result(crate::state::results::SobolResult {
                                 param_names: vec!["x".into()],
+                                objective_names: vec!["obj".into()],
                                 first_order: vec![vec![0.8]],
                                 total_effect: vec![vec![0.8]],
                                 r_squared: vec![0.8],
+                                n_samples: crate::ui::widgets::importance_chart::SOBOL_SAMPLE_COUNT,
                             }),
                         );
                         widgets.importance.pending_compute = Some((M::SobolFirst, 0, false));

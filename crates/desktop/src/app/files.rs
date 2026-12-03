@@ -123,12 +123,13 @@ impl TunnyApp {
         match std::fs::read_to_string(&path) {
             Ok(text) => match tdashboard_optimization_runner::gh::extract_problem(&text) {
                 Ok(problem) => {
-                    let mut dialog =
-                        crate::state::app_state::GhOptDialogState::new(path, text, problem);
-                    // Pre-fill the Compute connection / sampler settings with the
-                    // persisted preferences from the last run.
-                    self.app_state.gh_compute_prefs.apply_to(&mut dialog);
-                    self.app_state.gh_opt_dialog = Some(dialog);
+                    self.app_state.gh_opt_dialog =
+                        Some(crate::state::app_state::GhOptDialogState::new(
+                            path,
+                            text,
+                            problem,
+                            self.app_state.gh_compute_prefs.clone(),
+                        ));
                 }
                 Err(e) => self.load_error = Some(e),
             },

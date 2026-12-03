@@ -785,7 +785,7 @@ mod tests {
             run_prepared(&prep, &problem, &quadratic_evaluator(), &cfg, &progress).unwrap();
 
         assert_eq!(summary.failed, 0);
-        assert!(!summary.cancelled);
+        assert_ne!(summary.stop_reason, GhStopReason::Cancelled);
         // Bootstrap trials always run; each iteration adds at most `batch`
         // (dedupe may drop candidates or stop the loop early).
         assert!(summary.completed >= cfg.adaptive_initial);
@@ -861,7 +861,7 @@ mod tests {
         progress.request_cancel();
         let summary =
             run_prepared(&prep, &problem, &quadratic_evaluator(), &cfg, &progress).unwrap();
-        assert!(summary.cancelled);
+        assert_eq!(summary.stop_reason, GhStopReason::Cancelled);
         assert_eq!(summary.completed, 0);
     }
 }

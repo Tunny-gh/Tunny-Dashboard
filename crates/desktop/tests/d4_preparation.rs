@@ -97,6 +97,37 @@ fn unavailable<T>(result: Result<T, Readiness>, text: &str) {
 }
 
 #[test]
+fn prepared_report_uses_the_supplied_table_rows_for_provenance() {
+    use tdashboard_analysis::projection::project;
+    use tdashboard_analysis::report::{generate_prepared_report, ReportOptions, ReportSource};
+
+    let input = study(3, 1, true, |_, _| {});
+    let mut table = project(&input);
+    let expected = vec![table.rows[1]];
+    table.dataframe = Arc::new(table.dataframe.filter_rows(&[false, true, false]));
+    table.rows = expected.clone();
+    table.trial_rows = vec![table.trial_rows.remove(1)];
+    table.meta.completed_trials = 1;
+    let table = Arc::new(table);
+    let source = ReportSource {
+        storage_display: "fixture".into(),
+        generated_at_unix: None,
+    };
+    let opts = ReportOptions::default();
+
+    let result = generate_prepared_report(input.clone(), table.clone(), &source, &opts).unwrap();
+    assert_eq!(result.key.analysis.inputs, vec![input.stamp()]);
+    assert_eq!(result.rows, expected);
+    assert_eq!(result.report.overview.complete_trials, 1);
+
+    let other = study(3, 1, true, |_, _| {});
+    assert!(matches!(
+        generate_prepared_report(other, table, &source, &opts),
+        Err(message) if message == "Report table belongs to another input"
+    ));
+}
+
+#[test]
 fn empty_entropy_and_unconfigured_or_featureless_fit_are_not_ready_but_reports_and_heatmaps_are() {
     let input = study(0, 1, false, |_, _| {});
     let mut s = AnalysisSession::default();
@@ -620,9 +651,9 @@ fn pdp_preparation_maps_finite_rows_without_removing_empty_numerical_fallbacks()
         .unwrap();
     let data = p.data().pdp();
     assert!(tdashboard_analysis::pdp::compute_pdp_from_data(
-        data.x.clone(),
-        data.y.clone(),
-        data.names.clone(),
+        &data.x,
+        &data.y,
+        &data.names,
         &data.objective,
         data.targets[0],
         0,

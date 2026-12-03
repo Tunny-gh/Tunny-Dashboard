@@ -10,27 +10,14 @@
 
 use super::{fit_surrogate_with_validation, SurrogateFitRequest, SurrogateModelKind};
 use crate::dataframe::DataFrame;
-use crate::sensitivity::get_param_numeric_values;
-
-/// Result of ARD parameter importance (for a single objective).
-pub struct ArdImportanceResult {
-    /// Parameter names (same order as `importances`).
-    pub param_names: Vec<String>,
-    /// Relative importance of each parameter (sums to 1.0, same order as `param_names`).
-    pub importances: Vec<f64>,
-    /// Cross-validation R² of the fitted GP (a rough gauge of the importance's reliability).
-    pub r_squared: f64,
-}
+use crate::sensitivity::{get_param_numeric_values, ArdResult, SensitivityResult};
 
 /// Fits GP-FITC for the given objective (`obj_idx`) and returns the ARD-derived
 /// parameter importance.
 ///
 /// Returns `None` when there are too few trials to fit, or the GP does not expose
 /// ARD (e.g. training failure).
-pub fn compute_ard_importance_from_df(
-    df: &DataFrame,
-    obj_idx: usize,
-) -> Option<ArdImportanceResult> {
+pub fn compute_ard_importance_from_df(df: &DataFrame, obj_idx: usize) -> Option<SensitivityResult> {
     let param_names = df.param_col_names().to_vec();
     let n = df.row_count();
     let n_params = param_names.len();
@@ -68,10 +55,14 @@ pub fn compute_ard_importance_from_df(
     // Input validation (minimum trial count, etc.) is handled by fit_surrogate_with_validation.
     let trained = fit_surrogate_with_validation(&req).ok()?;
     let importances = trained.param_importance?;
-    Some(ArdImportanceResult {
+    Some(SensitivityResult {
         param_names: trained.param_names,
-        importances,
-        r_squared: trained.validation.cv_r2_mean,
+        objective_names: vec![trained.objective_name],
+        ard: Some(ArdResult {
+            importances,
+            r_squared: trained.validation.cv_r2_mean,
+        }),
+        ..Default::default()
     })
 }
 
@@ -132,8 +123,10 @@ mod tests {
         let result =
             compute_ard_importance_from_df(&df, 0).expect("GP-FITC should expose ARD importance");
         assert_eq!(result.param_names, vec!["x0".to_string(), "x1".to_string()]);
-        assert_eq!(result.importances.len(), 2);
-        let sum: f64 = result.importances.iter().sum();
+        assert_eq!(result.objective_names, ["obj"]);
+        let ard = result.ard.expect("ARD scores should be present");
+        assert_eq!(ard.importances.len(), 2);
+        let sum: f64 = ard.importances.iter().sum();
         assert!(
             (sum - 1.0).abs() < 1e-6,
             "importances should sum to 1.0, got {sum}"
@@ -142,11 +135,11 @@ mod tests {
         // x0's importance should be larger. (Summing to 1.0 and matching length alone
         // cannot detect a param<->importance swap.)
         assert!(
-            result.importances[0] > result.importances[1],
+            ard.importances[0] > ard.importances[1],
             "x0 drives the response far more than x1; ARD importance must rank it higher: {:?}",
-            result.importances
+            ard.importances
         );
-        assert!(result.r_squared.is_finite());
+        assert!(ard.r_squared.is_finite());
     }
 
     /// An out-of-range objective index returns None.

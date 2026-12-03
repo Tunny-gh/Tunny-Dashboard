@@ -39,11 +39,9 @@ pub struct GhRunSummary {
     pub completed: usize,
     /// Number of trials that failed evaluation (recorded as FAIL)
     pub failed: usize,
-    /// Whether the run was cut short by cancellation
-    pub cancelled: bool,
     /// Per-iteration diagnostics for the adaptive sampler (empty for the other
     /// samplers).
     pub adaptive_diagnostics: Vec<GhIterationDiagnostic>,
-    /// Why the run ended (always `Completed` for the non-adaptive samplers).
+    /// Why the run ended.
     pub stop_reason: GhStopReason,
 }

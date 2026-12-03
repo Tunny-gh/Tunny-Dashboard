@@ -464,12 +464,13 @@ fn d6_gh_launch_mock_compute_completion_and_reload() {
         dir.path().join("test.ghx"),
         xml.into(),
         problem,
+        Default::default(),
     );
-    dialog.compute_use_exe = false;
-    dialog.compute_url = format!("http://{address}");
+    dialog.prefs.compute_use_exe = false;
+    dialog.prefs.compute_url = format!("http://{address}");
     dialog.journal_path = path.to_string_lossy().into_owned();
-    dialog.sampler = crate::state::app_state::GhSamplerChoice::Random;
-    dialog.n_trials = 1;
+    dialog.prefs.sampler = crate::state::app_state::GhSamplerChoice::Random;
+    dialog.prefs.n_trials = 1;
     assert!(!dialog.load_if_exists);
     let mut reuse_dialog = dialog.clone();
     let mut app = artifact_test_app(None);
@@ -1187,14 +1188,8 @@ fn d5_global_deliveries_do_not_finish_unrelated_canvas_requests() {
                     key: (ImportanceMetric::Spearman.cache_id(), 0, false),
                     result: crate::state::results::SensitivityResult {
                         param_names: prepared.data().sensitivity().df.param_col_names().to_vec(),
-                        unsupported_categorical: vec![],
                         spearman: vec![vec![1.0]],
-                        ridge: vec![],
-                        rf_anova: None,
-                        mdi: None,
-                        shap: None,
-                        permutation: None,
-                        ard: None,
+                        ..Default::default()
                     },
                 }
             },

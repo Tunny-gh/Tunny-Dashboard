@@ -96,46 +96,16 @@ pub(crate) fn r_squared(y_actual: &[f64], y_pred: &[f64]) -> f64 {
 /// Only rows with finite features and objective values are included.
 /// Existing string parameters retain their prior constant-zero treatment;
 /// absent columns and invalid numeric cells remain missing, not zero-imputed.
-/// When `feasible_only` is `true`, only rows where `is_feasible > 0.5` are
-/// included.  If the `is_feasible` column is absent (unconstrained study) all
-/// rows are included regardless of the flag.
+/// When `feasible_only` is `true`, only feasible rows are considered. In an
+/// unconstrained study all rows pass this feasibility check.
 pub fn extract_xy(
     df: &crate::dataframe::DataFrame,
     param_names: &[String],
     objective_name: &str,
     feasible_only: bool,
 ) -> (Vec<Vec<f64>>, Vec<f64>) {
-    let source: std::borrow::Cow<crate::dataframe::DataFrame> = if feasible_only {
-        std::borrow::Cow::Owned(df.filter_feasible())
-    } else {
-        std::borrow::Cow::Borrowed(df)
-    };
-    let df = source.as_ref();
-    let n = df.row_count();
-    let x_matrix: Vec<Vec<f64>> = (0..n)
-        .map(|i| {
-            param_names
-                .iter()
-                .map(|p| match df.get_numeric_column(p) {
-                    Some(values) => values.get(i).copied().unwrap_or(f64::NAN),
-                    None if df.get_string_column(p).is_some() => 0.0,
-                    None => f64::NAN,
-                })
-                .collect()
-        })
-        .collect();
-    let y: Vec<f64> = (0..n)
-        .map(|i| {
-            df.get_numeric_column(objective_name)
-                .and_then(|c| c.get(i).copied())
-                .unwrap_or(f64::NAN)
-        })
-        .collect();
-    x_matrix
-        .into_iter()
-        .zip(y)
-        .filter(|(row, value)| value.is_finite() && row.iter().all(|v| v.is_finite()))
-        .unzip()
+    let (x, y, _) = crate::training::pdp_rows(df, param_names, objective_name, feasible_only, true);
+    (x, y)
 }
 
 /// Reject invalid matrices before normalization, fitting, or fallback models.
@@ -199,15 +169,8 @@ mod tests {
             assert_eq!(result.z_values.len(), 5);
             assert!(result.z_values.iter().flatten().all(|v| v.is_finite()));
             let numeric_x: Vec<Vec<f64>> = x.iter().map(|row| row[..2].to_vec()).collect();
-            let expected = super::super::ridge::compute_pdp_2d_from_matrix(
-                &numeric_x,
-                &y,
-                &params[..2],
-                "obj",
-                0,
-                1,
-                5,
-            );
+            let expected =
+                super::super::ridge::compute_pdp_2d_from_matrix(&numeric_x, &y, 0, 1, 5).unwrap();
             assert_eq!(result.z_values, expected.z_values);
         }
     }

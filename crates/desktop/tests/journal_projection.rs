@@ -3,7 +3,7 @@ use common::{
 };
 use tdashboard_analysis::projection::{OptimizationDirection, StudyMeta};
 use tdashboard_analysis::{dataframe, extras, report};
-use tdashboard_io::journal::parser::{distribution::Distribution, scan_study_list};
+use tdashboard_io::journal::parser::scan_study_list;
 mod common;
 use crate::dataframe::DataFrame;
 use serde_json::Value;
@@ -960,62 +960,54 @@ fn tc_101_b02_study_only_no_trials() {
 }
 
 #[test]
-fn distribution_int_display_is_stored_value() {
-    // Optuna stores the real value regardless of low/step (no offset even when low=1)
-    let dist = Distribution::Int { low: 1, high: 10 };
-    assert!((dist.to_display_f64(3.0) - 3.0).abs() < 1e-10);
-}
+fn journal_projects_optuna_parameters_in_display_units() {
+    use serde_json::json;
 
-#[test]
-fn distribution_int_display_rounds_float_noise() {
-    let dist = Distribution::Int { low: 0, high: 10 };
-    assert!((dist.to_display_f64(4.000000001) - 4.0).abs() < 1e-10);
-}
-
-#[test]
-fn distribution_categorical_label() {
-    let dist = Distribution::Categorical {
-        choices: vec![
-            Value::String("a".to_string()),
-            Value::String("b".to_string()),
-            Value::String("c".to_string()),
-        ],
-    };
-    assert_eq!(dist.categorical_label(1.0), Some("b".to_string()));
-    assert_eq!(dist.categorical_label(0.0), Some("a".to_string()));
-    assert_eq!(dist.categorical_label(2.0), Some("c".to_string()));
-}
-
-#[test]
-fn distribution_from_json_string_with_attributes() {
-    let json_str = r#""{\"name\": \"FloatDistribution\", \"attributes\": {\"step\": 0.01, \"low\": -32.77, \"high\": 32.77, \"log\": false}}""#;
-    let val: Value = serde_json::from_str(json_str).unwrap();
-    let dist = Distribution::from_json(&val);
-    assert!(matches!(dist, Distribution::Float { .. }));
-    assert!((dist.to_display_f64(7.4) - 7.4).abs() < 1e-10);
-}
-
-#[test]
-fn distribution_from_json_string_log_true() {
-    // Even for a log distribution, the stored value is the external representation (real value), so the display conversion is the identity
-    let json_str = r#""{\"name\": \"FloatDistribution\", \"attributes\": {\"step\": 0.0, \"low\": 1e-5, \"high\": 1.0, \"log\": true}}""#;
-    let val: Value = serde_json::from_str(json_str).unwrap();
-    let dist = Distribution::from_json(&val);
-    assert!(matches!(dist, Distribution::Float { .. }));
-    let x = 0.125;
-    assert!((dist.to_display_f64(x) - x).abs() < 1e-10);
-}
-
-#[test]
-fn distribution_from_json_object_with_attributes() {
-    let val: Value = serde_json::from_str(
-        r#"{"name": "IntDistribution", "attributes": {"low": 0, "high": 10, "step": 2, "log": false}}"#,
-    )
-    .unwrap();
-    let dist = Distribution::from_json(&val);
-    assert!(matches!(dist, Distribution::Int { low: 0, high: 10 }));
-    // Even with a step set, the stored value is the real value (external representation) itself
-    assert!((dist.to_display_f64(6.0) - 6.0).abs() < 1e-10);
+    let int = json!({"name":"IntDistribution","attributes":{"low":1,"high":10}});
+    let stepped_int = json!({"name":"IntDistribution","attributes":{"low":0,"high":10,"step":2}});
+    let float =
+        json!({"name":"FloatDistribution","attributes":{"low":-32.77,"high":32.77,"step":0.01}});
+    let log = json!({"name":"FloatDistribution","attributes":{"low":1e-5,"high":1.0,"log":true}});
+    let category = json!({"name":"CategoricalDistribution","attributes":{"choices":["a","b","c"]}});
+    let legacy_int = json!({"name":"IntDistribution","attributes":{"high":10}});
+    let mut records = vec![
+        json!({"op_code":0,"study_name":"s","directions":[1]}),
+        json!({"op_code":4,"study_id":0}),
+    ];
+    let fields = [
+        ("int", 3.0, int, 3.0),
+        ("rounded_int", 4.000000001, stepped_int.clone(), 4.0),
+        ("stepped_int", 6.0, stepped_int, 6.0),
+        ("float", 7.4, Value::String(float.to_string()), 7.4),
+        ("log", 0.125, Value::String(log.to_string()), 0.125),
+        ("legacy_int", 3.0, legacy_int, 3.0),
+    ];
+    for (name, value, distribution, _) in &fields {
+        records.push(json!({"op_code":5,"trial_id":0,"param_name":name,"param_value_internal":value,"distribution":distribution}));
+    }
+    records.push(json!({"op_code":5,"trial_id":0,"param_name":"cat","param_value_internal":1,"distribution":category}));
+    records.push(json!({"op_code":6,"trial_id":0,"state":1,"values":[1.0]}));
+    let data = records
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let projection = common::try_journal(data.as_bytes(), 0).unwrap();
+    let dataframe = &projection.dataframe;
+    for (name, _, _, expected) in fields {
+        assert_eq!(
+            dataframe.numeric_parameter_column(name),
+            Some([expected].as_slice())
+        );
+    }
+    assert_eq!(
+        dataframe.category_values("cat"),
+        Some([Some(json!("b"))].as_slice())
+    );
+    assert_eq!(projection.trial_rows[0].param_category_label["cat"], "b");
+    assert_eq!(projection.meta.param_bounds["int"], (1.0, 10.0));
+    assert_eq!(projection.meta.param_bounds["legacy_int"], (0.0, 10.0));
+    assert_eq!(projection.meta.param_bounds["log"], (1e-5, 1.0));
 }
 
 #[test]

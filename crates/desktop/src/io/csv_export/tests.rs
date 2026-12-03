@@ -239,17 +239,12 @@ fn importance_csv_has_expected_columns() {
     assert!(build_importance_csv(&state, &widgets).is_none());
     let result = SensitivityResult {
         param_names: vec!["x,y".into(), "=SUM(A1)".into()],
-        unsupported_categorical: vec![],
-        spearman: vec![vec![0.9, 0.3]],
+        spearman: vec![vec![0.9], vec![0.3]],
         ridge: vec![RidgeResult {
             beta: vec![0.8, 0.2],
             r_squared: 0.95,
         }],
-        rf_anova: None,
-        mdi: None,
-        shap: None,
-        permutation: None,
-        ard: None,
+        ..Default::default()
     };
     // Spearman is cache_id=0
     state.importance_cache.select(
@@ -286,13 +281,8 @@ fn all_importance_csv_exports_successful_finite_scores_only_and_preserves_indivi
             crate::state::analysis_job::fixture_result(SensitivityResult {
                 param_names: vec!["x".into(), "y".into()],
                 unsupported_categorical: vec!["cat".into()],
-                spearman: vec![scores],
-                ridge: vec![],
-                rf_anova: None,
-                mdi: None,
-                shap: None,
-                permutation: None,
-                ard: None,
+                spearman: scores.into_iter().map(|score| vec![score]).collect(),
+                ..Default::default()
             }),
         );
     }
@@ -363,11 +353,7 @@ fn categorical_csv_outputs_are_explicit_for_mixed_and_all_categorical_inputs() {
                     } else {
                         vec![]
                     },
-                    rf_anova: None,
-                    mdi: None,
-                    shap: None,
-                    permutation: None,
-                    ard: None,
+                    ..Default::default()
                 }),
             );
             state.sensitivity_heatmap_cache.select(

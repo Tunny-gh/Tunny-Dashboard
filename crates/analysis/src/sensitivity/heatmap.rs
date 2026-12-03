@@ -33,10 +33,10 @@ impl HeatmapMethod {
 
     pub fn score(self, r: &SensitivityResult, param: usize) -> f64 {
         let tree = match self {
-            Self::RfAnova => r.rf_anova.as_ref().map(|x| &x.0),
-            Self::Mdi => r.mdi.as_ref().map(|x| &x.0),
-            Self::Shap => r.shap.as_ref().map(|x| &x.0),
-            Self::Permutation => r.permutation.as_ref().map(|x| &x.0),
+            Self::RfAnova => r.rf_anova.as_ref(),
+            Self::Mdi => r.mdi.as_ref(),
+            Self::Shap => r.shap.as_ref(),
+            Self::Permutation => r.permutation.as_ref(),
             _ => None,
         };
         match self {

@@ -5,10 +5,7 @@ use super::constants::{
 use super::data::get_param_numeric_values;
 use super::metric_trait::SensitivityMetric;
 use super::tree::common::{prepare_training_data, PreparedData};
-use super::types::{
-    MdiResult, PermutationResult, RfAnovaResult, SensitivityResult, ShapResult,
-    TreeImportanceResult,
-};
+use super::types::{SensitivityResult, TreeImportanceResult};
 use crate::dataframe::DataFrame;
 
 /// Common trait for tree-based sensitivity analysis metrics.
@@ -64,7 +61,7 @@ impl TreeMetric for RfAnovaMetric {
         SensitivityResult {
             param_names,
             objective_names: vec![objective_name],
-            rf_anova: Some(RfAnovaResult(result)),
+            rf_anova: Some(result),
             ..Default::default()
         }
     }
@@ -95,7 +92,7 @@ impl TreeMetric for MdiMetric {
         SensitivityResult {
             param_names,
             objective_names: vec![objective_name],
-            mdi: Some(MdiResult(result)),
+            mdi: Some(result),
             ..Default::default()
         }
     }
@@ -126,7 +123,7 @@ impl TreeMetric for ShapMetric {
         SensitivityResult {
             param_names,
             objective_names: vec![objective_name],
-            shap: Some(ShapResult(result)),
+            shap: Some(result),
             ..Default::default()
         }
     }
@@ -157,7 +154,7 @@ impl TreeMetric for PermutationMetric {
         SensitivityResult {
             param_names,
             objective_names: vec![objective_name],
-            permutation: Some(PermutationResult(result)),
+            permutation: Some(result),
             ..Default::default()
         }
     }

@@ -1,20 +1,8 @@
-//! Shared escaping / i18n text helpers used across the `markdown` report
+//! Shared escaping and formatting helpers used across the `markdown` report
 //! submodules.
 
-use crate::report::model::{Direction, ParamValue};
-use crate::report::{format_number, ReportLang};
-
-// =============================================================================
-// Language / escape helpers
-// =============================================================================
-
-/// Returns either the en or ja string depending on the language.
-pub(super) fn tr(lang: ReportLang, en: &'static str, ja: &'static str) -> &'static str {
-    match lang {
-        ReportLang::En => en,
-        ReportLang::Ja => ja,
-    }
-}
+use crate::report::format_number;
+use crate::report::model::ParamValue;
 
 /// Escapes a user-derived string to be safe as a Markdown table cell / safe
 /// for inline use (used for both table cells and inline body text).
@@ -77,26 +65,10 @@ pub(super) fn code_span(s: &str) -> String {
     }
 }
 
-/// Direction label.
-pub(super) fn dir_label(lang: ReportLang, d: Direction) -> &'static str {
-    match d {
-        Direction::Minimize => tr(lang, "Minimize", "最小化"),
-        Direction::Maximize => tr(lang, "Maximize", "最大化"),
-    }
-}
-
 pub(super) fn param_val(v: &ParamValue) -> String {
     match v {
         ParamValue::Num(x) => format_number(*x),
         ParamValue::Cat(s) => esc(s),
-    }
-}
-
-pub(super) fn yes_no(lang: ReportLang, b: bool) -> &'static str {
-    if b {
-        tr(lang, "yes", "はい")
-    } else {
-        tr(lang, "no", "いいえ")
     }
 }
 

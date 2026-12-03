@@ -124,12 +124,8 @@ struct ObjectRecord<'a> {
     type_guid: &'a str,
     container: &'a GhxChunk,
     instance_guid: &'a str,
-    nickname: String,
-}
-
-/// Index entry mapping a parameter GUID → its display name.
-struct ParamEntry {
-    nickname: String,
+    nickname: &'a str,
+    params: Vec<&'a GhxChunk>,
 }
 
 /// Extracts an optimization problem from .ghx text.
@@ -152,41 +148,24 @@ pub fn extract_problem(xml: &str) -> Result<GhProblem, String> {
         let Some(instance_guid) = container.item_text("InstanceGuid") else {
             continue;
         };
-        let nickname = container
-            .item_text("NickName")
-            .filter(|s| !s.is_empty())
-            .or_else(|| container.item_text("Name"))
-            .unwrap_or("")
-            .to_string();
         records.push(ObjectRecord {
             type_name,
             type_guid,
             container,
             instance_guid,
-            nickname,
+            nickname: display_name(container),
+            params: component_params(container),
         });
     }
 
     // Parameter GUID index: registers both floating parameters themselves
     // and component input/output parameters (param_input / param_output).
-    let mut param_index: std::collections::HashMap<&str, ParamEntry> =
-        std::collections::HashMap::new();
+    let mut param_index = std::collections::HashMap::new();
     for rec in &records {
-        param_index.insert(
-            rec.instance_guid,
-            ParamEntry {
-                nickname: rec.nickname.clone(),
-            },
-        );
-        for param in component_params(rec.container) {
+        param_index.insert(rec.instance_guid, rec.nickname);
+        for &param in &rec.params {
             if let Some(guid) = param.item_text("InstanceGuid") {
-                let nickname = param
-                    .item_text("NickName")
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| param.item_text("Name"))
-                    .unwrap_or("")
-                    .to_string();
-                param_index.insert(guid, ParamEntry { nickname });
+                param_index.insert(guid, display_name(param));
             }
         }
     }
@@ -207,9 +186,9 @@ pub fn extract_problem(xml: &str) -> Result<GhProblem, String> {
     let mut warnings = Vec::new();
 
     // Variables input → slider resolution
-    let variable_sources = input_sources(tunny.container, &["variable", "vars"], "v");
+    let variable_sources = input_sources(&tunny.params, &["variable", "vars"], "v");
     let mut variables = Vec::new();
-    for guid in &variable_sources {
+    for guid in variable_sources {
         match records.iter().find(|r| r.instance_guid == guid) {
             Some(rec) if rec.type_name.eq_ignore_ascii_case("Number Slider") => {
                 match read_slider(rec) {
@@ -232,11 +211,11 @@ pub fn extract_problem(xml: &str) -> Result<GhProblem, String> {
     }
 
     // Objectives input → resolve names of source parameters
-    let objective_sources = input_sources(tunny.container, &["objective", "objs"], "o");
+    let objective_sources = input_sources(&tunny.params, &["objective", "objs"], "o");
     let mut objectives = Vec::new();
-    for (i, guid) in objective_sources.iter().enumerate() {
+    for (i, guid) in objective_sources.into_iter().enumerate() {
         objectives.push(GhObjective {
-            source_guid: guid.clone(),
+            source_guid: guid.to_owned(),
             name: resolve_param_name(&param_index, guid, "objective", i),
         });
     }
@@ -246,17 +225,17 @@ pub fn extract_problem(xml: &str) -> Result<GhProblem, String> {
     // (Tunny's convention: constraint value <= 0 means the trial is feasible)
     // and the sources of its Attribute input as per-trial attributes. The
     // Geometry input is intentionally ignored (no journal representation).
-    let attribute_sources = input_sources(tunny.container, &["attribute", "attrs"], "attr");
+    let attribute_sources = input_sources(&tunny.params, &["attribute", "attrs"], "attr");
     let mut constraints = Vec::new();
     let mut attributes = Vec::new();
-    for guid in &attribute_sources {
+    for guid in attribute_sources {
         // The source GUID is the attribute component's output parameter (or the
         // component itself when it is a floating object); resolve the owner.
         let owner = records.iter().find(|r| {
-            r.instance_guid == guid.as_str()
-                || component_params(r.container)
+            r.instance_guid == guid
+                || r.params
                     .iter()
-                    .any(|p| p.item_text("InstanceGuid") == Some(guid.as_str()))
+                    .any(|p| p.item_text("InstanceGuid") == Some(guid))
         });
         let Some(owner) = owner else {
             warnings.push(format!(
@@ -276,8 +255,8 @@ pub fn extract_problem(xml: &str) -> Result<GhProblem, String> {
             ));
             continue;
         }
-        let constraint_sources = input_sources(owner.container, &["constraint"], "c");
-        let attr_value_sources = input_sources(owner.container, &["attribute", "attrs"], "attr");
+        let constraint_sources = input_sources(&owner.params, &["constraint"], "c");
+        let attr_value_sources = input_sources(&owner.params, &["attribute", "attrs"], "attr");
         if constraint_sources.is_empty() && attr_value_sources.is_empty() {
             warnings.push(format!(
                 "No constraints or attributes found on attribute component \"{}\" (no sources on its Constraint / Attribute inputs)",
@@ -285,15 +264,15 @@ pub fn extract_problem(xml: &str) -> Result<GhProblem, String> {
             ));
             continue;
         }
-        for guid in &constraint_sources {
+        for guid in constraint_sources {
             constraints.push(GhConstraint {
-                source_guid: guid.clone(),
+                source_guid: guid.to_owned(),
                 name: resolve_param_name(&param_index, guid, "constraint", constraints.len()),
             });
         }
-        for guid in &attr_value_sources {
+        for guid in attr_value_sources {
             attributes.push(GhAttribute {
-                source_guid: guid.clone(),
+                source_guid: guid.to_owned(),
                 name: resolve_param_name(&param_index, guid, "attribute", attributes.len()),
             });
         }
@@ -346,10 +325,18 @@ pub fn extract_problem(xml: &str) -> Result<GhProblem, String> {
         objectives,
         constraints,
         attributes,
-        tunny_component: tunny.nickname.clone(),
+        tunny_component: tunny.nickname.to_owned(),
         tunny_instance_guid: tunny.instance_guid.to_string(),
         warnings,
     })
+}
+
+fn display_name(chunk: &GhxChunk) -> &str {
+    chunk
+        .item_text("NickName")
+        .filter(|s| !s.is_empty())
+        .or_else(|| chunk.item_text("Name"))
+        .unwrap_or("")
 }
 
 /// Resolves the display name for a source parameter: its non-empty NickName
@@ -357,15 +344,16 @@ pub fn extract_problem(xml: &str) -> Result<GhProblem, String> {
 /// objectives / constraints / attributes loops so the naming rule stays in one
 /// place.
 fn resolve_param_name(
-    param_index: &std::collections::HashMap<&str, ParamEntry>,
+    param_index: &std::collections::HashMap<&str, &str>,
     guid: &str,
     fallback: &str,
     index: usize,
 ) -> String {
     param_index
         .get(guid)
-        .map(|p| p.nickname.clone())
+        .copied()
         .filter(|s| !s.is_empty())
+        .map(str::to_owned)
         .unwrap_or_else(|| format!("{}_{}", fallback, index + 1))
 }
 
@@ -393,8 +381,9 @@ fn component_params(container: &GhxChunk) -> Vec<&GhxChunk> {
 
 fn collect_params<'a>(chunk: &'a GhxChunk, out: &mut Vec<&'a GhxChunk>) {
     for child in &chunk.chunks {
-        let name = child.name.to_ascii_lowercase();
-        if name == "param_input" || name == "param_output" {
+        if child.name.eq_ignore_ascii_case("param_input")
+            || child.name.eq_ignore_ascii_case("param_output")
+        {
             out.push(child);
         } else {
             collect_params(child, out);
@@ -405,9 +394,9 @@ fn collect_params<'a>(chunk: &'a GhxChunk, out: &mut Vec<&'a GhxChunk>) {
 /// Returns, in document order, the Source GUIDs connected to a Tunny
 /// component's specified input (matched by partial name match or exact
 /// nickname match).
-fn input_sources(container: &GhxChunk, name_keys: &[&str], nick_key: &str) -> Vec<String> {
+fn input_sources<'a>(params: &[&'a GhxChunk], name_keys: &[&str], nick_key: &str) -> Vec<&'a str> {
     let mut found = Vec::new();
-    for param in component_params(container) {
+    for &param in params {
         if !param.name.eq_ignore_ascii_case("param_input") {
             continue;
         }
@@ -426,7 +415,7 @@ fn input_sources(container: &GhxChunk, name_keys: &[&str], nick_key: &str) -> Ve
         for src in param.items_named("Source") {
             let guid = src.text.trim();
             if !guid.is_empty() {
-                found.push(guid.to_string());
+                found.push(guid);
             }
         }
     }
@@ -456,7 +445,7 @@ fn read_slider(rec: &ObjectRecord<'_>) -> Result<GhVariable, String> {
     let name = if rec.nickname.is_empty() {
         "x".to_string()
     } else {
-        rec.nickname.clone()
+        rec.nickname.to_owned()
     };
     Ok(GhVariable {
         instance_guid: rec.instance_guid.to_string(),
@@ -515,9 +504,9 @@ fn read_gene_pool(rec: &ObjectRecord<'_>) -> Result<Vec<GhVariable>, String> {
         return Err(format!("Gene pool \"{}\" has no genes", rec.nickname));
     }
     let base = if rec.nickname.is_empty() {
-        "gene".to_string()
+        "gene"
     } else {
-        rec.nickname.clone()
+        rec.nickname
     };
     let genes = (0..count)
         .map(|i| GhVariable {
@@ -529,7 +518,7 @@ fn read_gene_pool(rec: &ObjectRecord<'_>) -> Result<Vec<GhVariable>, String> {
             digits,
             is_integer: digits == 0,
             gene_pool: Some(GenePoolSlot {
-                group_name: base.clone(),
+                group_name: base.to_owned(),
                 count,
                 index: i,
             }),

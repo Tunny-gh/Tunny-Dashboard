@@ -6,10 +6,13 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 
 use rusqlite::ErrorCode;
-use serde_json::{json, Value};
+use tdashboard_study::{Number, ObjectiveIndex, TrialState};
 
 use super::*;
-use crate::io::rdb::{parse_single_study_rows, RdbStudyRows};
+use crate::io::rdb::{
+    parse_single_study_rows,
+    snapshot_view::{view, SnapshotView},
+};
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
@@ -68,43 +71,9 @@ impl Fixture {
         SqliteBackend::open_readonly(&self.path()).unwrap()
     }
 
-    fn view(&self) -> Value {
+    fn view(&self) -> SnapshotView {
         view(parse_single_study_rows(&mut self.reader(), 1).unwrap())
     }
-}
-
-// Compare every exposed acquisition field, not only row counts or version tags.
-fn view(load: RdbStudyRows) -> Value {
-    json!({
-        "meta": {
-            "id": load.meta.study_id, "name": load.meta.name,
-            "directions": format!("{:?}", load.meta.directions),
-            "total": load.meta.total_trials, "complete": load.meta.completed_trials,
-            "params": load.meta.param_names, "objectives": load.meta.objective_names,
-            "attrs": load.meta.user_attr_names, "constraints": load.meta.has_constraints,
-            "bounds": load.meta.param_bounds,
-        },
-        "columns": [load.param_names, load.objective_names,
-                    load.user_attr_numeric_names, load.user_attr_string_names],
-        "width": load.max_constraints,
-        "rows": load.rows.into_iter().map(|r| json!({
-            "id": r.trial_id, "number": r.trial_number,
-            "params": r.param_display, "labels": r.param_category_label,
-            "distribution": {
-                "categorical": r.distribution_metadata.categorical,
-                "discrete": r.distribution_metadata.numeric_discrete,
-                "categories": r.distribution_metadata.categories,
-            },
-            "values": r.objective_values, "numeric": r.user_attrs_numeric,
-            "text": r.user_attrs_string, "json": r.user_attrs_json,
-            "constraints": r.constraint_values,
-        })).collect::<Vec<_>>(),
-        "extras": load.extras.trials.into_iter().map(|t| json!({
-            "id": t.trial_id, "number": t.trial_number, "state": t.state.label(),
-            "start": t.datetime_start, "end": t.datetime_complete,
-            "intermediate": t.intermediate_values,
-        })).collect::<Vec<_>>(),
-    })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -194,7 +163,7 @@ enum Route {
 }
 
 impl Route {
-    fn read(self, fixture: &Fixture) -> Value {
+    fn read(self, fixture: &Fixture) -> SnapshotView {
         match self {
             Self::Independent => fixture.view(),
             Self::Rows => {
@@ -304,30 +273,29 @@ fn sqlite_snapshot_interleaved_acquisition() {
                     assert_ne!(actual, new);
                     match mutation {
                         Change::Attributes => {
-                            assert_eq!(actual["rows"][0]["json"], old["rows"][0]["json"]);
                             assert_eq!(
-                                actual["rows"][0]["constraints"],
-                                new["rows"][0]["constraints"]
+                                actual.trials[0].user_attributes,
+                                old.trials[0].user_attributes
                             );
-                            assert_eq!(actual["meta"]["total"], old["meta"]["total"]);
-                            assert_eq!(actual["meta"]["complete"], old["meta"]["complete"]);
+                            assert_eq!(actual.trials[0].constraints, new.trials[0].constraints);
+                            assert_eq!(actual.meta.total_trials, old.meta.total_trials);
+                            assert_eq!(actual.meta.completed_trials, old.meta.completed_trials);
                         }
                         Change::Transition => {
-                            assert_eq!(actual["meta"]["name"], "old");
-                            assert_eq!(actual["extras"][1]["state"], "RUNNING");
-                            assert_eq!(actual["meta"]["complete"], old["meta"]["complete"]);
+                            assert_eq!(actual.meta.name, "old");
+                            assert_eq!(actual.trials[1].state, TrialState::Running);
+                            assert_eq!(actual.meta.completed_trials, old.meta.completed_trials);
                             assert_eq!(
-                                actual["rows"].as_array().unwrap().len(),
-                                old["rows"].as_array().unwrap().len()
+                                actual.trials[0].objectives[&ObjectiveIndex(0)],
+                                Number(20.0)
                             );
-                            assert_eq!(actual["rows"][0]["values"], json!([20.0]));
                         }
                     }
                 }
                 assert_eq!(route.read(&fixture), new);
                 println!("{mode} {mutation:?} route={route:?} reader_busy_ms={timeout} writer_commit_before_release={committed} result={}",
                     if transactional { "whole-old" } else { "mixed" });
-                println!("  acquired={actual}");
+                println!("  acquired={actual:?}");
             }
         }
     }

@@ -1,5 +1,4 @@
 //! Request-local I/O acquisition and explicit Study ownership.
-pub use tdashboard_io::storage::scan_studies;
 use tdashboard_study::*;
 
 pub fn load_study(storage: &str, id: u32) -> Result<(StudyInput, String), String> {

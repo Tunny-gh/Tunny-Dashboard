@@ -2,10 +2,34 @@ use crate::state::app_state::{AppState, Direction};
 use crate::state::{
     filter::{FilterMarks, TrialSelection, TrialSelectionChange},
     layout_state::ChartId,
+    types::StudyContext,
 };
+use crate::theme::color_compute::{comparison_color, rgba_to_color32};
 use crate::theme::colormap_name::colormap_from_name;
-use crate::ui::widget_states::WidgetStates;
+use crate::ui::widget_states::{ComparisonSeriesKey, WidgetStates};
 use crate::ui::widgets::region_selection::RegionSelection;
+
+fn comparison_series_key(
+    app_state: &AppState,
+    base: &StudyContext,
+    objective: Option<&String>,
+) -> ComparisonSeriesKey {
+    ComparisonSeriesKey {
+        base_df: std::sync::Arc::as_ptr(&base.view.df) as usize,
+        sel_name: objective.cloned(),
+        comps: app_state
+            .comparison_studies
+            .iter()
+            .enumerate()
+            .map(|(index, study)| {
+                (
+                    std::sync::Arc::as_ptr(&study.view.df) as usize,
+                    comparison_color(&app_state.comparison_colors, index),
+                )
+            })
+            .collect(),
+    }
+}
 
 pub(crate) fn render_chart(
     ui: &mut egui::Ui,
@@ -122,46 +146,23 @@ fn render_chart_inner(
             unreachable!()
         }
         ChartId::OptimizationHistory => {
-            use crate::theme::color_compute::{comparison_color_at, rgba_to_color32};
             use crate::ui::widgets::optimization_history::OptHistoryComparison;
-            // Collect same-named objective value columns from the comparison Studies,
-            // based on the currently selected objective name. Cached by selected
-            // objective, comparison set, color, and Study identity to avoid a to_vec
-            // clone every frame (M-11).
-            let sel_idx = widgets
-                .opt_history
-                .obj_idx
-                .min(obj_names.len().saturating_sub(1));
-            let sel_name = obj_names.get(sel_idx).cloned();
-            let key = crate::ui::widget_states::ComparisonSeriesKey {
-                base_df: std::sync::Arc::as_ptr(&ctx.view.df) as usize,
-                sel_name: sel_name.clone(),
-                comps: app_state
-                    .comparison_studies
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| {
-                        (
-                            std::sync::Arc::as_ptr(&s.view.df) as usize,
-                            app_state
-                                .comparison_colors
-                                .get(i)
-                                .copied()
-                                .unwrap_or_else(|| comparison_color_at(i)),
-                        )
-                    })
-                    .collect(),
-            };
-            let base_name = ctx.meta.name.clone();
-
             let crate::ui::widget_states::WidgetStates {
                 ref mut render_cache,
                 ref mut opt_history,
                 ..
             } = *widgets;
-            let comparisons =
-                render_cache.opt_history_comparisons(key, || match sel_name.as_deref() {
-                    Some(sel_name) => app_state
+            let comparisons = if selection.filter().is_some() {
+                &[]
+            } else {
+                let sel_idx = opt_history.obj_idx.min(obj_names.len().saturating_sub(1));
+                let sel_name = obj_names.get(sel_idx);
+                let key = comparison_series_key(app_state, ctx, sel_name);
+                render_cache.opt_history_comparisons(key, || {
+                    let Some(sel_name) = sel_name else {
+                        return Vec::new();
+                    };
+                    app_state
                         .comparison_studies
                         .iter()
                         .enumerate()
@@ -178,11 +179,7 @@ fn render_chart_inner(
                                 .get(pos)
                                 .map(|d| matches!(d, Direction::Minimize))
                                 .unwrap_or(true);
-                            let color = app_state
-                                .comparison_colors
-                                .get(i)
-                                .copied()
-                                .unwrap_or_else(|| comparison_color_at(i));
+                            let color = comparison_color(&app_state.comparison_colors, i);
                             Some(OptHistoryComparison {
                                 name: study.meta.name.clone(),
                                 color: rgba_to_color32(color),
@@ -195,16 +192,16 @@ fn render_chart_inner(
                                 is_minimize,
                             })
                         })
-                        .collect(),
-                    None => Vec::new(),
-                });
+                        .collect()
+                })
+            };
             opt_history.show_with_comparisons(
                 ui,
                 &ctx.view,
                 obj_names,
                 directions,
                 param_names,
-                &base_name,
+                &ctx.meta.name,
                 comparisons,
                 &app_state.artifact_map,
                 selection,
@@ -212,7 +209,6 @@ fn render_chart_inner(
             );
         }
         ChartId::ConvergenceIndicators => {
-            use crate::theme::color_compute::{comparison_color_at, rgba_to_color32};
             use crate::ui::widgets::convergence::ConvergenceSeries;
             // Cloning history/objective_names and rebuilding the comparison series only
             // happens when the selection or data changes (avoids cloning every frame;
@@ -239,11 +235,7 @@ fn render_chart_inner(
                                 .comparison_convergence_histories
                                 .get(i)
                                 .map(|h| (h.values.as_ptr() as usize, h.values.len())),
-                            app_state
-                                .comparison_colors
-                                .get(i)
-                                .copied()
-                                .unwrap_or_else(|| comparison_color_at(i)),
+                            comparison_color(&app_state.comparison_colors, i),
                         )
                     })
                     .collect(),
@@ -264,11 +256,7 @@ fn render_chart_inner(
                     .enumerate()
                     .filter_map(|(i, study)| {
                         let history = app_state.comparison_convergence_histories.get(i)?.clone();
-                        let color = app_state
-                            .comparison_colors
-                            .get(i)
-                            .copied()
-                            .unwrap_or_else(|| comparison_color_at(i));
+                        let color = comparison_color(&app_state.comparison_colors, i);
                         Some(ConvergenceSeries {
                             name: study.meta.name.clone(),
                             color: rgba_to_color32(color),
@@ -644,72 +632,42 @@ fn render_chart_inner(
                 .show(ui, ctx.view.extras(), selection.filter());
         }
         ChartId::EdfPlot => {
-            use crate::theme::color_compute::{comparison_color_at, rgba_to_color32};
             use crate::ui::widgets::edf_plot::EdfComparison;
-            // Collect same-named objective value columns from the comparison Studies,
-            // based on the currently selected objective name (the same technique/cache
-            // as OptimizationHistory. M-11).
-            let sel_idx = widgets
-                .edf_plot
-                .obj_idx
-                .min(obj_names.len().saturating_sub(1));
-            let sel_name = obj_names.get(sel_idx).cloned();
-            let key = crate::ui::widget_states::ComparisonSeriesKey {
-                base_df: std::sync::Arc::as_ptr(&ctx.view.df) as usize,
-                sel_name: sel_name.clone(),
-                comps: app_state
-                    .comparison_studies
-                    .iter()
-                    .enumerate()
-                    .map(|(i, s)| {
-                        (
-                            std::sync::Arc::as_ptr(&s.view.df) as usize,
-                            app_state
-                                .comparison_colors
-                                .get(i)
-                                .copied()
-                                .unwrap_or_else(|| comparison_color_at(i)),
-                        )
-                    })
-                    .collect(),
-            };
-            let base_name = ctx.meta.name.clone();
-
             let crate::ui::widget_states::WidgetStates {
                 ref mut render_cache,
                 ref mut edf_plot,
                 ..
             } = *widgets;
-            let comparisons = render_cache.edf_comparisons(key, || match sel_name.as_deref() {
-                Some(sel_name) => app_state
-                    .comparison_studies
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, study)| {
-                        if !study.view.objective_names().iter().any(|n| n == sel_name) {
-                            return None;
-                        }
-                        let values = study.view.numeric_column(sel_name)?.to_vec();
-                        let color = app_state
-                            .comparison_colors
-                            .get(i)
-                            .copied()
-                            .unwrap_or_else(|| comparison_color_at(i));
-                        Some(EdfComparison {
-                            name: study.meta.name.clone(),
-                            color: rgba_to_color32(color),
-                            values,
-                        })
-                    })
-                    .collect(),
-                None => Vec::new(),
-            });
             let comparisons = if selection.filter().is_some() {
                 &[]
             } else {
-                comparisons
+                let sel_idx = edf_plot.obj_idx.min(obj_names.len().saturating_sub(1));
+                let sel_name = obj_names.get(sel_idx);
+                let key = comparison_series_key(app_state, ctx, sel_name);
+                render_cache.edf_comparisons(key, || {
+                    let Some(sel_name) = sel_name else {
+                        return Vec::new();
+                    };
+                    app_state
+                        .comparison_studies
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, study)| {
+                            if !study.view.objective_names().contains(sel_name) {
+                                return None;
+                            }
+                            let values = study.view.numeric_column(sel_name)?.to_vec();
+                            let color = comparison_color(&app_state.comparison_colors, i);
+                            Some(EdfComparison {
+                                name: study.meta.name.clone(),
+                                color: rgba_to_color32(color),
+                                values,
+                            })
+                        })
+                        .collect()
+                })
             };
-            edf_plot.show(ui, filtered_view, obj_names, &base_name, comparisons);
+            edf_plot.show(ui, filtered_view, obj_names, &ctx.meta.name, comparisons);
         }
         ChartId::RankPlot2D => {
             widgets.rank_plot_2d.show(
