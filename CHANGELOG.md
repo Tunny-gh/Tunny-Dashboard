@@ -86,6 +86,9 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Fixed
 
+- Widget tiles in the right panel highlight as soon as they scroll under the
+  pointer. The panel loads icon graphics as they come into view, reducing the
+  work needed to open it.
 - Pareto Scatter 2D, Slice Chart, Optimization History, 1D PDP, and Observed
   Contour 2D label their axes with the plotted objectives or parameters. Box
   and violin plots show the grouping variable below their category labels.
