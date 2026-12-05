@@ -65,6 +65,7 @@ pub fn project(input: &StudyInput) -> Projection {
 fn project_with_schema(input: &StudyInput, previous: Option<&DataFrame>) -> Projection {
     let data = input.data();
     let metadata = data.metadata();
+    let schema = data.constraint_schema();
     let mut trials: Vec<_> = data
         .trials()
         .iter()
@@ -240,13 +241,21 @@ fn project_with_schema(input: &StudyInput, previous: Option<&DataFrame>) -> Proj
         }
         numeric_attrs.extend(row.user_attrs_numeric.keys().cloned());
         string_attrs.extend(row.user_attrs_string.keys().cloned());
-        row.constraint_values = trial.constraints.values.iter().map(|n| n.0).collect();
+        let constraint_values = &trial.constraints;
+        let observed_width = schema
+            .ids
+            .iter()
+            .rposition(|id| constraint_values.value(id).is_some())
+            .map_or(0, |index| index + 1);
+        row.constraint_values = schema.ids[..observed_width]
+            .iter()
+            .map(|id| constraint_values.value(id).unwrap_or(f64::NAN))
+            .collect();
         rows.push(row);
     }
     let param_names: Vec<_> = params.into_iter().collect();
-    let schema = data.constraint_schema();
     let mut dataframe = previous
-        .map(|df| df.empty_with_constraint_width(schema.width))
+        .map(|df| df.empty_with_constraint_width(schema.ids.len()))
         .unwrap_or_else(DataFrame::empty);
     // Objective identity is its index; late source names replace labels rather
     // than introducing a second set of objective columns into the retained layout.
@@ -270,7 +279,7 @@ fn project_with_schema(input: &StudyInput, previous: Option<&DataFrame>) -> Proj
         &objective_names,
         &numeric_attrs.into_iter().collect::<Vec<_>>(),
         &string_attrs.into_iter().collect::<Vec<_>>(),
-        schema.width,
+        schema.ids.len(),
     );
     if schema.present && !dataframe.feasibility().has_constraints() {
         dataframe.mark_constrained();

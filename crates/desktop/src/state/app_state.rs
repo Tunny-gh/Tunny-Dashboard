@@ -21,6 +21,8 @@ pub struct AppState {
     pub artifact_scan_ticket: Option<tdashboard_io::artifacts::ArtifactScanTicket>,
     pub all_studies: Vec<StudyMeta>,
     pub journal_path: Option<std::path::PathBuf>,
+    pub(crate) constraint_scales:
+        std::collections::BTreeMap<String, tdashboard_analysis::constraints::NormalizationScales>,
     pub current_study: Option<StudyContext>,
     /// The current snapshot is incomplete until the final streaming chunk arrives.
     pub study_streaming: bool,
@@ -154,6 +156,7 @@ impl AppState {
             artifact_scan_ticket: None,
             all_studies: Vec::new(),
             journal_path: None,
+            constraint_scales: Default::default(),
             current_study: None,
             study_streaming: false,
             importance_cache: Default::default(),

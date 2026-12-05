@@ -176,21 +176,27 @@ fn fetch_trial_counts_by_study(
 }
 
 /// Fetches, in a single query, the set of study_ids that have at least one
-/// trial with a `constraints` system attribute (avoids N+1 in
+/// trial with a constraint system attribute (avoids N+1 in
 /// `scan_study_list`, used for the `has_constraints` check).
 fn fetch_studies_with_constraints(
     backend: &mut dyn OptunaBackend,
 ) -> Result<std::collections::HashSet<i64>, String> {
     let mut study_ids: std::collections::HashSet<i64> = std::collections::HashSet::new();
     backend.query_for_each(
-        "SELECT DISTINCT t.study_id FROM trial_system_attributes tsa \
-         JOIN trials t ON tsa.trial_id = t.trial_id WHERE tsa.key = 'constraints'",
+        "SELECT DISTINCT t.study_id, tsa.key FROM trial_system_attributes tsa \
+         JOIN trials t ON tsa.trial_id = t.trial_id \
+         WHERE tsa.key = 'constraints' OR SUBSTR(tsa.key, 1, 12) = 'constraints:'",
         &[],
         &mut |row| {
             let study_id = row[0].as_i64().ok_or_else(|| {
                 "Failed to read constraints: study_id is not an integer".to_string()
             })?;
-            study_ids.insert(study_id);
+            if row[1]
+                .as_text()
+                .is_some_and(crate::io::constraint_attr::is_constraint)
+            {
+                study_ids.insert(study_id);
+            }
             Ok(())
         },
     )?;

@@ -29,6 +29,12 @@ fn chart_icon(id: &ChartId) -> egui::ImageSource<'static> {
         ChartId::OptimizationHistory => {
             egui::include_image!("../../../assets/widget_icons/optimization_history.svg")
         }
+        ChartId::ConstraintHistory => {
+            egui::include_image!("../../../assets/widget_icons/constraint_history.svg")
+        }
+        ChartId::BrokenConstraints => {
+            egui::include_image!("../../../assets/widget_icons/broken_constraints.svg")
+        }
         ChartId::ConvergenceIndicators => {
             egui::include_image!("../../../assets/widget_icons/convergence_indicators.svg")
         }
@@ -250,6 +256,8 @@ pub fn show_right_panel(ui: &mut egui::Ui, app_state: &AppState) {
                 crate::theme::GROUP_CONVERGENCE,
                 &[
                     PanelItem::Chart(ChartId::OptimizationHistory),
+                    PanelItem::Chart(ChartId::ConstraintHistory),
+                    PanelItem::Chart(ChartId::BrokenConstraints),
                     PanelItem::Chart(ChartId::ConvergenceIndicators),
                     PanelItem::Chart(ChartId::IntermediateValues),
                     PanelItem::Chart(ChartId::Timeline),

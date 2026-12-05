@@ -16,6 +16,42 @@ use crate::io::rdb::{
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
+#[test]
+fn sqlite_discovers_named_constraints_and_detects_updates() {
+    let fixture = Fixture::new("WAL");
+    let before = crate::io::rdb::study_fingerprint(&mut fixture.reader(), 1).unwrap();
+    fixture
+        .writer()
+        .execute_batch(
+            "DELETE FROM trial_system_attributes; \
+         INSERT INTO trial_system_attributes VALUES(1,'constraints:stress','2'); \
+         INSERT INTO trial_system_attributes VALUES(2,'constraints:displacement','null');",
+        )
+        .unwrap();
+    let studies = crate::io::rdb::scan_study_list(&mut fixture.reader()).unwrap();
+    assert!(studies[0].has_constraints);
+    let after = crate::io::rdb::study_fingerprint(&mut fixture.reader(), 1).unwrap();
+    assert_ne!(before, after);
+    let data = fixture.view();
+    assert_eq!(data.trials[0].constraints.value("stress"), Some(2.0));
+    assert!(data.trials[1]
+        .constraints
+        .value("displacement")
+        .unwrap()
+        .is_nan());
+    fixture
+        .writer()
+        .execute(
+            "UPDATE trial_system_attributes SET value_json='3' WHERE key='constraints:stress'",
+            [],
+        )
+        .unwrap();
+    assert_ne!(
+        after,
+        crate::io::rdb::study_fingerprint(&mut fixture.reader(), 1).unwrap()
+    );
+}
+
 struct Fixture {
     directory: tempfile::TempDir,
 }

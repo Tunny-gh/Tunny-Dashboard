@@ -12,6 +12,8 @@ pub enum ChartId {
     PdpChart,
     PdpChart2D,
     OptimizationHistory,
+    ConstraintHistory,
+    BrokenConstraints,
     ConvergenceIndicators,
     SensitivityHeatmap,
     ClusterScatter,
@@ -56,6 +58,8 @@ impl ChartId {
             ChartId::PdpChart,
             ChartId::PdpChart2D,
             ChartId::OptimizationHistory,
+            ChartId::ConstraintHistory,
+            ChartId::BrokenConstraints,
             ChartId::ConvergenceIndicators,
             ChartId::SensitivityHeatmap,
             ChartId::ClusterScatter,
@@ -98,6 +102,8 @@ impl ChartId {
             ChartId::PdpChart => "PDP Chart",
             ChartId::PdpChart2D => "PDP Chart 2D",
             ChartId::OptimizationHistory => "Optimization History",
+            ChartId::ConstraintHistory => "Constraint History",
+            ChartId::BrokenConstraints => "Broken Constraints",
             ChartId::ConvergenceIndicators => "Convergence Indicators",
             ChartId::SensitivityHeatmap => "Sensitivity Heatmap",
             ChartId::ClusterScatter => "Cluster Scatter 2D",
@@ -305,6 +311,7 @@ impl ChartId {
             self,
             Self::ParetoScatter2D
                 | Self::OptimizationHistory
+                | Self::ConstraintHistory
                 | Self::ClusterScatter
                 | Self::RankPlot2D
                 | Self::PcaBiplot

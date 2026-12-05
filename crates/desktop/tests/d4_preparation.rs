@@ -204,6 +204,7 @@ fn fit_preparation_owns_complete_finite_selection_constraints_and_trial_correspo
         t.constraints = ConstraintObservation {
             present: true,
             values: vec![Number(if i == 4 { f64::NAN } else { -(i as f64) })].into(),
+            ..Default::default()
         };
     });
     let mut s = AnalysisSession::default();
@@ -669,6 +670,7 @@ fn convergence_and_synchronous_feature_preparations_keep_each_inputs_maps_and_me
         t.constraints = ConstraintObservation {
             present: true,
             values: vec![Number(if i == 4 { f64::NAN } else { -1.0 })].into(),
+            ..Default::default()
         };
     });
     let b = study(3, 2, true, |_, _| {});

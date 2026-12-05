@@ -480,6 +480,9 @@ pub struct WidgetStates {
     pub pareto_2d: ParetoScatter2D,
     pub pareto_3d: Pareto3dChart,
     pub opt_history: OptimizationHistoryChart,
+    pub constraint_history: crate::ui::widgets::constraint_history::ConstraintHistory,
+    #[serde(skip)]
+    pub broken_constraints: crate::ui::widgets::broken_constraints::BrokenConstraints,
     pub convergence: ConvergenceChart,
     pub importance: ImportanceChart,
     pub pdp_chart: PdpChart,

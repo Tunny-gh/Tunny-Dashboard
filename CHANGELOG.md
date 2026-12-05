@@ -13,6 +13,16 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Added
 
+- **Constraint History** shows individual constraints and total violation by
+  Study trial number. **Normalize** calculates scales automatically, with
+  optional manual overrides saved per Study.
+  **Broken Constraints** shows feasibility by trial-number interval and uses
+  automatic division by default. Both are available for Studies with
+  recorded constraints in single- and multi-objective optimization and have
+  distinct icons in the widget picker.
+- Journal and RDB imports read Optuna 5 named constraints alongside positional
+  arrays. The constraint widgets, Pareto views, and reports share the same
+  recorded constraint observations and feasibility rules.
 - The widget list dims charts whose Study lacks the required objectives,
   numeric parameters, trials, or recorded data. Unavailable tiles use a shaded
   background and a muted border. Hover over one to see the requirement.

@@ -41,6 +41,7 @@ fn fixture() -> (StudyManager, LoadTicket, ApplyReceipt) {
             t.constraints = ConstraintObservation {
                 present: true,
                 values: vec![Number(-1.0)].into(),
+                ..Default::default()
             };
             Arc::new(t)
         })
@@ -190,6 +191,7 @@ fn same_count_updates_schema_growth_and_completion_invalidate_without_mixing_inp
     evidence.constraints = ConstraintObservation {
         present: true,
         values: vec![Number(-1.0), Number(-1.0)].into(),
+        ..Default::default()
     };
     let receipt = manager
         .apply(

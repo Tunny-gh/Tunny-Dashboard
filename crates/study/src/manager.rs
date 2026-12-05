@@ -357,10 +357,9 @@ impl StudyManager {
         }
         let mut numbers = BTreeSet::new();
         let mut orders = BTreeSet::new();
-        let mut schema = ConstraintSchema {
-            present: candidate.metadata.constrained,
-            width: 0,
-        };
+        let mut constrained = candidate.metadata.constrained;
+        let mut positional_width = 0;
+        let mut named = BTreeSet::new();
         for trial in candidate.trials.iter() {
             if !numbers.insert(trial.number) {
                 return Err(StudyError::InvalidRecord);
@@ -371,9 +370,21 @@ impl StudyManager {
                     return Err(StudyError::InvalidRecord);
                 }
             }
-            schema.present |= trial.constraints.present || !trial.constraints.values.is_empty();
-            schema.width = schema.width.max(trial.constraints.values.len());
+            let observation = &trial.constraints;
+            constrained |= observation.present
+                || !observation.values.is_empty()
+                || !observation.named.is_empty();
+            positional_width = positional_width.max(observation.values.len());
+            named.extend(observation.named.keys().map(String::as_str));
         }
+        let mut ids = (0..positional_width)
+            .map(|index| {
+                let id = index.to_string();
+                named.remove(id.as_str());
+                id
+            })
+            .collect::<Vec<_>>();
+        ids.extend(named.into_iter().map(str::to_owned));
         let metadata_changed = !Arc::ptr_eq(&candidate.metadata, &base.metadata)
             && candidate.metadata != base.metadata;
         if metadata_changed {
@@ -394,7 +405,10 @@ impl StudyManager {
         if !trials_changed {
             candidate.trials = base.trials.clone();
         }
-        candidate.schema = schema;
+        candidate.schema = ConstraintSchema {
+            present: constrained,
+            ids,
+        };
         // The schema is derived from the metadata and trials.
         let changed = first || metadata_changed || trials_changed;
         let revision = if changed {

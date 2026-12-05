@@ -99,9 +99,9 @@ fn journal_slice_retains_all_states_without_exposing_noncomplete_columns() {
     ));
     assert_eq!(
         input.data().constraint_schema(),
-        ConstraintSchema {
+        &ConstraintSchema {
             present: true,
-            width: 3
+            ids: vec!["0".into(), "1".into(), "2".into()]
         }
     );
     let projected = project(&input);
@@ -205,8 +205,8 @@ fn metadata_only_final_batch_reclassifies_existing_projection_without_new_rows()
         project(&old).dataframe.row_count(),
         project(&updated).dataframe.row_count()
     );
-    assert_eq!(old.data().constraint_schema().width, 1);
-    assert_eq!(updated.data().constraint_schema().width, 3);
+    assert_eq!(old.data().constraint_schema().ids.len(), 1);
+    assert_eq!(updated.data().constraint_schema().ids.len(), 3);
     assert_ne!(old.stamp().input.revision, updated.stamp().input.revision);
     assert_eq!(
         project(&old).dataframe.feasibility().state(1),

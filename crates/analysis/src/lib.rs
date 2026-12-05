@@ -1,5 +1,6 @@
 //! Analysis on caller-owned immutable Study inputs. No storage or active selection.
 pub mod clustering;
+pub mod constraints;
 pub mod contour;
 pub mod convergence;
 pub mod data;

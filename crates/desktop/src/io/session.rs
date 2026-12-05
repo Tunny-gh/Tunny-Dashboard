@@ -39,6 +39,8 @@ pub struct ViewSettings {
     /// ignored by each widget.
     pub pinned_trials: Vec<u32>,
     pub hv_ref_point_override: Option<Vec<f64>>,
+    pub(crate) constraint_scales:
+        std::collections::BTreeMap<String, tdashboard_analysis::constraints::NormalizationScales>,
     pub convergence_indicator: MoIndicator,
     /// Whether the dark theme is active (older sessions are treated as
     /// light via `#[serde(default)]`).
@@ -51,6 +53,7 @@ impl Default for ViewSettings {
             selected_colormap: ColormapName::Viridis,
             pinned_trials: Vec::new(),
             hv_ref_point_override: None,
+            constraint_scales: Default::default(),
             convergence_indicator: MoIndicator::Hypervolume,
             dark_mode: false,
         }
@@ -65,6 +68,7 @@ impl ViewSettings {
             selected_colormap: app_state.selected_colormap.clone(),
             pinned_trials: app_state.pinned_trials.clone(),
             hv_ref_point_override: app_state.hv_ref_point_override.clone(),
+            constraint_scales: app_state.constraint_scales.clone(),
             convergence_indicator: app_state.convergence_indicator,
             dark_mode: app_state.dark_mode,
         }
@@ -76,6 +80,7 @@ impl ViewSettings {
     pub fn apply(self, app_state: &mut AppState) {
         app_state.selected_colormap = self.selected_colormap;
         app_state.pinned_trials = self.pinned_trials;
+        app_state.constraint_scales = self.constraint_scales;
         if app_state.hv_ref_point_override != self.hv_ref_point_override {
             app_state.hv_ref_point_override = self.hv_ref_point_override;
             app_state.convergence_history = None;
@@ -83,6 +88,32 @@ impl ViewSettings {
         app_state.convergence_indicator = self.convergence_indicator;
         app_state.dark_mode = self.dark_mode;
     }
+}
+
+pub(crate) fn constraint_scale_key(path: &Path, study_id: u32) -> String {
+    use sha2::{Digest, Sha256};
+
+    let mut digest = Sha256::new();
+    if let Some(url) = path.to_str().and_then(tdashboard_io::rdb::RdbUrl::parse) {
+        digest.update(b"rdb\0");
+        let masked = url.masked();
+        if masked.ends_with("://***") {
+            digest.update(url.url.as_bytes());
+        } else {
+            digest.update(masked.as_bytes());
+        }
+    } else {
+        digest.update(b"file\0");
+        let absolute = std::path::absolute(path).ok();
+        digest.update(
+            absolute
+                .as_deref()
+                .unwrap_or(path)
+                .as_os_str()
+                .as_encoded_bytes(),
+        );
+    }
+    format!("{:x}:{study_id}", digest.finalize())
 }
 
 /// The session file body (read side).
@@ -219,6 +250,38 @@ mod tests {
         let restored = from_json(&value.to_string()).unwrap();
         assert_eq!(restored.view.selected_colormap, ColormapName::Viridis);
         assert!(restored.view.pinned_trials.is_empty());
+    }
+
+    #[test]
+    fn saved_constraint_scales_match_only_the_same_source_and_study() {
+        let source = Path::new("postgresql://viewer:example_password@localhost/optuna");
+        let same = Path::new("postgres://viewer:updated_password@localhost/optuna");
+        let other = Path::new("postgresql://viewer:example_password@localhost/other");
+        let mut state = AppState::new();
+        state
+            .constraint_scales
+            .entry(constraint_scale_key(source, 1))
+            .or_default()
+            .insert("stress".into(), 10.0);
+        let json = to_json(
+            &LayoutState::default(),
+            &HashMap::new(),
+            &ViewSettings::capture(&state),
+        )
+        .unwrap();
+        assert!(!json.contains("example_password"));
+        let mut restored = AppState::new();
+        from_json(&json).unwrap().view.apply(&mut restored);
+        assert_eq!(
+            restored.constraint_scales[&constraint_scale_key(same, 1)]["stress"],
+            10.0
+        );
+        assert!(!restored
+            .constraint_scales
+            .contains_key(&constraint_scale_key(source, 2)));
+        assert!(!restored
+            .constraint_scales
+            .contains_key(&constraint_scale_key(other, 1)));
     }
 
     #[test]

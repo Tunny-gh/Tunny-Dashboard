@@ -138,6 +138,7 @@ pub fn build_chart_csv(
             build_rank_plot_csv(chart_id, app_state, widgets)
         }
         ChartId::SurrogateCompare => build_surrogate_compare_csv(widgets),
+        ChartId::ConstraintHistory | ChartId::BrokenConstraints => None,
     }
 }
 
@@ -386,6 +387,7 @@ pub fn has_csv_data(chart_id: &ChartId, app_state: &AppState, widgets: &WidgetSt
                 && w.y_param_idx != w.z_param_idx
                 && w.obj_idx < s.meta.objective_names.len()
         }),
+        ChartId::ConstraintHistory | ChartId::BrokenConstraints => false,
         ChartId::SurrogateCompare => widgets
             .surrogate_compare
             .result
@@ -397,6 +399,8 @@ pub fn has_csv_data(chart_id: &ChartId, app_state: &AppState, widgets: &WidgetSt
 pub fn csv_export_filename(chart_id: &ChartId) -> String {
     let name = match chart_id {
         ChartId::OptimizationHistory => "optimization_history",
+        ChartId::ConstraintHistory => "constraint_history",
+        ChartId::BrokenConstraints => "broken_constraints",
         ChartId::ConvergenceIndicators => "convergence_indicators",
         ChartId::ImportanceChart => "importance_chart",
         ChartId::PdpChart => "pdp_chart",

@@ -133,7 +133,7 @@ pub fn study_fingerprint(
             1u8,
             "SELECT tsa.trial_id, tsa.key, tsa.value_json \
                FROM trial_system_attributes tsa JOIN trials t ON tsa.trial_id = t.trial_id \
-               WHERE t.study_id = ? AND tsa.key = 'constraints' \
+               WHERE t.study_id = ? AND (tsa.key = 'constraints' OR SUBSTR(tsa.key, 1, 12) = 'constraints:') \
                ORDER BY tsa.trial_id, tsa.key",
         ),
     ] {

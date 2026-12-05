@@ -1337,7 +1337,7 @@ fn journal_late_attributes_correct_the_live_prefix_before_completion_and_reload(
         corrected.feasibility().state(1),
         FeasibilityState::Unverified
     );
-    assert_eq!(old.data().constraint_schema().width, 1);
+    assert_eq!(old.data().constraint_schema().ids.len(), 1);
     assert_eq!(old_df.feasibility().state(0), FeasibilityState::Feasible);
     poll_until(&mut app, |a| !a.is_loading);
     assert!(app.load_error.is_none());

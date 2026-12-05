@@ -27,20 +27,51 @@ incomplete, or non-finite. This is not a synonym for a confirmed constraint
 violation.
 _Avoid_: Infeasible as a label for incomplete evaluation alone.
 
-**Constrained study**: A study with a `constraints` attribute present or observed
-constraint values, even if its constraint evaluations are empty or incomplete.
+**Positional constraint**: A constraint identified by its zero-based position
+in the array recorded by Optuna's `constraints_func` or a Tunny runner.
 
-**Genuinely unconstrained study**: A study with neither a `constraints`
-attribute nor observed constraint values. Its existing feasibility behavior
-remains unchanged.
+**Named constraint**: A constraint identified within a Study by the name
+recorded through Optuna's `Trial.set_constraint` API.
 
-**Expected constraint count**: The maximum observed constraint-array length in
-a study across all trial states, counting invalid element positions rather than
-only valid values. DataFrame rows remain COMPLETE-only.
-Wholly unobserved trailing constraints cannot be inferred from this count.
+**Constraint ID**: The identity of a constraint within its Study. It is the
+recorded name for a named constraint and the decimal string for a positional
+constraint's zero-based index. An exact match identifies the same constraint
+in either format.
 
-For the classification decision and its rationale, see
-[ADR-0007](docs/adr/0007-distinguish-three-constraint-feasibility-states.md).
+**Constrained study**: A study with recorded evidence of positional or named
+constraints, including empty or incomplete evaluations.
+
+**Genuinely unconstrained study**: A study without evidence of positional or
+named constraints. Its existing feasibility behavior remains unchanged.
+
+**Study constraint set**: The constraints expected for every trial within a
+Study. For named constraints, it includes every name observed across the
+Study's trial records in any state.
+
+**Expected constraint count**: For positional constraints, the maximum
+observed array length across all trial states, including invalid element
+positions. Wholly unobserved trailing constraints cannot be inferred from this
+count.
+
+**Total violation**: In Constraint History, the sum of the positive constraint
+values for a trial with a complete, finite constraint evaluation. The raw view
+uses recorded values and the normalized view uses values divided by their
+constraint-specific scales. See
+[ADR-0042](docs/adr/0042-sum-recorded-constraint-violations.md).
+
+**Normalization scale**: A positive, finite reference magnitude calculated
+from completed trials or supplied by the user for a constraint in a Study. A
+normalized constraint value expresses the recorded value as a multiple of this
+magnitude.
+
+**Trial-number interval**: A contiguous range of Study trial numbers used for
+one bar in Broken Constraints. A number without a trial record contributes no
+observation to the interval.
+
+See [ADR-0007](docs/adr/0007-distinguish-three-constraint-feasibility-states.md)
+for feasibility classification and
+[ADR-0041](docs/adr/0041-read-positional-and-named-constraints.md) for the
+constraint formats and the Study constraint set used in visualization.
 
 **Nominal categorical parameter**: A parameter whose category identity implies
 no numerical order or distance. Optuna categorical choices remain nominal even
