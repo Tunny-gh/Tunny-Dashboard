@@ -150,11 +150,14 @@ fn tile_contents(
             // The caption wraps at the TILE_W width (never cut mid-word).
             ui.set_max_width(TILE_W);
             ui.spacing_mut().item_spacing.y = 1.0;
-            ui.add(
+            let (icon_rect, _) =
+                ui.allocate_exact_size(egui::Vec2::splat(ICON_SIZE), egui::Sense::hover());
+            // Reserve layout space without loading SVG textures outside the scroll viewport.
+            if ui.is_rect_visible(icon_rect) {
                 egui::Image::new(item_icon(item))
-                    .fit_to_exact_size(egui::vec2(ICON_SIZE, ICON_SIZE))
-                    .tint(icon_tint),
-            );
+                    .tint(icon_tint)
+                    .paint_at(ui, icon_rect);
+            }
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(item.label())
@@ -191,35 +194,41 @@ fn widget_tile(
     }
 
     let drag_id = egui::Id::new("right_panel_item").with(item.label());
-    let hovered = ui
-        .ctx()
-        .read_response(drag_id)
-        .is_some_and(|response| response.hovered());
-    let (border_width, border_color) = if hovered {
-        (2, crate::theme::ACCENT_BLUE())
-    } else {
-        (1, crate::theme::WIDGET_TILE_BORDER())
-    };
-
     let frame = frame
         .fill(crate::theme::WIDGET_BG())
-        .stroke(egui::Stroke::new(f32::from(border_width), border_color))
-        // Keep the tile bounds and content position stable as the stroke grows.
-        .inner_margin(egui::Margin::same(2 - border_width));
+        .stroke(egui::Stroke::new(1.0, crate::theme::WIDGET_TILE_BORDER()))
+        .inner_margin(1);
 
     let resp = ui
         .dnd_drag_source(drag_id, DragPayload::NewWidget(item.clone()), |ui| {
-            let tile = frame.show(ui, |ui| {
-                tile_contents(ui, item, icon_color, crate::theme::TEXT_SECONDARY())
-            });
+            let mut tile = frame.begin(ui);
+            tile_contents(
+                &mut tile.content_ui,
+                item,
+                icon_color,
+                crate::theme::TEXT_SECONDARY(),
+            );
+            // egui hit-tests drag sources using the previous pass's widget rects.
+            // Use the tile we just laid out so the outline keeps up with scrolling.
+            let rect = tile.frame.widget_rect(tile.content_ui.min_rect());
+            let hovered = ui.is_enabled()
+                && match ui.ctx().dragged_id() {
+                    Some(id) => id == drag_id,
+                    None => ui.rect_contains_pointer(rect),
+                };
             if hovered {
+                let accent = crate::theme::ACCENT_BLUE();
+                // Keep the tile bounds and content position stable as the stroke grows.
+                tile.frame.stroke = egui::Stroke::new(2.0, accent);
+                tile.frame.inner_margin = egui::Margin::ZERO;
                 ui.painter().add(egui::Shape::mesh(fading_outline(
-                    tile.response.rect,
+                    rect,
                     f32::from(WIDGET_CORNER_RADIUS),
                     3.0,
-                    border_color,
+                    accent,
                 )));
             }
+            tile.end(ui);
         })
         .response;
     resp.on_hover_text(item.label());
@@ -357,6 +366,69 @@ pub fn show_right_panel(ui: &mut egui::Ui, app_state: &AppState) {
 mod tests {
     use super::*;
     use crate::state::types::{Direction, StudyContext, StudyMeta, TrialRow};
+
+    #[test]
+    fn hover_outline_tracks_the_visible_tile_in_the_current_frame() {
+        let ctx = egui::Context::default();
+        egui_extras::install_image_loaders(&ctx);
+        let pointer = egui::pos2(20.0, 50.0);
+        let render = |y_offset, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(320.0, 240.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.add_space(30.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(65.0)
+                        .vertical_scroll_offset(y_offset)
+                        .show(ui, |ui| {
+                            for id in [ChartId::EdfPlot, ChartId::Timeline] {
+                                widget_tile(
+                                    ui,
+                                    &PanelItem::Chart(id),
+                                    crate::theme::GROUP_CONVERGENCE(),
+                                    None,
+                                );
+                            }
+                        });
+                },
+            )
+        };
+        let outlines = |output: egui::FullOutput| -> Vec<egui::Rect> {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.stroke.color == crate::theme::ACCENT_BLUE() => {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let first = outlines(render(0.0, vec![egui::Event::PointerMoved(pointer)]));
+        let steady = outlines(render(0.0, vec![]));
+        let scrolled = outlines(render(45.0, vec![]));
+        let settled = outlines(render(45.0, vec![]));
+        let clipped = outlines(render(
+            45.0,
+            vec![egui::Event::PointerMoved(egui::pos2(20.0, 16.0))],
+        ));
+        assert_eq!(first.len(), 1);
+        assert!(first[0].contains(pointer));
+        assert_eq!(first, steady);
+        assert_eq!(scrolled.len(), 1);
+        assert!(scrolled[0].contains(pointer));
+        assert_eq!(scrolled, settled);
+        assert_ne!(scrolled, first);
+        assert!(clipped.is_empty());
+    }
 
     #[test]
     fn pareto_3d_tile_becomes_draggable_when_the_study_has_three_objectives() {
