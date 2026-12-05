@@ -105,7 +105,7 @@ fn owned(bytes: &[u8], sid: u32, size: Option<usize>) -> Value {
         let projection = table.project(&input);
         batches.push(
             json!({"sequence": header.sequence, "revision": input.stamp().input.revision,
-                "width": input.data().constraint_schema().width,
+                "width": input.data().constraint_schema().ids.len(),
                 "feasibility": (0..projection.dataframe.row_count()).map(|i|
                     projection.dataframe.feasibility().state(i).label()).collect::<Vec<_>>(),
             }),

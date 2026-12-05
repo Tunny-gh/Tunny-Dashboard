@@ -226,36 +226,32 @@ pub fn parse_single_study_rows(
     // ── trial_system_attributes (constraints only) ───────────────────
     let mut has_constraints = false;
     backend.query_for_each(
-        "SELECT tsa.trial_id, tsa.value_json \
+        "SELECT tsa.trial_id, tsa.key, tsa.value_json \
          FROM trial_system_attributes tsa JOIN trials t ON tsa.trial_id = t.trial_id \
-         WHERE t.study_id = ? AND tsa.key = 'constraints'",
+         WHERE t.study_id = ? AND (tsa.key = 'constraints' OR SUBSTR(tsa.key, 1, 12) = 'constraints:')",
         &[SqlParam::I64(sid)],
         &mut |row| {
             let trial_id = row[0].as_i64().ok_or_else(|| {
                 "Failed to read trial_system_attributes: trial_id is not an integer".to_string()
             })?;
-            let value_json = row[1].as_text().ok_or_else(|| {
+            let key = row[1].as_text().ok_or("Failed to read trial_system_attributes: key is not text")?;
+            if !crate::io::constraint_attr::is_constraint(key) {
+                return Ok(());
+            }
+            let value_json = row[2].as_text().ok_or_else(|| {
                 "Failed to read trial_system_attributes: value_json is not text".to_string()
             })?;
             has_constraints = true;
             let Some(&idx) = index_of.get(&trial_id) else {
                 return Ok(());
             };
-            let values = crate::optuna_json::record(value_json)
-                .ok()
-                .and_then(|decoded| {
-                    decoded.root().as_array().map(|values| {
-                        values
-                            .iter()
-                            .map(|v| Number(decoded.number(v).unwrap_or(f64::NAN)))
-                            .collect()
-                    })
-                })
-                .unwrap_or_default();
-            records[idx].constraints = ConstraintObservation {
-                present: true,
-                values: Arc::new(values),
-            };
+            let decoded = crate::optuna_json::record(value_json).ok();
+            crate::io::constraint_attr::update(
+                &mut records[idx].constraints,
+                key,
+                decoded.as_ref().map_or(&serde_json::Value::Null, |record| record.root()),
+                |value| decoded.as_ref().and_then(|record| record.number(value)),
+            );
             Ok(())
         },
     )?;

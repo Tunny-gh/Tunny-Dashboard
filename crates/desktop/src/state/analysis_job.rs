@@ -346,6 +346,7 @@ fn fixture_inputs(state: &AppState, kind: AnalysisKind) -> Vec<tdashboard_study:
                             .map(|n| Number(df.get_numeric_column(n).unwrap()[r]))
                             .collect::<Vec<_>>()
                             .into(),
+                        ..Default::default()
                     };
                     Arc::new(trial)
                 })
@@ -1285,6 +1286,7 @@ pub(crate) mod tests {
                 t.constraints = ConstraintObservation {
                     present: true,
                     values: vec![Number(if t.key.stored_id % 2 == 0 { -1.0 } else { 1.0 })].into(),
+                    ..Default::default()
                 };
                 Arc::make_mut(&mut t.objectives).insert(ObjectiveIndex(1), Number(value * 3.0));
                 Arc::make_mut(&mut t.objectives).insert(
@@ -2130,6 +2132,7 @@ pub(crate) mod tests {
         evidence.constraints = ConstraintObservation {
             present: true,
             values: vec![Number(-1.0), Number(-1.0)].into(),
+            ..Default::default()
         };
         let ticket = manager.begin(LoadKind::Refresh).unwrap();
         let receipt = manager
@@ -2237,6 +2240,7 @@ pub(crate) mod tests {
                 t.constraints = ConstraintObservation {
                     present: true,
                     values: vec![Number(1.0)].into(),
+                    ..Default::default()
                 };
                 Arc::new(t)
             })

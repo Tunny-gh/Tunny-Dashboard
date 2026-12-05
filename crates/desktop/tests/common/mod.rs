@@ -59,7 +59,7 @@ pub fn observe_stream(
                     .user_attr_numeric_col_names()
                     .to_vec(),
                 user_attr_string_names: projection.dataframe.user_attr_string_col_names().to_vec(),
-                max_constraints: input.data().constraint_schema().width,
+                max_constraints: input.data().constraint_schema().ids.len(),
                 meta: projection.meta,
                 extras: projection.extras,
                 updated_existing: corrected,

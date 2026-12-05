@@ -31,16 +31,6 @@ pub fn line_u32_field(line: &str, key: &str) -> Option<u32> {
     }
     None
 }
-pub(crate) fn constraints_from_system_attr(json: &serde_json::Value) -> Option<Vec<f64>> {
-    let values = json.get("system_attr")?.get("constraints")?;
-    Some(
-        values
-            .as_array()
-            .map(|a| a.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect())
-            .unwrap_or_default(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::{count_created_trials, line_u32_field};

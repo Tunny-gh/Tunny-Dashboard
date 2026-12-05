@@ -251,9 +251,9 @@ fn noop_nan_metadata_and_completion_have_distinct_revision_semantics() {
     ));
     assert_eq!(
         m.acquire().unwrap().data().constraint_schema(),
-        ConstraintSchema {
+        &ConstraintSchema {
             present: true,
-            width: 0
+            ids: vec![]
         }
     );
     let completed = m.finish(ticket, changed.next_sequence).unwrap();
@@ -270,6 +270,7 @@ fn all_state_constraint_growth_reclassifies_history_and_matches_replacement() {
     complete.constraints = ConstraintObservation {
         present: true,
         values: Arc::new(vec![Number(-1.0)]),
+        ..Default::default()
     };
     let complete = Arc::new(complete);
     let mut m = StudyManager::new(k);
@@ -285,6 +286,7 @@ fn all_state_constraint_growth_reclassifies_history_and_matches_replacement() {
     running.constraints = ConstraintObservation {
         present: true,
         values: Arc::new(vec![Number(-2.0), Number(f64::NAN), Number(0.0)]),
+        ..Default::default()
     };
     let running = Arc::new(running);
     m.apply(receipt.next_header(ticket), delta(vec![running.clone()]))
@@ -292,9 +294,9 @@ fn all_state_constraint_growth_reclassifies_history_and_matches_replacement() {
     let grown = m.acquire().unwrap();
     assert_eq!(
         grown.data().constraint_schema(),
-        ConstraintSchema {
+        &ConstraintSchema {
             present: true,
-            width: 3
+            ids: vec!["0".into(), "1".into(), "2".into()]
         }
     );
     assert_eq!(
@@ -304,7 +306,7 @@ fn all_state_constraint_growth_reclassifies_history_and_matches_replacement() {
             .classify(&complete.constraints),
         FeasibilityState::Unverified
     );
-    assert_eq!(old.data().constraint_schema().width, 1);
+    assert_eq!(old.data().constraint_schema().ids.len(), 1);
     let mut bulk = StudyManager::new(k);
     start(&mut bulk, vec![complete, running]);
     assert_eq!(grown.data(), bulk.acquire().unwrap().data());
@@ -315,7 +317,7 @@ fn all_state_constraint_growth_reclassifies_history_and_matches_replacement() {
     m.apply(next, delta(vec![Arc::new(changed_running)]))
         .unwrap();
     let wider = m.acquire().unwrap();
-    assert_eq!(wider.data().constraint_schema().width, 4);
+    assert_eq!(wider.data().constraint_schema().ids.len(), 4);
     assert_eq!(grown.data().trials().len(), wider.data().trials().len());
     assert!(Arc::ptr_eq(
         &grown.data().trials()[0],
@@ -493,17 +495,18 @@ fn classifier_preserves_invalid_positions_empty_presence_and_violation_priority(
     assert_eq!(
         ConstraintSchema {
             present: true,
-            width: 3,
+            ids: vec!["0".into(), "1".into(), "2".into()],
         }
         .classify(&ConstraintObservation {
             present: true,
             values: Arc::new(vec![Number(f64::NAN), Number(0.1)]),
+            ..Default::default()
         }),
         Infeasible
     );
     let schema = ConstraintSchema {
         present: true,
-        width: 0,
+        ids: vec![],
     };
     assert_eq!(
         schema.classify(&ConstraintObservation::default()),

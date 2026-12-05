@@ -1,5 +1,7 @@
 // Optimization history
 mod history;
+pub use history::broken_constraints;
+pub use history::constraint_history;
 pub use history::convergence;
 pub use history::edf_plot;
 pub use history::intermediate_values;

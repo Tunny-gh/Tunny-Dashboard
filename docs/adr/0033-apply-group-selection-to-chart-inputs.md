@@ -29,11 +29,29 @@ Scatter Matrix, EDF, and Observed Contour. Keep fitted models, projections,
 cluster assignments, and scores on the full Study. Use separate selection
 states for a cleared selection and an active selection with zero matches.
 
+Constraint History keeps points at their original trial numbers and values.
+Dim points outside the active trial selection using the same presentation as
+Optimization History. Broken Constraints aggregates the full active Study.
+Its populations and interval boundaries stay fixed across changes
+to trial selection, pinning, and zoom.
+
+Keep each constraint widget's display controls local. Open Constraint History
+from the widget picker and choose the displayed constraint within that widget.
+Use the existing trial selection as the only interaction shared by the
+constraint widgets.
+
 ## Alternatives
 
 Apply one filtered Study input to every widget. This would remove the context
 shown in trial timelines and change fitted models, ranks, and cluster
 assignments while brushing.
+
+Recalculate Broken Constraints from selected trials. Using the full Study
+gives users a stable reference for counts and rates while they explore a
+selected subset in Constraint History.
+
+Open or retarget Constraint History from Broken Constraints. Keeping constraint
+controls local lets users maintain independent displays on the same canvas.
 
 ## Consequences
 

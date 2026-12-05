@@ -138,6 +138,32 @@ fn render_chart_inner(
     };
 
     match chart_id {
+        ChartId::ConstraintHistory => {
+            if let Some(input) = ctx.view.input() {
+                let mut fallback = Default::default();
+                let scales = app_state
+                    .journal_path
+                    .as_deref()
+                    .map(|path| {
+                        app_state
+                            .constraint_scales
+                            .entry(crate::io::session::constraint_scale_key(
+                                path,
+                                ctx.meta.study_id,
+                            ))
+                            .or_default()
+                    })
+                    .unwrap_or(&mut fallback);
+                widgets
+                    .constraint_history
+                    .show(ui, &input, scales, selection, region);
+            }
+        }
+        ChartId::BrokenConstraints => {
+            if let Some(input) = ctx.view.input() {
+                widgets.broken_constraints.show(ui, &input);
+            }
+        }
         ChartId::ParetoScatter2D
         | ChartId::ParetoScatter3D
         | ChartId::ClusterScatter3D

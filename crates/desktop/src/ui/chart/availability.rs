@@ -29,6 +29,8 @@ pub(crate) fn unavailable_reason(
 
     use ChartId::*;
     match chart {
+        ConstraintHistory | BrokenConstraints => (!study.view.feasibility().has_constraints())
+            .then_some("Requires recorded constraints."),
         IntermediateValues => {
             (!has_trial_metadata(ctx, study, "intermediate", StudyExtras::has_intermediate))
                 .then_some("Requires recorded intermediate values.")

@@ -200,7 +200,7 @@ fn journal_bulk_streaming_reload_preserve_domain_and_path_order() {
     let source = ReadSource::Journal(Arc::new(JournalSnapshot::new(JOURNAL.to_vec()).unwrap()));
     let full = acquire(key, &source, false);
     assert_eq!(full.data().trials().len(), 6);
-    assert_eq!(full.data().constraint_schema().width, 6);
+    assert_eq!(full.data().constraint_schema().ids.len(), 6);
     for size in [1, 2, 1000] {
         let mut manager = StudyManager::new(key);
         for kind in [LoadKind::Initial, LoadKind::Reload] {
@@ -499,7 +499,7 @@ fn sqlite_all_state_batches_reload_and_metadata_growth_keep_visible_schema() {
         manager.finish(ticket, header.sequence).unwrap();
         let input = manager.acquire().unwrap();
         assert_eq!(input.data().trials().len(), 6);
-        assert_eq!(input.data().constraint_schema().width, width);
+        assert_eq!(input.data().constraint_schema().ids.len(), width);
         assert_eq!(
             input.data().trials()[2].parameters["x"].value,
             ParameterValue::Numeric(Number(2.0))
@@ -569,7 +569,13 @@ fn sqlite_all_state_batches_reload_and_metadata_growth_keep_visible_schema() {
                 retained.as_ref().unwrap().stamp().input.generation
             );
             assert_eq!(
-                retained.as_ref().unwrap().data().constraint_schema().width,
+                retained
+                    .as_ref()
+                    .unwrap()
+                    .data()
+                    .constraint_schema()
+                    .ids
+                    .len(),
                 4
             );
             assert_eq!(

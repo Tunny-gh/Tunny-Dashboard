@@ -180,7 +180,11 @@ pub(super) fn replay<'a>(
             && json
                 .get("system_attr")
                 .and_then(Value::as_object)
-                .is_some_and(|attrs| attrs.contains_key("constraints"));
+                .is_some_and(|attrs| {
+                    attrs
+                        .keys()
+                        .any(|key| crate::io::constraint_attr::is_constraint(key))
+                });
         if was_terminal && op != 8 && !constraint_update {
             continue;
         }
@@ -437,10 +441,7 @@ fn batch(
                 .collect::<Result<_, String>>()?,
         );
         trial.user_attributes = Arc::new(b.attributes.clone());
-        trial.constraints = ConstraintObservation {
-            present: b.has_constraints,
-            values: Arc::new(b.constraint_values.iter().copied().map(Number).collect()),
-        };
+        trial.constraints = b.constraints.clone();
         trial.datetime_start = b.datetime_start.map(Number);
         trial.datetime_complete = b.datetime_complete.map(Number);
         let mut intermediate: Vec<_> = b

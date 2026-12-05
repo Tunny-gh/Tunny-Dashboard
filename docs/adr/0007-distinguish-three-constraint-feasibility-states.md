@@ -46,6 +46,10 @@ constraint evaluations to be complete and finite.
 
 ### Study detection and expected constraint count
 
+The array rules below describe positional constraints.
+[ADR-0041](0041-read-positional-and-named-constraints.md) adds Optuna's named
+constraint format to visualizations and adopts the same three-state classification.
+
 The presence of a `constraints` attribute or observed constraint values
 establishes a constrained study. A genuinely unconstrained study has neither;
 its existing behavior remains unchanged.

@@ -57,7 +57,6 @@ impl ParserState {
             5 => self.process_set_trial_param(json),
             6 => self.process_set_trial_state_values(json),
             7 => self.process_set_trial_intermediate_value(json),
-            9 => self.process_set_trial_system_attr(json),
             _ => {}
         }
     }
@@ -97,23 +96,19 @@ impl ParserState {
             }
         }
         if op == 4 || op == 9 {
-            if let Some(values) = json
+            if let Some(attrs) = json
                 .get(if op == 4 {
                     "system_attrs"
                 } else {
                     "system_attr"
                 })
-                .and_then(|v| v.get("constraints"))
+                .and_then(Value::as_object)
             {
-                trial.has_constraints = true;
-                trial.constraint_values = values
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .map(|v| record.number(v).unwrap_or(f64::NAN))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                for (key, value) in attrs {
+                    crate::io::constraint_attr::update(&mut trial.constraints, key, value, |v| {
+                        record.number(v)
+                    });
+                }
             }
         }
         let field = match op {
@@ -225,23 +220,6 @@ impl ParserState {
                 }
             }
 
-            let mut constraint_values: Vec<f64> = Vec::new();
-            let mut has_constraints = false;
-            if let Some(sys_attrs) = json.get("system_attrs").and_then(|value| value.as_object()) {
-                if let Some(value) = sys_attrs.get("constraints") {
-                    constraint_values = value
-                        .as_array()
-                        .map(|constraints| {
-                            constraints
-                                .iter()
-                                .map(|value| value.as_f64().unwrap_or(f64::NAN))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    has_constraints = true;
-                }
-            }
-
             self.trial_builders.insert(
                 trial_id,
                 TrialBuilder {
@@ -250,8 +228,7 @@ impl ParserState {
                     trial_number,
                     state,
                     values,
-                    constraint_values,
-                    has_constraints,
+                    constraints: Default::default(),
                     datetime_start,
                     datetime_complete: get_str(json, "datetime_complete")
                         .and_then(parse_naive_datetime),
@@ -267,8 +244,7 @@ impl ParserState {
                     trial_number,
                     state: 0,
                     values: None,
-                    constraint_values: Vec::new(),
-                    has_constraints: false,
+                    constraints: Default::default(),
                     datetime_start,
                     datetime_complete: None,
                     intermediate_values: Vec::new(),
@@ -332,18 +308,6 @@ impl ParserState {
         };
         if let Some(trial) = self.trial_builders.get_mut(&trial_id) {
             trial.intermediate_values.push((step, value));
-        }
-    }
-
-    fn process_set_trial_system_attr(&mut self, json: &Value) {
-        let trial_id = get_u64(json, "trial_id").unwrap_or(0) as u32;
-        let Some(trial) = self.trial_builders.get_mut(&trial_id) else {
-            return;
-        };
-
-        if let Some(constraints) = crate::io::journal::constraints_from_system_attr(json) {
-            trial.constraint_values = constraints;
-            trial.has_constraints = true;
         }
     }
 

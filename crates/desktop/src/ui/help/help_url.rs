@@ -36,6 +36,8 @@ pub fn doc_slug(item: &PanelItem) -> &'static str {
 fn chart_slug(id: &ChartId) -> &'static str {
     match id {
         ChartId::OptimizationHistory => "optimization-history",
+        ChartId::ConstraintHistory => "constraint-history",
+        ChartId::BrokenConstraints => "broken-constraints",
         ChartId::ConvergenceIndicators => "convergence",
         ChartId::IntermediateValues => "intermediate-values",
         ChartId::Timeline => "timeline",

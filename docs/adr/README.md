@@ -108,3 +108,6 @@ order:
 | 0038 | [Use primary drag for trial selection in 2D plots](0038-use-primary-drag-for-trial-selection-in-2d-plots.md) | Accepted | 2026-12-01 |
 | 0039 | [Refine trial selection across plots](0039-refine-trial-selection-across-plots.md) | Accepted | 2026-12-01 |
 | 0040 | [Decouple canvas group layout from filter sharing](0040-decouple-canvas-group-layout-from-filter-sharing.md) | Accepted | 2026-12-01 |
+| 0041 | [Read positional and named constraints](0041-read-positional-and-named-constraints.md) | Accepted | 2026-12-04 |
+| 0042 | [Sum recorded constraint violations](0042-sum-recorded-constraint-violations.md) | Accepted | 2026-12-04 |
+| 0043 | [Default to automatic constraint intervals](0043-default-to-automatic-constraint-intervals.md) | Accepted | 2026-12-05 |

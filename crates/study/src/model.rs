@@ -150,15 +150,30 @@ pub struct StudyMetadata {
     /// width is derived from all current records, not a second writable authority.
     pub constrained: bool,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConstraintSchema {
     pub present: bool,
-    pub width: usize,
+    pub ids: Vec<String>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConstraintObservation {
     pub present: bool,
     pub values: Arc<Vec<Number>>,
+    pub named: Arc<BTreeMap<String, Number>>,
+}
+
+impl ConstraintObservation {
+    pub fn value(&self, id: &str) -> Option<f64> {
+        if let Some(value) = self.named.get(id) {
+            return Some(value.0);
+        }
+        if id != "0" && !id.starts_with(|ch: char| matches!(ch, '1'..='9')) {
+            return None;
+        }
+        self.values
+            .get(id.parse::<usize>().ok()?)
+            .map(|value| value.0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -203,11 +218,16 @@ impl FeasibilityState {
     }
 }
 impl ConstraintSchema {
-    pub fn classify(self, observation: &ConstraintObservation) -> FeasibilityState {
+    pub fn classify(&self, observation: &ConstraintObservation) -> FeasibilityState {
         if !self.present {
             return FeasibilityState::Feasible;
         }
-        FeasibilityState::classify_values(observation.values.iter().map(|n| n.0), self.width)
+        FeasibilityState::classify_values(
+            self.ids
+                .iter()
+                .map(|id| observation.value(id).unwrap_or(f64::NAN)),
+            self.ids.len(),
+        )
     }
 }
 
@@ -321,8 +341,8 @@ impl StudyData {
     pub fn trials(&self) -> &Arc<Vec<Arc<TrialRecord>>> {
         &self.trials
     }
-    pub fn constraint_schema(&self) -> ConstraintSchema {
-        self.schema
+    pub fn constraint_schema(&self) -> &ConstraintSchema {
+        &self.schema
     }
     pub fn trial(&self, key: TrialKey) -> Option<&Arc<TrialRecord>> {
         let i = self
