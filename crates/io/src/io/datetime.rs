@@ -1,10 +1,16 @@
-//! Naive datetime parser with no added dependencies.
-//!
-//! Optuna's journal / SQLite store datetimes as strings in the form
-//! `YYYY-MM-DDTHH:MM:SS[.ffffff]` or `YYYY-MM-DD HH:MM:SS[.ffffff]` (no timezone
-//! information). Since the policy is not to add chrono to the workspace, conversion
-//! to unix seconds (f64, naive, no timezone conversion) is done using only the
-//! standard library.
+//! Store local wall time on the same naive seconds scale as existing SQLite rows.
+
+use jiff::{tz::TimeZone, Timestamp};
+
+/// Optuna 5.1 converts offset timestamps to reader-local time before dropping the offset.
+/// Older journals already contain local wall times without a zone.
+pub(crate) fn parse_journal_datetime(text: &str) -> Option<f64> {
+    parse_naive_datetime(text).or_else(|| {
+        let instant = text.trim().parse::<Timestamp>().ok()?;
+        let offset = TimeZone::system().to_offset(instant);
+        Some(instant.as_duration().as_secs_f64() + f64::from(offset.seconds()))
+    })
+}
 
 /// Converts a naive datetime string to unix seconds (f64).
 ///
@@ -191,6 +197,28 @@ mod tests {
         ] {
             assert_eq!(parse_naive_datetime(text), Some(seconds), "{text}");
         }
+    }
+
+    #[test]
+    fn journal_offsets_represent_the_same_instant_in_local_wall_time() {
+        let iso = "2026-07-16T23:45:00.123456Z";
+        let local = TimeZone::system().to_datetime(iso.parse().unwrap());
+        for text in [
+            iso,
+            "2026-07-16T23:45:00.123456+00:00",
+            "2026-07-17T05:15:00.123456+05:30",
+            "2026-07-16T16:45:00.123456-07:00",
+        ] {
+            assert_eq!(
+                format_naive_datetime(parse_journal_datetime(text).unwrap()),
+                local.to_string()
+            );
+        }
+        assert_eq!(
+            parse_journal_datetime("2026-07-16T10:30:00"),
+            Some(1_784_197_800.0)
+        );
+        assert_eq!(parse_journal_datetime("2026-07-16T10:30:00+09:90"), None);
     }
 
     #[test]

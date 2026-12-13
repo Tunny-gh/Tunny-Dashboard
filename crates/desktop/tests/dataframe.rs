@@ -90,7 +90,7 @@ fn distribution_metadata_and_column_identity_survive_late_columns_and_filtering(
 }
 
 #[test]
-fn constraint_schema_growth_reclassifies_history_and_matches_initial_load() {
+fn constraint_schema_growth_preserves_history_and_matches_initial_load() {
     use FeasibilityState::*;
     let rows: Vec<_> = [
         vec![],
@@ -115,26 +115,26 @@ fn constraint_schema_growth_reclassifies_history_and_matches_initial_load() {
         (0..3)
             .map(|i| appended.feasibility().state(i))
             .collect::<Vec<_>>(),
-        vec![Unverified, Feasible, Infeasible]
+        vec![Feasible, Feasible, Infeasible]
     );
     let feasible = appended.get_numeric_column("is_feasible").unwrap();
-    assert!(feasible[0].is_nan());
+    assert_eq!(feasible[0], 1.0);
     assert_eq!(feasible[2], 0.0);
     appended.append_trials(&rows[3..], &[], &["obj0".into()], &[], &[], 0);
     assert_eq!(
         (0..5)
             .map(|i| appended.feasibility().state(i))
             .collect::<Vec<_>>(),
-        vec![Unverified, Unverified, Infeasible, Feasible, Unverified]
+        vec![Feasible, Feasible, Infeasible, Feasible, Unverified]
     );
     assert!(appended.get_numeric_column("c2").unwrap()[1].is_nan());
     let initial = DataFrame::from_trials(&rows, &[], &["obj0".into()], &[], &[], 0);
     assert_df_equivalent(&appended, &initial);
-    assert_eq!(appended.filter_feasible().row_count(), 1);
+    assert_eq!(appended.filter_feasible().row_count(), 3);
 }
 
 #[test]
-fn attribute_only_empty_constraints_remain_unverified_after_append() {
+fn attribute_only_empty_constraints_remain_feasible_after_append() {
     let rows = vec![make_trial(&[], vec![1.0]), make_trial(&[], vec![2.0])];
     let mut appended = DataFrame::from_trials(&rows[..1], &[], &["obj0".into()], &[], &[], 0);
     appended.mark_constrained();
@@ -145,13 +145,13 @@ fn attribute_only_empty_constraints_remain_unverified_after_append() {
     assert!(appended.constraint_col_names().is_empty());
     assert_eq!(
         appended.feasibility().partition_indices(2),
-        (vec![], vec![], vec![0, 1])
+        (vec![0, 1], vec![], vec![])
     );
-    assert_eq!(appended.filter_feasible().row_count(), 0);
+    assert_eq!(appended.filter_feasible().row_count(), 2);
 }
 
 #[test]
-fn metadata_only_constraint_growth_reclassifies_complete_history() {
+fn metadata_only_constraint_growth_preserves_complete_history() {
     let mut negative = make_trial(&[], vec![1.0]);
     negative.constraint_values = vec![-1.0];
     let mut positive = make_trial(&[], vec![2.0]);
@@ -165,7 +165,7 @@ fn metadata_only_constraint_growth_reclassifies_complete_history() {
     assert_eq!(streamed.row_count(), 2);
     assert_eq!(
         streamed.feasibility().partition_indices(2),
-        (vec![], vec![1], vec![0])
+        (vec![0], vec![1], vec![])
     );
 }
 

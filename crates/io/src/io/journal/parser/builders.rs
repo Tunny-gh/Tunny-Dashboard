@@ -24,7 +24,7 @@ pub struct TrialBuilder {
     pub(super) state: u8,
     pub(super) values: Option<Vec<f64>>,
     pub(super) constraints: tdashboard_study::ConstraintObservation,
-    /// Start datetime. Naive unix seconds. Derived from `datetime_start` on op_code=4.
+    /// Local wall time from trial creation or the transition from WAITING to RUNNING.
     pub(super) datetime_start: Option<f64>,
     /// Completion datetime. Naive unix seconds. Recorded inline on op_code=4 or on op_code=6.
     pub(super) datetime_complete: Option<f64>,

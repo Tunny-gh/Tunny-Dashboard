@@ -198,7 +198,14 @@ fn render_chart_inner(
                                 .objective_names()
                                 .iter()
                                 .position(|n| n == sel_name)?;
-                            let values = study.view.numeric_column(sel_name)?.to_vec();
+                            let (trial_numbers, values) =
+                                crate::ui::widgets::optimization_history::history_trials(
+                                    &study.view,
+                                    study.view.numeric_column(sel_name)?,
+                                    None,
+                                )
+                                .into_iter()
+                                .unzip();
                             let is_minimize = study
                                 .meta
                                 .directions
@@ -209,11 +216,7 @@ fn render_chart_inner(
                             Some(OptHistoryComparison {
                                 name: study.meta.name.clone(),
                                 color: rgba_to_color32(color),
-                                trial_numbers: (0..values.len())
-                                    .map(|row| {
-                                        study.view.df.get_trial_number(row).unwrap_or(row as u32)
-                                    })
-                                    .collect(),
+                                trial_numbers,
                                 values,
                                 is_minimize,
                             })

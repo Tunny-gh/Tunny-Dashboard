@@ -489,7 +489,7 @@ fn parse_single_study_converts_infinite_objective_values() {
     assert!(c2[1].is_nan());
     assert_eq!(
         df.feasibility().state(1),
-        crate::dataframe::FeasibilityState::Unverified
+        crate::dataframe::FeasibilityState::Feasible
     );
 }
 
@@ -507,7 +507,7 @@ fn python_constraint_tokens_and_noncomplete_schema_are_ingested() {
     assert_eq!(df.row_count(), 2);
     assert_eq!(df.constraint_col_names().len(), 5);
     assert_eq!(df.feasibility().state(0), Infeasible);
-    assert_eq!(df.feasibility().state(1), Unverified);
+    assert_eq!(df.feasibility().state(1), Feasible);
     assert_eq!(df.get_numeric_column("c2").unwrap()[0], 0.5);
     assert!(df.get_numeric_column("c1").unwrap()[0].is_nan());
     assert_eq!(df.get_numeric_column("c3").unwrap()[0], f64::INFINITY);
@@ -515,7 +515,7 @@ fn python_constraint_tokens_and_noncomplete_schema_are_ingested() {
     conn.execute("UPDATE trial_system_attributes SET value_json = '[NaN,Infinity,-Infinity]' WHERE trial_id = 5", []).unwrap();
     let (_, df, _) = parse_single_study(file.path(), 2).unwrap();
     assert_eq!(df.constraint_col_names().len(), 5);
-    assert_eq!(df.feasibility().state(0), Unverified);
+    assert_eq!(df.feasibility().state(0), Infeasible);
     conn.execute("DELETE FROM trial_system_attributes", [])
         .unwrap();
     conn.execute("INSERT INTO trial_system_attributes (trial_id,key,value_json) VALUES (4,'constraints','[]')", []).unwrap();
@@ -525,14 +525,14 @@ fn python_constraint_tokens_and_noncomplete_schema_are_ingested() {
     assert!(df.constraint_col_names().is_empty());
     assert_eq!(
         df.feasibility().partition_indices(3),
-        (vec![], vec![], vec![0, 1, 2])
+        (vec![0, 1, 2], vec![], vec![])
     );
     conn.execute("UPDATE trial_system_attributes SET value_json = '[NaN,Infinity,-Infinity,1]' WHERE trial_id = 4", []).unwrap();
     let (_, df, _) = parse_single_study(file.path(), 1).unwrap();
     assert_eq!(df.constraint_col_names().len(), 4);
     assert_eq!(
         df.feasibility().partition_indices(3),
-        (vec![], vec![], vec![0, 1, 2])
+        (vec![0, 1, 2], vec![], vec![])
     );
     conn.execute("UPDATE trials SET state = 'PRUNED' WHERE study_id = 1", [])
         .unwrap();
@@ -565,7 +565,7 @@ fn constraint_json_positions_and_attribute_only_study_are_preserved() {
     assert!(df.constraint_col_names().is_empty());
     assert_eq!(
         df.feasibility().partition_indices(2),
-        (vec![], vec![], vec![0, 1])
+        (vec![0, 1], vec![], vec![])
     );
 }
 
@@ -734,7 +734,7 @@ fn study_fingerprint_detects_complete_constraint_mutations() {
 
 #[test]
 fn study_fingerprint_detects_noncomplete_constraint_schema_mutations() {
-    use crate::dataframe::FeasibilityState::Unverified;
+    use crate::dataframe::FeasibilityState::Feasible;
     check_attribute_only_mutations(
         1,
         &[
@@ -746,9 +746,9 @@ fn study_fingerprint_detects_noncomplete_constraint_schema_mutations() {
             assert!(meta.has_constraints);
             assert_eq!(df.constraint_col_names().len(), index);
             for row in 0..df.row_count() {
-                assert_eq!(df.feasibility().state(row), Unverified);
+                assert_eq!(df.feasibility().state(row), Feasible);
             }
-            println!("direct load: rows={}, width={index}, all COMPLETE trials Unverified", df.row_count());
+            println!("direct load: rows={}, width={index}, all COMPLETE trials Feasible", df.row_count());
         },
     );
 }

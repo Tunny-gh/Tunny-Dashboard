@@ -203,9 +203,9 @@ pub enum ParamValue {
 pub enum Outcome {
     /// Single-objective.
     SingleObj {
-        /// Best trial (`None` if there are no COMPLETE trials).
+        /// Best feasible COMPLETE trial with a finite objective, if any.
         best_trial: Option<TrialSummary>,
-        /// Top trials (best-first, `top_n` entries).
+        /// Feasible trials with finite objectives, best first, up to `top_n` entries.
         top_n: Vec<TrialSummary>,
     },
     /// Multi-objective.

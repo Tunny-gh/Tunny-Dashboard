@@ -281,17 +281,27 @@ fn project_with_schema(input: &StudyInput, previous: Option<&DataFrame>) -> Proj
         &string_attrs.into_iter().collect::<Vec<_>>(),
         schema.ids.len(),
     );
-    if schema.present && !dataframe.feasibility().has_constraints() {
-        dataframe.mark_constrained();
+    if schema.present {
+        // Display columns pad absent IDs with NaN. Only a recorded NaN disqualifies a trial.
+        dataframe.set_feasibility(
+            trials
+                .iter()
+                .map(|t| schema.classify(&t.constraints).numeric())
+                .collect(),
+        );
     }
     let directions: Vec<_> = metadata.objectives.iter().map(|o| o.direction).collect();
     let history = if objective_names.len() == 1 && directions.len() == 1 {
+        let feasibility = dataframe.feasibility();
+        let (numbers, values): (Vec<_>, Vec<_>) = rows
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| feasibility.is_feasible(*i))
+            .map(|(_, row)| (row.trial_number, row.objective_values[0]))
+            .unzip();
         Some(crate::convergence::build_best_trial_history(
-            &rows.iter().map(|r| r.trial_number).collect::<Vec<_>>(),
-            &rows
-                .iter()
-                .map(|r| r.objective_values[0])
-                .collect::<Vec<_>>(),
+            &numbers,
+            &values,
             matches!(directions[0], OptimizationDirection::Minimize),
         ))
     } else {

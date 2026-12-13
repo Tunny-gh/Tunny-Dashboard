@@ -212,7 +212,7 @@ fn python_nonfinite_constraints_and_all_trial_schema_match_metadata_only_batches
     assert_eq!(initial.constraint_col_names().len(), 6);
     assert_eq!(
         initial.feasibility().partition_indices(2),
-        (vec![], vec![1], vec![0])
+        (vec![0], vec![1], vec![])
     );
     assert!(initial.get_numeric_column("c1").unwrap()[1].is_nan());
     assert_eq!(initial.get_numeric_column("c2").unwrap()[1], 0.5);
@@ -254,7 +254,7 @@ fn noncomplete_attribute_only_evidence_is_not_unconstrained() {
         assert_eq!(initial.row_count(), 1);
         assert_eq!(
             initial.feasibility().state(0),
-            crate::dataframe::FeasibilityState::Unverified
+            crate::dataframe::FeasibilityState::Feasible
         );
         let mut batches = Vec::new();
         parse_single_study_streaming(data.as_bytes(), 0, 1, |batch| batches.push(batch)).unwrap();
@@ -305,7 +305,7 @@ fn studies_without_complete_rows_still_infer_noncomplete_constraint_schema() {
 }
 
 #[test]
-fn python_nonfinite_inline_array_is_unverified_not_a_lost_trial() {
+fn positive_infinity_is_a_violation_even_with_nan() {
     let data = concat!(
         "{\"op_code\":0,\"study_name\":\"s\",\"directions\":[1]}\n",
         "{\"op_code\":4,\"study_id\":0,\"distributions\":{},\"state\":1,\"values\":[2],\"user_attrs\":{\"text\":\"Infinity NaN\",\"value\":17},\"system_attrs\":{\"constraints\":[NaN,Infinity,-Infinity]}}\n"
@@ -316,7 +316,7 @@ fn python_nonfinite_inline_array_is_unverified_not_a_lost_trial() {
     assert_eq!(initial.constraint_col_names().len(), 3);
     assert_eq!(
         initial.feasibility().state(0),
-        crate::dataframe::FeasibilityState::Unverified
+        crate::dataframe::FeasibilityState::Infeasible
     );
     assert_eq!(
         initial.user_attr_value("text", 0),
@@ -368,7 +368,7 @@ fn invalid_constraint_positions_and_schema_growth_match_streaming() {
         batch.apply_to(&mut streamed);
     })
     .unwrap();
-    let expected = vec![Unverified, Unverified, Unverified, Infeasible];
+    let expected = vec![Feasible, Feasible, Unverified, Infeasible];
     for df in [&initial, &streamed] {
         assert_eq!(
             (0..4)
@@ -390,7 +390,7 @@ fn constraints_attribute_with_empty_or_invalid_value_establishes_study() {
         assert!(df.constraint_col_names().is_empty());
         assert_eq!(
             df.feasibility().state(0),
-            crate::dataframe::FeasibilityState::Unverified
+            crate::dataframe::FeasibilityState::Feasible
         );
     }
 }

@@ -66,7 +66,8 @@ saved, shared, and edited in the GUI builder):
 - **`objectives`** / **`constraints`** — one extraction spec each. A trial is
   **feasible when every constraint value is ≤ 0** (Tunny's convention), and
   constraints are soft: an infeasible trial is still recorded, and feasibility
-  steers NSGA-II.
+  steers NSGA-II. Use a unique name for each constraint. Duplicate names
+  would write different values to the same Optuna trial attribute.
 - **`pre_command`** / **`post_command`** (optional) — commands run before and
   after the evaluation, e.g. to stage inputs or post-process raw solver output
   into the file the extractor reads. Each has its own `working_dir`.
@@ -164,6 +165,11 @@ OFF). The requested objective count and ordered Minimize/Maximize directions
 must match; otherwise preparation errors before any evaluation. Existing
 objective names and trials are retained, even if requested labels differ. If the
 name is absent, a new Study is created.
+
+New trials use UTC timestamps with an explicit +00:00 offset. Each constraint
+is stored in its own Optuna 5.1 `constraints:<name>` system attribute.
+You can append to older Journals under the same reuse rules. Existing trials
+keep their original timestamps and `constraints` arrays.
 
 This is recording-only reuse, not optimization resume: each invocation starts a
 fresh optimizer without historical training, populations, or deduplication.

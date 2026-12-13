@@ -10,3 +10,14 @@ pub mod runner;
 
 #[cfg(test)]
 mod test_support;
+
+// Duplicate names would collapse distinct outputs into a single Optuna system attribute.
+fn validate_constraint_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    for name in names {
+        if !seen.insert(name) {
+            return Err(format!("duplicate constraint name \"{name}\""));
+        }
+    }
+    Ok(())
+}

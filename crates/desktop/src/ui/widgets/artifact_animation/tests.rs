@@ -735,7 +735,7 @@ fn constrained_prefix_ranks_feasible_then_violation_then_unverified_and_invalid_
     let s = study(
         &[
             (1, 0, vec![1.0, 1.0], vec![1.0]),
-            (2, 2, vec![0.0, 0.0], vec![]),
+            (2, 2, vec![0.0, 0.0], vec![f64::NAN]),
             (3, 5, vec![3.0, 3.0], vec![-1.0]),
             (4, 7, vec![2.0, 2.0], vec![0.0]),
             (5, 9, vec![f64::NAN, 0.0], vec![0.0]),
@@ -757,8 +757,8 @@ fn constrained_prefix_ranks_feasible_then_violation_then_unverified_and_invalid_
             &[
                 (90, 9, vec![1.0, 1.0], vec![1.0]),
                 (10, 0, vec![1.0, 1.0], vec![1.0]),
-                (40, 5, vec![1.0, 1.0], vec![]),
-                (30, 3, vec![1.0, 1.0], vec![]),
+                (40, 5, vec![1.0, 1.0], vec![f64::NAN]),
+                (30, 3, vec![1.0, 1.0], vec![f64::NAN]),
             ],
             vec![Direction::Minimize; 2],
             true,

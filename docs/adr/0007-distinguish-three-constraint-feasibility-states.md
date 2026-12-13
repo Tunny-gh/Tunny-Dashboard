@@ -1,6 +1,6 @@
 # ADR-0007: Distinguish three constraint feasibility states
 
-Status: Accepted
+Status: Superseded by ADR-0044
 Date: 2026-09-30
 
 ## Context

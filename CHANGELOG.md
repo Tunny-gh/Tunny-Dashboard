@@ -50,6 +50,12 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Changed
 
+- Best results, optimization history and reports use the constraints recorded
+  on each trial, matching Optuna 5.1. Introducing another constraint no longer
+  excludes earlier trials. A missing value remains blank in its own column.
+- Grasshopper and process runs save named constraints and UTC timestamps,
+  including when resuming a legacy Journal. Offset-aware timestamps display
+  in local time and older timestamps retain their original clock time.
 - Large Optuna Journal Studies load faster, and the canvas skips chart work
   outside the viewport. Moving widgets, selecting groups, and resizing the
   window do less work when charts contain many trials. Parallel Coordinates

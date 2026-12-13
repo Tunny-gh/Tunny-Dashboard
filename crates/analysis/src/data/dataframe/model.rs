@@ -336,9 +336,7 @@ impl DataFrame {
 
             let is_feasible_vals: Vec<f64> = trial_rows
                 .iter()
-                .map(|r| {
-                    FeasibilityState::classify(&r.constraint_values, max_constraints).numeric()
-                })
+                .map(|r| FeasibilityState::classify(r.constraint_values.iter().copied()).numeric())
                 .collect();
             numeric_cols.push(("is_feasible".to_string(), is_feasible_vals));
             derived_col_names.push("is_feasible".to_string());
@@ -683,10 +681,9 @@ impl DataFrame {
                 }
             }
 
-            // Newly constrained historical rows have no verified evaluation.
             let feasible_values = new_rows
                 .iter()
-                .map(|r| FeasibilityState::classify(&r.constraint_values, max_c).numeric());
+                .map(|r| FeasibilityState::classify(r.constraint_values.iter().copied()).numeric());
             if self.derived_col_names.iter().any(|n| n == "is_feasible") {
                 extend_numeric(
                     &mut self.numeric_cols,
@@ -695,7 +692,7 @@ impl DataFrame {
                     feasible_values,
                 );
             } else {
-                let mut vals = vec![f64::NAN; old_n];
+                let mut vals = vec![1.0; old_n];
                 vals.extend(feasible_values);
                 self.numeric_cols.push(("is_feasible".to_string(), vals));
                 self.derived_col_names.push("is_feasible".to_string());
@@ -718,9 +715,6 @@ impl DataFrame {
         }
 
         self.row_count = old_n + new_rows.len();
-        if max_c != old_c {
-            self.mark_constrained();
-        }
         debug_assert!(
             self.numeric_cols
                 .iter()
@@ -733,21 +727,15 @@ impl DataFrame {
         );
     }
 
-    /// Records attribute-only constrained studies and reclassifies against the
-    /// current schema, including historical rows after schema growth.
     pub fn mark_constrained(&mut self) {
+        if !self.feasibility().has_constraints() {
+            self.set_feasibility(vec![1.0; self.row_count]);
+        }
+    }
+
+    pub(crate) fn set_feasibility(&mut self, states: Vec<f64>) {
         self.provenance = None;
-        let expected = self.constraint_col_names.len();
-        let states: Vec<f64> = (0..self.row_count)
-            .map(|row| {
-                let values: Vec<f64> = self
-                    .constraint_col_names
-                    .iter()
-                    .map(|name| self.get_numeric_column(name).unwrap()[row])
-                    .collect();
-                FeasibilityState::classify(&values, expected).numeric()
-            })
-            .collect();
+        debug_assert_eq!(states.len(), self.row_count);
         if let Some((_, col)) = self
             .numeric_cols
             .iter_mut()

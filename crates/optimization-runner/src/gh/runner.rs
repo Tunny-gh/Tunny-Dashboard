@@ -83,6 +83,7 @@ pub fn prepare_gh_run(
         return Err("No variables".to_string());
     }
     validate_method(problem, cfg)?;
+    crate::validate_constraint_names(problem.constraints.iter().map(|c| c.name.as_str()))?;
     let mut writer = JournalWriter::open(journal_path)?;
     let objective_names: Vec<String> = problem.objectives.iter().map(|o| o.name.clone()).collect();
     let study_id = writer.create_study_with_options(

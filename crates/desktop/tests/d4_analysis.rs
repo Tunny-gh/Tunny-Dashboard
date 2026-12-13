@@ -221,7 +221,7 @@ fn same_count_updates_schema_growth_and_completion_invalidate_without_mixing_inp
             .dataframe
             .feasibility()
             .state(0)
-            == FeasibilityState::Unverified
+            == FeasibilityState::Feasible
     );
     assert!(session.complete(old_work.execute(|_| Ok(1u32))).is_none());
     assert!(session.complete(new_work.execute(|_| Ok(2u32))).is_some());
@@ -230,7 +230,7 @@ fn same_count_updates_schema_growth_and_completion_invalidate_without_mixing_inp
     assert_eq!(current.stamp().input, completed.stamp().input);
     assert_ne!(current.stamp(), completed.stamp());
     let front = session.pareto(completed.clone()).unwrap();
-    assert!(front
+    assert!(!front
         .payload::<tdashboard_analysis::pareto::ParetoResult>()
         .unwrap()
         .unwrap()

@@ -264,7 +264,7 @@ fn noop_nan_metadata_and_completion_have_distinct_revision_semantics() {
 }
 
 #[test]
-fn all_state_constraint_growth_reclassifies_history_and_matches_replacement() {
+fn all_state_constraint_growth_preserves_history_and_matches_replacement() {
     let k = key();
     let mut complete = (*trial(k, 10, 1, TrialState::Complete)).clone();
     complete.constraints = ConstraintObservation {
@@ -304,7 +304,7 @@ fn all_state_constraint_growth_reclassifies_history_and_matches_replacement() {
             .data()
             .constraint_schema()
             .classify(&complete.constraints),
-        FeasibilityState::Unverified
+        FeasibilityState::Feasible
     );
     assert_eq!(old.data().constraint_schema().ids.len(), 1);
     let mut bulk = StudyManager::new(k);
@@ -474,22 +474,22 @@ fn independent_managers_refresh_replacement_and_removal() {
 #[test]
 fn classifier_preserves_invalid_positions_empty_presence_and_violation_priority() {
     use FeasibilityState::*;
-    for (values, width, expected) in [
-        (&[][..], 0, Unverified),
-        (&[-1.0], 2, Unverified),
-        (&[0.0, -1.0], 2, Feasible),
-        (&[-1.0, 0.1], 2, Infeasible),
-        (&[f64::NAN, -1.0], 2, Unverified),
-        (&[f64::INFINITY, -1.0], 2, Unverified),
-        (&[f64::NEG_INFINITY, -1.0], 2, Unverified),
-        (&[0.1], 2, Infeasible),
-        (&[f64::NAN, 0.1], 2, Infeasible),
-        (&[0.1, f64::NAN], 2, Infeasible),
+    for (values, expected) in [
+        (&[][..], Feasible),
+        (&[-1.0], Feasible),
+        (&[0.0, -1.0], Feasible),
+        (&[-1.0, 0.1], Infeasible),
+        (&[f64::NAN, -1.0], Unverified),
+        (&[f64::INFINITY, -1.0], Infeasible),
+        (&[f64::NEG_INFINITY, -1.0], Feasible),
+        (&[0.1], Infeasible),
+        (&[f64::NAN, 0.1], Infeasible),
+        (&[0.1, f64::NAN], Infeasible),
     ] {
         assert_eq!(
-            FeasibilityState::classify(values, width),
+            FeasibilityState::classify(values.iter().copied()),
             expected,
-            "values {values:?}, width {width}"
+            "values {values:?}"
         );
     }
     assert_eq!(
@@ -508,10 +508,7 @@ fn classifier_preserves_invalid_positions_empty_presence_and_violation_priority(
         present: true,
         ids: vec![],
     };
-    assert_eq!(
-        schema.classify(&ConstraintObservation::default()),
-        Unverified
-    );
+    assert_eq!(schema.classify(&ConstraintObservation::default()), Feasible);
     assert_eq!(
         ConstraintSchema::default().classify(&ConstraintObservation::default()),
         Feasible
