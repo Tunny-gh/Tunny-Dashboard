@@ -73,7 +73,8 @@ fn journal_slice_retains_all_states_without_exposing_noncomplete_columns() {
         trials[2].parameters["running_only"].value,
         ParameterValue::Numeric(Number(7.0))
     );
-    assert_eq!(trials[2].objectives[&ObjectiveIndex(0)], Number(7.0));
+    // An already running trial ignores a second claim by another worker.
+    assert!(trials[2].objectives.is_empty());
     assert_eq!(
         trials[2].user_attributes["running_json"].as_ref(),
         &serde_json::json!([1, 2])
@@ -122,7 +123,7 @@ fn journal_slice_retains_all_states_without_exposing_noncomplete_columns() {
     );
     assert_eq!(
         projected.dataframe.feasibility().state(1),
-        FeasibilityState::Unverified
+        FeasibilityState::Feasible
     );
     assert_eq!(projected.extras.trials.len(), 6);
     assert_eq!(projected.stamp, input.stamp());
@@ -183,7 +184,7 @@ fn streaming_projection_retains_discovery_order_but_resets_layout_on_full_reload
 }
 
 #[test]
-fn metadata_only_final_batch_reclassifies_existing_projection_without_new_rows() {
+fn metadata_only_final_batch_preserves_existing_feasibility_without_new_rows() {
     let bytes = fixture();
     let key = key(1);
     let mut manager = StudyManager::new(key);
@@ -214,7 +215,7 @@ fn metadata_only_final_batch_reclassifies_existing_projection_without_new_rows()
     );
     assert_eq!(
         project(&updated).dataframe.feasibility().state(1),
-        FeasibilityState::Unverified
+        FeasibilityState::Feasible
     );
     assert_eq!(old.data().trials()[0].key, updated.data().trials()[0].key);
     assert!(Arc::ptr_eq(

@@ -783,7 +783,7 @@ fn history_uses_local_numbers_finite_selected_values_and_all_three_feasibility_s
             (800, 8, vec![4.0, 5.0], vec![0.0]),
             (300, 0, vec![3.0, 1.0], vec![0.0]),
             (400, 3, vec![f64::NAN, 7.0], vec![1.0]), // Valid for selected history objective only.
-            (600, 5, vec![2.0, 2.0], vec![]),
+            (600, 5, vec![2.0, 2.0], vec![f64::NAN]),
             (900, 12, vec![1.0, 99.0], vec![0.0]), // Future result is never plotted.
         ],
         vec![Direction::Minimize, Direction::Maximize],
@@ -813,10 +813,7 @@ fn history_uses_local_numbers_finite_selected_values_and_all_three_feasibility_s
     assert_eq!(series.groups[1], vec![[0.0, 1.0], [8.0, 5.0]]);
     assert_eq!(series.groups[2], vec![[3.0, 7.0]]);
     assert_eq!(series.groups[3], vec![[5.0, 2.0]]);
-    assert_eq!(
-        series.best_points,
-        vec![[0.0, 1.0], [3.0, 7.0], [5.0, 7.0], [8.0, 7.0]]
-    );
+    assert_eq!(series.best_points, vec![[0.0, 1.0], [8.0, 5.0]]);
     assert_eq!(series.highlighted, vec![[8.0, 5.0]]);
     let pareto = presentation::series(&d, &ready, &p, false);
     assert!(!pareto

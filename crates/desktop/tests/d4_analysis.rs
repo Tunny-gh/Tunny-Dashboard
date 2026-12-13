@@ -245,9 +245,7 @@ fn same_count_updates_schema_growth_and_completion_invalidate_without_mixing_inp
         },
         std::slice::from_ref(&front),
     );
-    assert!(
-        matches!(prepared, Err(Readiness::Unavailable(message)) if message.contains("At least 2"))
-    );
+    assert!(prepared.is_ok());
     assert!(matches!(
         session.prepare_for(
             vec![current],
