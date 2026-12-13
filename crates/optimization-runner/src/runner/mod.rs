@@ -196,6 +196,7 @@ pub fn prepare_run(
     if problem.variables.is_empty() {
         return Err("no variables".to_string());
     }
+    crate::validate_constraint_names(problem.constraint_names.iter().map(String::as_str))?;
     let mut writer = JournalWriter::open(journal_path)?;
     let study_id = writer.create_study_with_options(
         &cfg.study_name,
@@ -427,8 +428,8 @@ impl TrialRecorder<'_> {
 
     fn finish_complete(&self, trial_id: u32, eval: &Evaluation) -> Result<(), String> {
         let mut writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-        if !eval.constraints.is_empty() {
-            writer.set_trial_constraints(trial_id, &eval.constraints)?;
+        for (name, &value) in self.problem.constraint_names.iter().zip(&eval.constraints) {
+            writer.set_trial_constraint(trial_id, name, value)?;
         }
         for (attr, value) in self.problem.attribute_names.iter().zip(&eval.attributes) {
             let json = match value {
@@ -541,6 +542,19 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_constraint_names_are_rejected_before_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run.log");
+        let mut problem = two_var_problem();
+        problem.constraint_names.push("g".into());
+        let error = prepare_run(&path, &problem, &cfg(Sampler::Random))
+            .err()
+            .unwrap();
+        assert!(error.contains("duplicate constraint"));
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn recording_reuse_is_explicit_compatible_and_starts_a_fresh_invocation() {
         for sampler in [Sampler::Random, Sampler::Nsga2] {
             let dir = tempfile::tempdir().unwrap();
@@ -563,6 +577,9 @@ mod tests {
             assert_eq!(first.failed, 0);
             drop(prep);
             let prefix = std::fs::read(&path).unwrap();
+            assert!(std::str::from_utf8(&prefix)
+                .unwrap()
+                .contains("\"constraints:g\""));
             assert!(prepare_run(&path, &problem, &config)
                 .err()
                 .unwrap()

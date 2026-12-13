@@ -28,6 +28,31 @@ fn read_study(journal: &str) -> StudyInput {
 }
 
 #[test]
+fn only_recorded_constraints_determine_the_best_trial() {
+    let input = read_study(
+        r#"
+        {"op_code":0,"study_name":"mixed","directions":[1]}
+        {"op_code":4,"study_id":0,"distributions":{},"state":1,"values":[3],"system_attrs":{"constraints":[-1]}}
+        {"op_code":4,"study_id":0,"distributions":{},"state":1,"values":[2]}
+        {"op_code":9,"trial_id":1,"system_attr":{"constraints:width":0}}
+        {"op_code":4,"study_id":0,"distributions":{},"state":1,"values":[1],"system_attrs":{"constraints":[1],"constraints:0":-1,"constraints:width":0}}
+        {"op_code":4,"study_id":0,"distributions":{},"state":1,"values":[0],"system_attrs":{"constraints:width":1}}
+    "#,
+    );
+    let projection = project(&input);
+    assert_eq!(projection.history.unwrap(), [(0, 3.0), (1, 2.0), (2, 1.0)]);
+    let frame = projection.dataframe;
+    assert_eq!(
+        frame.feasibility().partition_indices(4),
+        (vec![0, 1, 2], vec![3], vec![])
+    );
+    assert!(frame.get_numeric_column("c1").unwrap()[1].is_nan());
+    let mode = Division::Fixed(NonZeroU32::new(4).unwrap());
+    let widths = intervals(input.data(), Some("width"), mode).unwrap();
+    assert_eq!(widths.counts[&0].unverified, 1);
+}
+
+#[test]
 fn mixed_format_constraint_analysis_matches_the_trial_evidence() {
     let input = read_study(
         r#"
@@ -86,7 +111,7 @@ fn mixed_format_constraint_analysis_matches_the_trial_evidence() {
             stress.unverified,
             stress.completed()
         ),
-        (2, 1, 1, 4)
+        (2, 2, 0, 4)
     );
 
     let projection = project(&input);
@@ -144,7 +169,7 @@ fn automatic_intervals_include_the_full_span_and_late_constraint_evidence() {
     assert_eq!(automatic.range_at(0), 0..13);
     assert_eq!(automatic.range_at(13), 13..26);
     assert_eq!(automatic.range_at(39), 26..40);
-    assert_eq!(automatic.counts[&26].unverified, 9);
+    assert_eq!(automatic.counts[&26].feasible, 9);
     assert_eq!(automatic.counts[&26].excluded.failed, 5);
     let fixed = intervals(data, None, Division::Fixed(NonZeroU32::new(20).unwrap())).unwrap();
     assert_eq!(fixed.range_at(19), 0..20);

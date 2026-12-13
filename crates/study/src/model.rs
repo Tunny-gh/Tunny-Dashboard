@@ -191,23 +191,17 @@ impl FeasibilityState {
             Self::Unverified => "Feasibility unverified",
         }
     }
-    pub fn classify(values: &[f64], expected: usize) -> Self {
-        Self::classify_values(values.iter().copied(), expected)
-    }
-    fn classify_values(values: impl ExactSizeIterator<Item = f64>, expected: usize) -> Self {
-        let mut complete = expected != 0 && values.len() == expected;
+    pub fn classify(values: impl IntoIterator<Item = f64>) -> Self {
+        let mut state = Self::Feasible;
         for value in values {
-            if !value.is_finite() {
-                complete = false;
-            } else if value > 0.0 {
+            if value > 0.0 {
                 return Self::Infeasible;
             }
+            if value.is_nan() {
+                state = Self::Unverified;
+            }
         }
-        if complete {
-            Self::Feasible
-        } else {
-            Self::Unverified
-        }
+        state
     }
     pub fn numeric(self) -> f64 {
         match self {
@@ -219,15 +213,7 @@ impl FeasibilityState {
 }
 impl ConstraintSchema {
     pub fn classify(&self, observation: &ConstraintObservation) -> FeasibilityState {
-        if !self.present {
-            return FeasibilityState::Feasible;
-        }
-        FeasibilityState::classify_values(
-            self.ids
-                .iter()
-                .map(|id| observation.value(id).unwrap_or(f64::NAN)),
-            self.ids.len(),
-        )
+        FeasibilityState::classify(self.ids.iter().filter_map(|id| observation.value(id)))
     }
 }
 

@@ -14,21 +14,17 @@ by this ID.
 Study, counting all trial states, not its Journal trial ID.
 _Avoid_: Journal trial ID as a synonym for Study trial number.
 
-**Feasible**: A trial whose complete, finite constraint evaluation confirms
-that every constraint satisfies the Optuna convention `c <= 0`.
+**Feasible**: Every constraint recorded on this trial satisfies `c <= 0`.
+A trial with no recorded constraints passes this test.
 
-**Infeasible**: A trial with a confirmed constraint violation (`c > 0` for a
-finite evaluated constraint), even if other constraint evaluations are missing,
-incomplete, or non-finite.
+**Infeasible**: At least one recorded constraint is positive.
 
-**Feasibility unverified**: A trial with no confirmed constraint violation whose
-feasibility has not been established because constraint evaluations are missing,
-incomplete, or non-finite. This is not a synonym for a confirmed constraint
-violation.
-_Avoid_: Infeasible as a label for incomplete evaluation alone.
+**Feasibility unverified**: The trial has a recorded NaN and no known violation.
+For a breakdown by one constraint, a missing value also leaves that individual
+constraint unverified.
 
 **Positional constraint**: A constraint identified by its zero-based position
-in the array recorded by Optuna's `constraints_func` or a Tunny runner.
+in the array recorded by Optuna's `constraints_func` or older Tunny runners.
 
 **Named constraint**: A constraint identified within a Study by the name
 recorded through Optuna's `Trial.set_constraint` API.
@@ -44,9 +40,8 @@ constraints, including empty or incomplete evaluations.
 **Genuinely unconstrained study**: A study without evidence of positional or
 named constraints. Its existing feasibility behavior remains unchanged.
 
-**Study constraint set**: The constraints expected for every trial within a
-Study. For named constraints, it includes every name observed across the
-Study's trial records in any state.
+**Study constraint set**: The union of constraint IDs observed in any trial
+state. It defines the display columns. Each trial is evaluated using its own IDs.
 
 **Expected constraint count**: For positional constraints, the maximum
 observed array length across all trial states, including invalid element

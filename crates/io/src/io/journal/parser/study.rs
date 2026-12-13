@@ -188,6 +188,15 @@ pub(super) fn replay<'a>(
         if was_terminal && op != 8 && !constraint_update {
             continue;
         }
+        // Another worker can lose the race to claim the same WAITING trial.
+        if op == 6
+            && get_u64(json, "state") == Some(0)
+            && tid
+                .and_then(|id| state.trial_builders.get(&id))
+                .is_some_and(|trial| trial.state == 0)
+        {
+            continue;
+        }
         if op == 4 && state.next_trial_id == u32::MAX {
             return Err("Journal trial identity exhausted".into());
         }

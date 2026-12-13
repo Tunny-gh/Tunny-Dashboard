@@ -502,14 +502,20 @@ fn partition_history_by_feasibility(
 #[cfg(test)]
 type HistoryPartitions = (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 2]>);
 
-fn history_trials(view: &StudyView, values: &[f64], filter: TrialFilter<'_>) -> Vec<(u32, f64)> {
+pub(crate) fn history_trials(
+    view: &StudyView,
+    values: &[f64],
+    filter: TrialFilter<'_>,
+) -> Vec<(u32, f64)> {
     let mut points: Vec<_> = values
         .iter()
         .enumerate()
         .filter_map(|(row, &value)| {
             let trial_id = *view.trial_ids.get(row)?;
-            (value.is_finite() && includes_trial(filter, trial_id))
-                .then(|| (view.df.get_trial_number(row).unwrap_or(row as u32), value))
+            (value.is_finite()
+                && view.feasibility().is_feasible(row)
+                && includes_trial(filter, trial_id))
+            .then(|| (view.df.get_trial_number(row).unwrap_or(row as u32), value))
         })
         .collect();
     points.sort_unstable_by_key(|&(number, _)| number);

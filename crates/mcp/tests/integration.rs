@@ -150,26 +150,20 @@ fn check_constrained_storage(storage: &std::path::Path) {
     let summary = payload(1);
     assert_eq!(summary["overview"]["total_trials"], 6);
     assert_eq!(summary["overview"]["complete_trials"], 5);
-    assert_eq!(summary["pareto"]["front_size"], 0);
+    assert_eq!(summary["pareto"]["front_size"], 3);
     let report = payload(2);
     let outcome = &report["outcome"]["MultiObj"];
-    assert_eq!(outcome["pareto_size"], 0);
+    assert_eq!(outcome["pareto_size"], 3);
     let candidates = outcome["pareto_table"].as_array().unwrap();
-    assert_eq!(candidates.len(), 4);
-    for (number, feasibility) in [
-        (0, "Feasibility unverified"),
-        (1, "Infeasible"),
-        (2, "Feasibility unverified"),
-        (4, "Feasibility unverified"),
-    ] {
+    // The running trial adds a display column without disqualifying earlier trials.
+    assert_eq!(candidates.len(), 3);
+    for number in [0, 2, 4] {
         let trial = candidates
             .iter()
             .find(|t| t["trial_number"] == number)
             .unwrap();
-        assert_eq!(trial["feasibility"], feasibility);
+        assert_eq!(trial["feasibility"], "Feasible");
     }
-    // The RUNNING trial supplies width 3: trial #4's two negative values do not
-    // establish feasibility. Infinite objective #3 is not a report candidate.
     assert_eq!(report["overview"]["state_counts"]["RUNNING"], 1);
     assert!(text(3).contains("constrained"));
     assert!(!text(3).contains("NaN"));

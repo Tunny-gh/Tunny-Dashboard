@@ -170,9 +170,9 @@ fn convergence_mixed_constraints_exclude_unverified_and_violations_preserving_tr
         1,
         (0..120)
             .map(|i| match i % 6 {
-                0 => vec![],
+                0 => vec![f64::NAN],
                 1 | 2 => vec![-1.0, 0.0],
-                3 => vec![-1.0],
+                3 => vec![-1.0, f64::NAN],
                 4 => vec![0.1, f64::NAN],
                 _ => vec![f64::INFINITY, -1.0],
             })
@@ -185,9 +185,9 @@ fn convergence_mixed_constraints_exclude_unverified_and_violations_preserving_tr
             vec![f64::NAN, -1.0],
             vec![-1.0, 0.0],
             vec![0.1],
-            vec![-1.0],
+            vec![-1.0, f64::NAN],
             vec![0.0, -2.0],
-            vec![f64::NEG_INFINITY, 0.0],
+            vec![f64::NAN, 0.0],
         ],
         true,
     );
@@ -231,20 +231,20 @@ fn convergence_matches_reordered_comparison_objectives_by_name() {
 }
 
 #[test]
-fn convergence_attribute_only_and_all_unverified_have_empty_verified_front() {
+fn convergence_preserves_empty_constraint_evaluations_and_excludes_nan() {
     let attribute_only = study(1, vec![vec![]; 3], true);
-    let all_unverified = study(2, vec![vec![], vec![-1.0], vec![f64::NAN, 0.0]], true);
+    let all_unverified = study(2, vec![vec![f64::NAN]; 3], true);
     assert!(attribute_only.view.feasibility().has_constraints());
     assert!(all_unverified.view.feasibility().has_constraints());
-    assert_histories(&attribute_only, &all_unverified, &[], &[]);
+    assert_histories(&attribute_only, &all_unverified, &[0, 1, 2], &[]);
     let (base_history, comparison_history) =
-        poll(&attribute_only, &all_unverified, MoIndicator::Hypervolume);
+        poll(&all_unverified, &all_unverified, MoIndicator::Hypervolume);
     assert!(base_history.values.is_empty());
     assert!(comparison_history.values.is_empty());
     assert!(base_history.ref_point.is_empty());
     let verified = study(3, vec![vec![0.0]; 2], true);
     // An empty verified series must not contaminate the other study's shared set.
-    assert_histories(&attribute_only, &verified, &[], &[0, 1]);
+    assert_histories(&all_unverified, &verified, &[], &[0, 1]);
     assert_histories(&verified, &all_unverified, &[0, 1], &[]);
 }
 

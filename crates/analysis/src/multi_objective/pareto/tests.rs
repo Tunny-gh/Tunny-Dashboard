@@ -318,13 +318,13 @@ fn tc_201_p01_ndsort_1000_points_under_100ms() {
 #[test]
 fn three_state_pareto_groups_keep_unverified_input_order() {
     let rows = vec![
-        make_row_constrained(0, vec![0.0, 0.0], vec![]),
+        make_row_constrained(0, vec![0.0, 0.0], vec![f64::NAN]),
         make_row_constrained(1, vec![1.0, 2.0], vec![-1.0, 0.0]),
         make_row_constrained(2, vec![0.1, 0.1], vec![2.0, 0.0]),
-        make_row_constrained(3, vec![0.2, 0.2], vec![f64::NEG_INFINITY, -1.0]),
+        make_row_constrained(3, vec![0.2, 0.2], vec![f64::NAN, -1.0]),
         make_row_constrained(4, vec![2.0, 3.0], vec![-1.0, 0.0]),
         make_row_constrained(5, vec![0.3, 0.3], vec![1.0, 0.0]),
-        make_row_constrained(6, vec![-1.0, -1.0], vec![-100.0]),
+        make_row_constrained(6, vec![-1.0, -1.0], vec![-100.0, f64::NAN]),
     ];
     let df = setup_study_constrained(rows, &["obj0", "obj1"], 2);
     let result = compute_pareto_ranks(&df, &[true, true]);
@@ -333,11 +333,11 @@ fn three_state_pareto_groups_keep_unverified_input_order() {
 }
 
 #[test]
-fn positive_with_missing_is_infeasible_and_all_unverified_has_no_front() {
+fn positive_with_nan_is_infeasible_and_no_feasible_trial_has_no_front() {
     let rows = vec![
-        make_row_constrained(0, vec![0.0, 0.0], vec![]),
+        make_row_constrained(0, vec![0.0, 0.0], vec![f64::NAN]),
         make_row_constrained(1, vec![1.0, 2.0], vec![1.0, f64::NAN]),
-        make_row_constrained(2, vec![2.0, 1.0], vec![f64::INFINITY, -1.0]),
+        make_row_constrained(2, vec![2.0, 1.0], vec![f64::NAN, -1.0]),
     ];
     let df = setup_study_constrained(rows, &["obj0", "obj1"], 2);
     let result = compute_pareto_ranks(&df, &[true, true]);

@@ -159,8 +159,8 @@ impl TrialRecorder<'_> {
         use crate::gh::compute::GhAttrValue;
 
         let mut writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-        if !eval.constraints.is_empty() {
-            writer.set_trial_constraints(trial_id, &eval.constraints)?;
+        for (constraint, &value) in self.problem.constraints.iter().zip(&eval.constraints) {
+            writer.set_trial_constraint(trial_id, &constraint.name, value)?;
         }
         for (attr, value) in self.problem.attributes.iter().zip(&eval.attributes) {
             let json = match value {

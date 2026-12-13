@@ -192,9 +192,6 @@ impl ProcessDefinition {
                 return Err(format!("duplicate parameter name \"{name}\""));
             }
         }
-        // Objective names become journal columns, so they must be present and
-        // unique. (Constraint values are recorded positionally as c1..cN, so
-        // their names are display-only and not checked for uniqueness here.)
         let mut obj_seen = std::collections::HashSet::new();
         for obj in &self.objectives {
             if obj.name.trim().is_empty() {
@@ -204,6 +201,7 @@ impl ProcessDefinition {
                 return Err(format!("duplicate objective name \"{}\"", obj.name));
             }
         }
+        crate::validate_constraint_names(self.constraints.iter().map(|c| c.name.as_str()))?;
         if let InputSpec::Template { path, .. } = &self.input {
             if path.trim().is_empty() {
                 return Err("input template path must not be empty".to_string());
@@ -300,6 +298,15 @@ mod tests {
             .validate()
             .unwrap_err()
             .contains("duplicate objective"));
+
+        let mut dup_constraint = sample();
+        dup_constraint
+            .constraints
+            .push(dup_constraint.constraints[0].clone());
+        assert!(dup_constraint
+            .validate()
+            .unwrap_err()
+            .contains("duplicate constraint"));
 
         let mut empty_path = sample();
         empty_path.input = InputSpec::Template {

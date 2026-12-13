@@ -68,6 +68,11 @@ count and ordered directions before evaluation and keeps existing objective name
 and trials. Requested labels do not rename historical objectives. An absent name
 creates a new Study.
 
+New trials use UTC timestamps with an explicit +00:00 offset. Each constraint
+is stored in its own Optuna 5.1 `constraints:<name>` system attribute.
+You can append to older Journals under the same reuse rules. Existing trials
+keep their original timestamps and `constraints` arrays.
+
 Reuse adds results, not a history-aware resume: optimizers start fresh, BO uses a
 new bootstrap/training dataset, and no historical population or candidate
 deduplication is loaded. Budget/progress/summary counts describe the new invocation;

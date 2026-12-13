@@ -64,6 +64,44 @@ mod tests {
     };
 
     #[test]
+    fn queued_and_copied_trials_keep_their_original_start_and_finish() {
+        let journal = [
+            r#"{"op_code":0,"study_name":"times","directions":[1]}"#,
+            r#"{"op_code":4,"study_id":0,"state":4,"datetime_start":null}"#,
+            r#"{"op_code":6,"trial_id":0,"state":0,"datetime_start":"2026-07-16T10:30:00"}"#,
+            r#"{"op_code":6,"trial_id":0,"state":0,"datetime_start":"2026-07-16T10:35:00"}"#,
+            r#"{"op_code":6,"trial_id":0,"state":1,"values":[1],"datetime_complete":"2026-07-16T10:36:00"}"#,
+            r#"{"op_code":6,"trial_id":0,"state":3,"datetime_complete":"2026-07-16T10:37:00"}"#,
+            r#"{"op_code":4,"study_id":0,"state":4,"datetime_start":null,"distributions":{}}"#,
+            r#"{"op_code":4,"study_id":0,"state":2,"datetime_start":"2026-07-16T05:00:00+05:30","datetime_complete":"2026-07-15T23:31:00Z"}"#,
+            r#"{"op_code":4,"study_id":0,"state":0,"datetime_start":"2026-07-15T23:30:00+00:00"}"#,
+            r#"{"op_code":6,"trial_id":3,"state":3,"datetime_complete":"2026-07-15T23:31:00+00:00"}"#,
+        ].join("\n");
+        let key = StudyKey {
+            source: IdentityAllocator::new().unwrap().source().unwrap(),
+            stored_id: 0,
+        };
+        let StudyBatch::Replace { trials, .. } = study::read_full(journal.as_bytes(), key).unwrap()
+        else {
+            panic!("Expected a full Study batch");
+        };
+        assert_eq!(trials[0].state, TrialState::Complete);
+        assert_eq!(trials[0].datetime_start, Some(Number(1_784_197_800.0)));
+        assert_eq!(trials[0].datetime_complete, Some(Number(1_784_198_160.0)));
+        assert_eq!(trials[1].state, TrialState::Waiting);
+        assert_eq!(trials[1].datetime_start, None);
+        assert_eq!(trials[1].datetime_complete, None);
+        assert_eq!(trials[2].state, TrialState::Pruned);
+        assert_eq!(trials[3].state, TrialState::Fail);
+        assert_eq!(trials[2].datetime_start, trials[3].datetime_start);
+        assert_eq!(trials[2].datetime_complete, trials[3].datetime_complete);
+        assert_eq!(
+            trials[2].datetime_complete.unwrap().0 - trials[2].datetime_start.unwrap().0,
+            60.0
+        );
+    }
+
+    #[test]
     fn recreating_a_deleted_study_preserves_study_and_trial_ids() {
         let journal = [
             r#"{"op_code":0,"study_name":"recreated","directions":[1]}"#,

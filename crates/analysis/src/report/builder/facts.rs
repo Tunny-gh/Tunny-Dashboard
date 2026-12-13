@@ -1,7 +1,6 @@
 //! Key Finding fact extraction.
 
 use crate::convergence::build_best_trial_history;
-use crate::data::dataframe::DataFrame;
 use crate::data::extras::{StudyExtras, TrialState};
 use crate::projection::StudyMeta;
 use crate::statistics::quantile;
@@ -56,54 +55,6 @@ pub(super) fn trade_off_fact(
         }
     }
     worst.filter(|w| w.2 < findings::TRADEOFF_RHO_THRESHOLD)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn feasibility_fact(
-    df: &DataFrame,
-    objectives: &[Vec<f64>],
-    trial_numbers: &[u32],
-    valid_row: &[bool],
-    is_minimize: &[bool],
-    is_multi: bool,
-    n: usize,
-) -> Option<(f64, usize, usize, Option<u32>)> {
-    let feas = df.feasibility();
-    let feasible: Vec<usize> = (0..n).filter(|&r| feas.is_feasible(r)).collect();
-    let feasible_count = feasible.len();
-    let rate = if n > 0 {
-        feasible_count as f64 / n as f64
-    } else {
-        0.0
-    };
-    // Only for single-objective: find the best feasible trial.
-    let best_trial = if !is_multi {
-        let minimize = is_minimize.first().copied().unwrap_or(true);
-        let mut best: Option<(f64, u32)> = None;
-        for &r in &feasible {
-            if !valid_row[r] {
-                continue;
-            }
-            let v = objectives[r][0];
-            let better = match best {
-                None => true,
-                Some((bv, _)) => {
-                    if minimize {
-                        v < bv
-                    } else {
-                        v > bv
-                    }
-                }
-            };
-            if better {
-                best = Some((v, trial_numbers[r]));
-            }
-        }
-        best.map(|(_, t)| t)
-    } else {
-        None
-    };
-    Some((rate, feasible_count, n, best_trial))
 }
 
 pub(super) fn pruning_fact(ex: &StudyExtras) -> (f64, usize, Option<f64>) {

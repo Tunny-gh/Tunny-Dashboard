@@ -63,6 +63,9 @@ fn recording_reuse_is_explicit_compatible_and_starts_a_fresh_invocation() {
     .unwrap();
     drop(prep);
     let prefix = std::fs::read(&path).unwrap();
+    assert!(std::str::from_utf8(&prefix)
+        .unwrap()
+        .contains(&format!("\"constraints:{}\"", problem.constraints[0].name)));
     assert!(prepare_gh_run(&path, &problem, &cfg)
         .err()
         .unwrap()

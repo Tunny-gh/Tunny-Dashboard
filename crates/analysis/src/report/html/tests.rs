@@ -412,8 +412,8 @@ fn all_infeasible_falls_back_and_marks_violations() {
 fn unverified_candidates_are_not_a_verified_front_or_confirmed_violations() {
     use crate::dataframe::FeasibilityState::*;
     let rows = vec![
-        row_c(0, &[("p", 0.0)], &[1.0, 4.0], &[]),
-        row_c(1, &[("p", 1.0)], &[2.0, 2.0], &[f64::NEG_INFINITY, -1.0]),
+        row_c(0, &[("p", 0.0)], &[1.0, 4.0], &[f64::NAN]),
+        row_c(1, &[("p", 1.0)], &[2.0, 2.0], &[f64::NAN, -1.0]),
         row_c(2, &[("p", 2.0)], &[4.0, 1.0], &[0.4]),
     ];
     let df = DataFrame::from_trials(
@@ -471,7 +471,7 @@ fn unverified_candidates_are_not_a_verified_front_or_confirmed_violations() {
 }
 
 #[test]
-fn attribute_only_report_fallback_has_zero_confirmed_violations() {
+fn attribute_only_report_keeps_trials_without_values_feasible() {
     let rows = vec![
         row_c(0, &[], &[1.0, 2.0], &[]),
         row_c(1, &[], &[2.0, 1.0], &[]),
@@ -488,17 +488,18 @@ fn attribute_only_report_fallback_has_zero_confirmed_violations() {
     else {
         panic!("multi-objective expected")
     };
-    assert_eq!(*pareto_size, 0);
+    assert_eq!(*pareto_size, 2);
     assert_eq!(*pareto_infeasible_count, 0);
     assert_eq!(pareto_table.len(), 2);
+    assert!(pareto_table
+        .iter()
+        .all(|t| t.feasibility == crate::dataframe::FeasibilityState::Feasible));
     for text in [
         render_html(&report, ReportLang::En),
         render_markdown(&report, ReportLang::En),
     ] {
-        assert!(text.contains("Objective-only candidates (not a verified feasible Pareto front)"));
-        assert!(text.contains("Feasibility unverified"));
-        assert!(text.contains("0 of these trials have confirmed constraint violations"));
-        assert!(!text.contains("[infeasible]"));
+        assert!(!text.contains("Objective-only candidates"));
+        assert!(!text.contains("Feasibility unverified"));
     }
 }
 

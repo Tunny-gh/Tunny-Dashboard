@@ -2159,7 +2159,7 @@ pub(crate) mod tests {
         assert!(!widgets.surrogate_opt.fitting);
         let view = &state.current_study.as_ref().unwrap().view;
         assert_eq!(view.row_count(), 20);
-        assert_eq!(view.feasibility().state(0), FeasibilityState::Unverified);
+        assert_eq!(view.feasibility().state(0), FeasibilityState::Feasible);
     }
 
     #[test]
