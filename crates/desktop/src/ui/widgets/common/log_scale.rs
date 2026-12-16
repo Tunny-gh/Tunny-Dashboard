@@ -5,6 +5,102 @@ use std::rc::Rc;
 
 use egui_plot::{GridInput, GridMark};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LogAxes {
+    pub x: bool,
+    pub y: bool,
+}
+
+type Candidate = (u32, usize, [f64; 2]);
+
+impl LogAxes {
+    pub fn controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        points: impl IntoIterator<Item = [f64; 2]>,
+    ) -> Self {
+        let mut positive = [true; 2];
+        let mut any = false;
+        for [x, y] in points {
+            any = true;
+            positive[0] &= x.is_finite() && x > 0.0;
+            positive[1] &= y.is_finite() && y > 0.0;
+            if !positive[0] && !positive[1] {
+                break;
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (axis, label, valid) in [
+                (&mut self.x, "Log X", positive[0]),
+                (&mut self.y, "Log Y", positive[1]),
+            ] {
+                let enabled = any && valid;
+                *axis &= enabled;
+                if ui
+                    .add_enabled(enabled, egui::Button::selectable(*axis, label))
+                    .on_disabled_hover_text(
+                        "Log scale requires all values on this axis to be positive.",
+                    )
+                    .clicked()
+                {
+                    *axis = !*axis;
+                }
+            }
+        });
+        *self
+    }
+
+    pub fn point(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        [
+            if self.x { x.log10() } else { x },
+            if self.y { y.log10() } else { y },
+        ]
+    }
+
+    pub fn candidates(self, points: &[Candidate]) -> std::borrow::Cow<'_, [Candidate]> {
+        if !self.x && !self.y {
+            return std::borrow::Cow::Borrowed(points);
+        }
+        points
+            .iter()
+            .map(|&(id, row, point)| (id, row, self.point(point)))
+            .collect()
+    }
+
+    pub fn plot<'a>(self, ui: &egui::Ui, mut plot: egui_plot::Plot<'a>) -> egui_plot::Plot<'a> {
+        if self.x {
+            plot = apply_log_x_axis(plot, ui);
+        }
+        if self.y {
+            plot = apply_log_y_axis(plot, ui);
+        }
+        if !self.x && !self.y {
+            return plot;
+        }
+        plot.label_formatter(move |hover| {
+            use egui_plot::HoverPosition;
+            let (name, position) = match hover {
+                HoverPosition::NearDataPoint {
+                    plot_name,
+                    position,
+                    ..
+                } => (*plot_name, position),
+                HoverPosition::Elsewhere { position } => ("", position),
+            };
+            let format = |value: f64, log| {
+                if log {
+                    format_log_tick(value, 1e-5)
+                } else {
+                    format!("{value:.3}")
+                }
+            };
+            let x = format(position.x, self.x);
+            let y = format(position.y, self.y);
+            Some(format!("{name}\nx = {x}\ny = {y}").trim_start().to_owned())
+        })
+    }
+}
+
 #[derive(Default)]
 struct LogTicks {
     marks: Vec<GridMark>,
@@ -13,6 +109,9 @@ struct LogTicks {
 
 fn format_log_tick(log_value: f64, log_step: f64) -> String {
     let value = 10f64.powf(log_value);
+    if !value.is_finite() {
+        return format!("10^{log_value:.3}");
+    }
     let digits = ((-log_step.log10()).ceil() as usize + 2).clamp(2, 17);
     if !(1e-4..1e5).contains(&value) {
         let text = format!("{value:.precision$e}", precision = digits - 1);

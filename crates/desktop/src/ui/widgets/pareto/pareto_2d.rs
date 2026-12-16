@@ -7,13 +7,14 @@ use crate::theme::chart_colors::{
     COLOR_HIGHLIGHT_PT, COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO, COLOR_SURROGATE_FRONT,
     COLOR_UNSELECTED_POINT,
 };
+use crate::ui::widgets::common::log_scale::LogAxes;
 use crate::ui::widgets::common::plot_legend::AutoLegend;
-use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
 use crate::ui::widgets::common::plot_rendering::PlotRendering;
 use crate::ui::widgets::region_selection::RegionSelection;
 use crate::ui::widgets::trial_detail_modal::{
-    axis_row, hit_test_nearest, push_feasible_row, TrialDetailModal, TrialDetailTarget,
-    HIT_THRESHOLD,
+    axis_row, hit_test_nearest, push_feasible_row, resolve_trial_click, TrialDetailModal,
+    TrialDetailTarget, HIT_THRESHOLD,
 };
 
 use super::comparison::comparison_fronts;
@@ -22,6 +23,7 @@ use super::comparison::comparison_fronts;
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ParetoScatter2D {
+    pub(crate) log_axes: LogAxes,
     pub x_axis: String,
     pub y_axis: String,
     /// Trial detail modal opened by clicking a point.
@@ -59,6 +61,7 @@ struct PointCache {
 impl Default for ParetoScatter2D {
     fn default() -> Self {
         Self {
+            log_axes: LogAxes::default(),
             x_axis: "obj0".to_string(),
             y_axis: "obj1".to_string(),
             detail_modal: TrialDetailModal::new(),
@@ -312,7 +315,8 @@ impl ParetoScatter2D {
         }
 
         // Precompute the surrogate front points (to avoid a borrow conflict inside the closure).
-        let surrogate_pts: Vec<[f64; 2]> = if comparison.is_none() && self.show_surrogate_front {
+        let mut surrogate_pts: Vec<[f64; 2]> = if comparison.is_none() && self.show_surrogate_front
+        {
             surrogate_front
                 .map(|r| surrogate_front_points(r, &self.x_axis, &self.y_axis))
                 .unwrap_or_default()
@@ -320,25 +324,47 @@ impl ParetoScatter2D {
             Vec::new()
         };
 
+        let axes = self.log_axes.controls(
+            ui,
+            displayed_points
+                .iter()
+                .map(|p| p.2)
+                .chain(
+                    comparison
+                        .iter()
+                        .flat_map(|c| c.others.iter())
+                        .flat_map(|s| s.points.iter().map(|p| p.1)),
+                )
+                .chain(surrogate_pts.iter().copied()),
+        );
+        let displayed_points = axes.candidates(displayed_points);
+        for points in [
+            &mut unverified,
+            &mut infeasible,
+            &mut unselected_pts,
+            &mut non_pareto_pts,
+            &mut pareto_pts,
+            &mut surrogate_pts,
+        ] {
+            for point in points {
+                *point = axes.point(*point);
+            }
+        }
+        let highlight_pt = highlight_pt.map(|point| axes.point(point));
         let mut clicked_detail = None;
         let mut hovered_detail = None;
         let plot_name = "pareto_2d_plot";
         let plot_response = egui_plot::Plot::new(plot_name)
-            .unified_nav()
-            .allow_boxed_zoom(false)
+            .trial_nav(ui, axes)
             .x_axis_label(&self.x_axis)
             .y_axis_label(&self.y_axis)
             .show_with_auto_legend(ui, |plot_ui| {
-                apply_wheel_zoom(plot_ui);
+                apply_trial_navigation(plot_ui, axes);
                 let resp = plot_ui.response();
-                if resp.clicked_by(egui::PointerButton::Primary) {
-                    clicked_detail = resp.interact_pointer_pos().and_then(|pos| {
-                        hit_test_nearest(plot_ui, displayed_points, pos, HIT_THRESHOLD)
-                    });
-                }
+                clicked_detail = resolve_trial_click(plot_ui, &displayed_points);
                 if !resp.dragged() {
                     hovered_detail = resp.hover_pos().and_then(|pos| {
-                        hit_test_nearest(plot_ui, displayed_points, pos, HIT_THRESHOLD)
+                        hit_test_nearest(plot_ui, &displayed_points, pos, HIT_THRESHOLD)
                     });
                 }
 
@@ -391,7 +417,11 @@ impl ParetoScatter2D {
                         .series()
                         .filter(|series| !series.points.is_empty())
                     {
-                        let points = series.points.iter().map(|&(_, pt)| pt).collect::<Vec<_>>();
+                        let points = series
+                            .points
+                            .iter()
+                            .map(|&(_, pt)| axes.point(pt))
+                            .collect::<Vec<_>>();
                         plot_ui.points(
                             egui_plot::Points::new(series.name, points)
                                 .color(series.color)
@@ -475,8 +505,7 @@ impl ParetoScatter2D {
         // Exhausts the immutable borrows of view / feas before mutably borrowing app_state.
         if let Some((trial_id, row)) = clicked_detail {
             let rank = view.pareto_rank.get(row).copied().unwrap_or(0);
-            let mut context = vec![("Pareto Rank".to_string(), rank.to_string())];
-            push_feasible_row(&mut context, feas, row);
+            let context = vec![("Pareto Rank".to_string(), rank.to_string())];
             self.detail_modal.open(TrialDetailTarget {
                 trial_id,
                 row_index: row,

@@ -13,6 +13,14 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Added
 
+- **Log X** and **Log Y** independently switch the axes of 2D plots with
+  trial selection to logarithmic scales. Each axis requires positive values
+  and returns to linear if a reload introduces zero or a negative value.
+- **Trial Details** lists feasibility and the recorded value of each constraint
+  above **User Attributes**. A dash marks a missing value.
+- In **Trial Details**, click **Enlarge** below an image or click the image
+  itself to fit it to the dialog. Click the enlarged image or choose
+  **Back to details** to return.
 - **Constraint History** shows individual constraints and total violation by
   Study trial number. **Normalize** calculates scales automatically, with
   optional manual overrides saved per Study.
@@ -45,11 +53,14 @@ and `Security` as needed — omit headings that have nothing under them.
   using the **Compare** palette when the selected Studies have matching
   objectives and optimization directions.
 - Left-drag with **Rectangle** or **Lasso** to select trials in Pareto Scatter
-  2D, Optimization History, Cluster Scatter 2D, Rank Plot 2D, PCA Biplot, MCDM
-  Scatter Chart 2D, and Slice Chart.
+  2D, Optimization History, Constraint History, Cluster Scatter 2D, Rank Plot
+  2D, PCA Biplot, MCDM Scatter Chart 2D, and Slice Chart.
 
 ### Changed
 
+- In 2D plots with trial selection, double-click the left button to clear
+  that plot's filter. Drag the middle button to zoom into a rectangle and
+  double-click it to restore the full view.
 - Best results, optimization history and reports use the constraints recorded
   on each trial, matching Optuna 5.1. Introducing another constraint no longer
   excludes earlier trials. A missing value remains blank in its own column.

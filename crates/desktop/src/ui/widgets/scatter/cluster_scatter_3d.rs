@@ -322,11 +322,7 @@ impl ClusterScatter3D {
                 push_feasible_row(&mut rows, feas, row);
                 rows
             },
-            |row| {
-                let mut context = vec![("Cluster".to_string(), cluster_str_for(row))];
-                push_feasible_row(&mut context, feas, row);
-                context
-            },
+            |row| vec![("Cluster".to_string(), cluster_str_for(row))],
         );
 
         // Draws the detail modal.

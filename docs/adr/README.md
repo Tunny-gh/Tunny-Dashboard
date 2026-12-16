@@ -105,10 +105,11 @@ order:
 | 0031 | [Store canvas groups as flat sets of widget IDs](0031-store-canvas-groups-as-flat-sets.md) | Accepted | 2026-11-30 |
 | 0032 | [Scope trial selection to canvas groups](0032-scope-trial-selection-to-canvas-groups.md) | Accepted | 2026-11-30 |
 | 0033 | [Apply group selection to chart inputs](0033-apply-group-selection-to-chart-inputs.md) | Accepted | 2026-12-01 |
-| 0038 | [Use primary drag for trial selection in 2D plots](0038-use-primary-drag-for-trial-selection-in-2d-plots.md) | Accepted | 2026-12-01 |
+| 0038 | [Use primary drag for trial selection in 2D plots](0038-use-primary-drag-for-trial-selection-in-2d-plots.md) | Superseded by ADR-0045 | 2026-12-01 |
 | 0039 | [Refine trial selection across plots](0039-refine-trial-selection-across-plots.md) | Accepted | 2026-12-01 |
 | 0040 | [Decouple canvas group layout from filter sharing](0040-decouple-canvas-group-layout-from-filter-sharing.md) | Accepted | 2026-12-01 |
 | 0041 | [Read positional and named constraints](0041-read-positional-and-named-constraints.md) | Superseded by ADR-0044 | 2026-12-04 |
 | 0042 | [Sum recorded constraint violations](0042-sum-recorded-constraint-violations.md) | Accepted | 2026-12-04 |
 | 0043 | [Default to automatic constraint intervals](0043-default-to-automatic-constraint-intervals.md) | Accepted | 2026-12-05 |
 | 0044 | [Use Optuna 5.1 per-trial feasibility](0044-use-optuna-per-trial-feasibility.md) | Accepted | 2026-12-13 |
+| 0045 | [Separate trial selection and zoom in 2D plots](0045-separate-trial-selection-and-zoom.md) | Accepted | 2026-12-17 |

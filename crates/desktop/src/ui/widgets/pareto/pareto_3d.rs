@@ -287,9 +287,7 @@ impl Pareto3dChart {
             },
             |row| {
                 let rank = view.pareto_rank.get(row).copied().unwrap_or(0);
-                let mut context = vec![("Pareto Rank".to_string(), rank.to_string())];
-                push_feasible_row(&mut context, feas, row);
-                context
+                vec![("Pareto Rank".to_string(), rank.to_string())]
             },
         );
 
