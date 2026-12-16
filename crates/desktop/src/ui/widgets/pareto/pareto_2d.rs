@@ -505,8 +505,7 @@ impl ParetoScatter2D {
         // Exhausts the immutable borrows of view / feas before mutably borrowing app_state.
         if let Some((trial_id, row)) = clicked_detail {
             let rank = view.pareto_rank.get(row).copied().unwrap_or(0);
-            let mut context = vec![("Pareto Rank".to_string(), rank.to_string())];
-            push_feasible_row(&mut context, feas, row);
+            let context = vec![("Pareto Rank".to_string(), rank.to_string())];
             self.detail_modal.open(TrialDetailTarget {
                 trial_id,
                 row_index: row,

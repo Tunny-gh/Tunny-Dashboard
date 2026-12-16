@@ -4,7 +4,7 @@
 //! trial for the clicked point and passes the target to [`TrialDetailModal::open`], then
 //! calls [`TrialDetailModal::show`] every frame to render it. In addition to chart-specific
 //! information (Pareto rank / cluster number / MCDM rank, etc.), the modal shows objective
-//! values, parameter values, user attributes, and artifacts (thumbnail + filename).
+//! values, parameter values, constraints, user attributes, and artifacts.
 
 use std::collections::HashMap;
 
@@ -159,27 +159,11 @@ impl TrialDetailModal {
                         // Three columns: left = text info / center = radar chart / right =
                         // artifacts.
                         ui.horizontal_top(|ui| {
-                            // Left: text info (Chart Info / Objectives / Variables / User Attributes).
                             ui.allocate_ui_with_layout(
                                 egui::vec2(left_w, body_max_h),
                                 egui::Layout::top_down(egui::Align::Min),
                                 |ui| {
                                     let mut first_section = true;
-                                    if view.feasibility().has_constraints()
-                                        && !target
-                                            .context
-                                            .iter()
-                                            .any(|(key, _)| key == "Feasibility")
-                                    {
-                                        detail_section_label(ui, "Constraints", &mut first_section);
-                                        let mut rows = Vec::new();
-                                        push_feasible_row(
-                                            &mut rows,
-                                            view.feasibility(),
-                                            target.row_index,
-                                        );
-                                        kv_rows(ui, &rows, left_w, |_| false);
-                                    }
                                     // Chart-specific info (rank, cluster number, etc.).
                                     if !target.context.is_empty() {
                                         detail_section_label(ui, "Chart Info", &mut first_section);
@@ -201,6 +185,14 @@ impl TrialDetailModal {
                                         let rows = value_rows(view, param_names, target.row_index);
                                         kv_rows(ui, &rows, left_w, |i| {
                                             view.numeric_column(&param_names[i]).is_some()
+                                        });
+                                    }
+
+                                    if view.feasibility().has_constraints() {
+                                        detail_section_label(ui, "Constraints", &mut first_section);
+                                        let rows = constraint_rows(view, target.row_index);
+                                        kv_rows(ui, &rows, left_w, |i| {
+                                            rows[i].1.parse::<f64>().is_ok()
                                         });
                                     }
 
@@ -320,6 +312,28 @@ fn value_rows(view: &StudyView, names: &[String], row_index: usize) -> Vec<(Stri
         .zip(cols.iter())
         .map(|(name, col)| axis_row(name, *col, row_index))
         .collect()
+}
+
+fn constraint_rows(view: &StudyView, row: usize) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    push_feasible_row(&mut rows, view.feasibility(), row);
+    if let Some(input) = view.input() {
+        let data = input.data();
+        let trial = view
+            .trial_keys()
+            .and_then(|keys| keys.get(row))
+            .and_then(|&key| data.trial(key));
+        rows.extend(data.constraint_schema().ids.iter().map(|id| {
+            let value = trial.and_then(|trial| trial.constraints.value(id));
+            (
+                id.clone(),
+                value.map_or_else(|| "—".to_string(), |v| v.to_string()),
+            )
+        }));
+    } else {
+        rows.extend(value_rows(view, view.df.constraint_col_names(), row));
+    }
+    rows
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -485,7 +499,6 @@ pub fn push_feasible_row(rows: &mut Vec<(String, String)>, feas: Feasibility, ro
     }
 }
 
-/// Renders artifacts side by side as a thumbnail (image) + filename.
 fn render_artifacts(ui: &mut egui::Ui, entries: &[ArtifactEntry]) -> Option<std::path::PathBuf> {
     let mut preview = None;
     ui.horizontal_wrapped(|ui| {
@@ -498,16 +511,19 @@ fn render_artifacts(ui: &mut egui::Ui, entries: &[ArtifactEntry]) -> Option<std:
                         // image. Reject it with `to_str()` and fall back the same way as
                         // for non-image files.
                         (ArtifactFileType::Image, Some(uri)) => {
-                            if ui
+                            let image = ui
                                 .add(
                                     egui::Image::from_uri(uri)
                                         .fit_to_exact_size(egui::vec2(THUMB_SIZE, THUMB_SIZE))
                                         .sense(egui::Sense::click()),
                                 )
                                 .on_hover_cursor(egui::CursorIcon::ZoomIn)
-                                .on_hover_text("Click to enlarge")
-                                .clicked()
-                            {
+                                .on_hover_text("Click to enlarge");
+                            let enlarge = ui.add_sized(
+                                [THUMB_SIZE, ui.spacing().interact_size.y],
+                                egui::Button::new("Enlarge"),
+                            );
+                            if image.clicked() || enlarge.clicked() {
                                 preview = Some(entry.path.clone());
                             }
                         }
@@ -662,7 +678,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clicking_an_image_fills_the_dialog_and_returns_to_the_same_trial() {
+    fn trial_details_show_recorded_constraints_above_user_attributes() {
+        let journal = br#"
+            {"op_code":0,"study_name":"constraints","directions":[1]}
+            {"op_code":4,"study_id":0,"distributions":{},"state":3,"system_attrs":{"constraints:stress":10}}
+            {"op_code":4,"study_id":0,"distributions":{},"state":1,"values":[9],"system_attrs":{"constraints":[99],"constraints:0":2,"constraints:width":-0.000001}}
+        "#;
+        let key = crate::test_support::key(0);
+        let batch = tdashboard_io::journal::parser::study::read_full(journal, key).unwrap();
+        let input = crate::test_support::acquire(key, batch);
+        let view = StudyView::from_projection(
+            std::sync::Arc::new(tdashboard_analysis::projection::project(&input)),
+            input,
+            None,
+        );
+        let mut modal = TrialDetailModal::new();
+        modal.open(TrialDetailTarget {
+            trial_id: 1,
+            row_index: 0,
+            context: vec![],
+        });
+        let ctx = egui::Context::default();
+        let mut frame = || {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1400.0, 900.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| modal.show(ui, &view, &[], &[], &HashMap::new()),
+            )
+        };
+        frame();
+        let output = frame();
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        let start = labels.iter().position(|&s| s == "Constraints").unwrap();
+        let end = labels.iter().position(|&s| s == "User Attributes").unwrap();
+        assert_eq!(
+            &labels[start + 1..end],
+            &[
+                "Feasibility",
+                "Infeasible",
+                "0",
+                "2",
+                "stress",
+                "—",
+                "width",
+                "-0.000001"
+            ]
+        );
+    }
+
+    #[test]
+    fn clicking_an_image_or_enlarge_fills_the_dialog_and_returns_to_the_same_trial() {
         use egui::{pos2, Event, PointerButton, Pos2, RawInput, Rect};
         let ctx = egui::Context::default();
         egui_extras::install_image_loaders(&ctx);
@@ -706,10 +783,17 @@ mod tests {
                 },
                 |ui| modal.show(ui, &view, &[], &[], &entries),
             );
-            output.shapes.iter().find_map(|s| match &s.shape {
+            let image = output.shapes.iter().find_map(|s| match &s.shape {
                 egui::Shape::Rect(rect) if rect.brush.is_some() => Some(rect.rect),
                 _ => None,
-            })
+            });
+            let enlarge = output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Enlarge" => {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()).center())
+                }
+                _ => None,
+            });
+            (image, enlarge)
         };
         let click = |pos| {
             vec![
@@ -730,9 +814,9 @@ mod tests {
         };
         frame(vec![]);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let thumbnail = loop {
-            if let Some(rect) = frame(vec![]) {
-                break rect;
+        let (thumbnail, button) = loop {
+            if let (Some(rect), button) = frame(vec![]) {
+                break (rect, button.expect("Enlarge is visible without hovering"));
             }
             assert!(
                 std::time::Instant::now() < deadline,
@@ -741,12 +825,17 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         };
         assert!(thumbnail.width() <= THUMB_SIZE);
-        frame(click(thumbnail.center()));
-        let expanded = frame(vec![]).unwrap();
-        assert!(expanded.height() > 700.0);
-        assert!((expanded.aspect_ratio() - 4.0 / 3.0).abs() < 0.01);
-        frame(click(expanded.center()));
-        assert_eq!(frame(vec![]).unwrap().size(), thumbnail.size());
+        assert!(button.y > thumbnail.bottom());
+        for target in [button, thumbnail.center()] {
+            frame(click(target));
+            let (expanded, button) = frame(vec![]);
+            let expanded = expanded.unwrap();
+            assert!(button.is_none());
+            assert!(expanded.height() > 700.0);
+            assert!((expanded.aspect_ratio() - 4.0 / 3.0).abs() < 0.01);
+            frame(click(expanded.center()));
+            assert_eq!(frame(vec![]).0.unwrap().size(), thumbnail.size());
+        }
         assert_eq!(modal.open.unwrap().trial_id, 7);
     }
 

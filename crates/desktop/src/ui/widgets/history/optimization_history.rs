@@ -443,7 +443,6 @@ impl OptimizationHistoryChart {
             if let (Some(name), Some(v)) = (obj_names.get(self.obj_idx), values.get(row)) {
                 context.push((name.clone(), format!("{v:.6}")));
             }
-            push_feasible_row(&mut context, feas, row);
             self.detail_modal.open(TrialDetailTarget {
                 trial_id,
                 row_index: row,

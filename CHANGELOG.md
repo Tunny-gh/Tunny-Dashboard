@@ -16,8 +16,11 @@ and `Security` as needed — omit headings that have nothing under them.
 - **Log X** and **Log Y** independently switch the axes of 2D plots with
   trial selection to logarithmic scales. Each axis requires positive values
   and returns to linear if a reload introduces zero or a negative value.
-- Click an image in **Trial Details** to fill the dialog while preserving
-  its aspect ratio. Click the image again or use **Back to details** to return.
+- **Trial Details** lists feasibility and the recorded value of each constraint
+  above **User Attributes**. A dash marks a missing value.
+- In **Trial Details**, click **Enlarge** below an image or click the image
+  itself to fit it to the dialog. Click the enlarged image or choose
+  **Back to details** to return.
 - **Constraint History** shows individual constraints and total violation by
   Study trial number. **Normalize** calculates scales automatically, with
   optional manual overrides saved per Study.
