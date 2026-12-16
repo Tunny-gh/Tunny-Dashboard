@@ -1,18 +1,16 @@
 //! Shared navigation settings for 2D charts.
 //!
-//! Unifies the interaction scheme across all 2D charts (egui_plot-based):
-//! - Left drag: box zoom (zoom in by selecting a range)
-//! - Right drag: pan
-//! - Left double-click: reset to the default view (auto range)
-//! - Scroll wheel: zoom centered on the cursor position
-//!   (egui_plot's default "wheel = pan" is disabled and reassigned to zoom via [`apply_wheel_zoom`])
+//! Trial plots reserve primary gestures for selection and middle gestures for zoom.
+//! All plots use right-drag pan and cursor-centered wheel zoom.
+
+use super::log_scale::LogAxes;
 
 /// Extension trait that applies the unified navigation settings to `egui_plot::Plot`.
 ///
-/// When adding a new 2D chart, always chain `.unified_nav()` into the `Plot::new(..)` builder,
-/// and call [`apply_wheel_zoom`] at the top of the `show` closure.
-pub trait UnifiedNav {
+/// Pair `trial_nav` with [`apply_trial_navigation`] and `unified_nav` with [`apply_wheel_zoom`].
+pub(crate) trait UnifiedNav {
     fn unified_nav(self) -> Self;
+    fn trial_nav(self, ui: &egui::Ui, axes: LogAxes) -> Self;
 }
 
 impl UnifiedNav for egui_plot::Plot<'_> {
@@ -21,6 +19,30 @@ impl UnifiedNav for egui_plot::Plot<'_> {
             .pan_pointer_button(egui::PointerButton::Secondary)
             .allow_double_click_reset(true)
             .allow_scroll(false)
+    }
+
+    fn trial_nav(self, ui: &egui::Ui, axes: LogAxes) -> Self {
+        axes.plot(ui, self.unified_nav())
+            .boxed_zoom_pointer_button(egui::PointerButton::Middle)
+            .allow_double_click_reset(false)
+    }
+}
+
+pub(crate) fn apply_trial_navigation(plot_ui: &mut egui_plot::PlotUi<'_>, axes: LogAxes) {
+    let key = plot_ui.response().id.with("log_axes");
+    let changed = plot_ui.ctx().data_mut(|data| {
+        let previous = data.get_temp::<LogAxes>(key);
+        data.insert_temp(key, axes);
+        previous.is_some_and(|old| old != axes)
+    });
+    if changed
+        || plot_ui
+            .response()
+            .double_clicked_by(egui::PointerButton::Middle)
+    {
+        plot_ui.set_auto_bounds(true);
+    } else {
+        apply_wheel_zoom(plot_ui);
     }
 }
 

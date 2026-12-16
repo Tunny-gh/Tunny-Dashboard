@@ -1,3 +1,4 @@
+use crate::state::filter::TrialSelectionChange;
 use egui::{PointerButton, Pos2, Rect, Stroke};
 use egui_plot::{PlotPoint, PlotResponse};
 
@@ -14,6 +15,8 @@ impl RegionTool {
             .on_hover_text("Left-drag to select trials in a rectangle");
         ui.selectable_value(self, Self::Lasso, "Lasso")
             .on_hover_text("Left-drag to draw an outline around trials");
+        ui.weak("Double-click to clear this filter");
+        ui.weak("Middle-drag to zoom, middle double-click to reset");
     }
 }
 
@@ -39,7 +42,7 @@ impl DragRegion {
 #[derive(Default)]
 pub(crate) struct RegionSelection {
     pub(crate) tool: RegionTool,
-    pub(crate) selected: Option<Vec<u32>>,
+    pub(crate) change: Option<TrialSelectionChange>,
 }
 
 impl RegionSelection {
@@ -61,6 +64,10 @@ impl RegionSelection {
         mut visible: impl FnMut(u32, usize, &egui_plot::PlotMemory) -> bool,
     ) {
         let response = &plot.response;
+        if response.double_clicked() {
+            self.change = Some(TrialSelectionChange::Clear);
+            return;
+        }
         let draft_id = response.id.with("trial_region");
         let frame = *plot.transform.frame();
         let clip = frame.intersect(ui.clip_rect());
@@ -130,7 +137,7 @@ impl RegionSelection {
                     egui_plot::PlotMemory::load(ui.ctx(), id)
                 })
                 .filter(|memory| !memory.hidden_items.is_empty());
-            self.selected = Some(
+            self.change = Some(TrialSelectionChange::Select(
                 points
                     .into_iter()
                     .filter_map(|(id, row, [x, y])| {
@@ -143,7 +150,7 @@ impl RegionSelection {
                         .then_some(id)
                     })
                     .collect(),
-            );
+            ));
         } else {
             let painter = ui.painter().with_clip_rect(clip);
             let accent = crate::theme::ACCENT_BLUE();
@@ -205,6 +212,87 @@ mod tests {
     use egui::{pos2, Event, Modifiers, RawInput};
 
     #[test]
+    fn zoom_filter_and_detail_gestures_are_independent() {
+        use crate::ui::widgets::common::log_scale::LogAxes;
+        use crate::ui::widgets::common::plot_nav::apply_trial_navigation;
+        use crate::ui::widgets::trial_detail_modal::resolve_trial_click;
+        use PointerButton::{Middle, Primary};
+
+        let ctx = egui::Context::default();
+        let frame = |time, events| {
+            let mut result = None;
+            let _ = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_max(Pos2::ZERO, pos2(500.0, 400.0))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let axes = LogAxes { x: true, y: false };
+                    let raw = [(7, 0, [100.0, 5.0])];
+                    let points = axes.candidates(&raw);
+                    let response = egui_plot::Plot::new("gestures")
+                        .trial_nav(ui, axes)
+                        .include_x(0.0)
+                        .include_x(4.0)
+                        .include_y(0.0)
+                        .include_y(10.0)
+                        .show(ui, |plot| {
+                            apply_trial_navigation(plot, axes);
+                            plot.points(egui_plot::Points::new("Trial", vec![[2.0, 5.0]]));
+                            resolve_trial_click(plot, &points)
+                        });
+                    let mut region = RegionSelection::default();
+                    region.interact(ui, &response, points.iter().copied());
+                    result = Some((region.change, response.inner, response.transform));
+                },
+            );
+            result.unwrap()
+        };
+        let button = |button, pos, pressed| Event::PointerButton {
+            button,
+            pos,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let click = |b, pos| {
+            vec![
+                Event::PointerMoved(pos),
+                button(b, pos, true),
+                button(b, pos, false),
+            ]
+        };
+        frame(0.0, vec![]);
+        let (_, _, initial) = frame(0.1, vec![]);
+        let start = initial.position_from_point(&PlotPoint::new(1.0, 2.0));
+        let end = initial.position_from_point(&PlotPoint::new(3.0, 8.0));
+        frame(0.2, vec![button(Middle, start, true)]);
+        frame(
+            0.3,
+            vec![Event::PointerMoved(start + egui::vec2(8.0, -8.0))],
+        );
+        frame(0.4, vec![Event::PointerMoved(end)]);
+        let (change, hit, zoomed) = frame(0.5, vec![button(Middle, end, false)]);
+        assert_eq!((change, hit), (None, None));
+        assert!(zoomed.bounds().width() < initial.bounds().width() / 2.0);
+        assert!(zoomed.bounds().height() < initial.bounds().height() * 0.6);
+        let point = zoomed.position_from_point(&PlotPoint::new(2.0, 5.0));
+        assert_eq!(frame(1.0, click(Primary, point)).1, None);
+        let (change, hit, current) = frame(1.1, click(Primary, point));
+        assert_eq!(change, Some(TrialSelectionChange::Clear));
+        assert_eq!(hit, None);
+        assert_eq!(current.bounds(), zoomed.bounds());
+        assert_eq!(frame(1.6, vec![]).1, None);
+        frame(2.0, click(Primary, point));
+        assert_eq!(frame(2.4, vec![]).1, Some((7, 0)));
+        frame(3.0, click(Middle, point));
+        let (change, hit, reset) = frame(3.1, click(Middle, point));
+        assert_eq!((change, hit), (None, None));
+        assert_eq!(reset.bounds(), initial.bounds());
+    }
+
+    #[test]
     fn primary_drags_select_trials_in_the_plot_and_respect_hidden_series() {
         let points = [(7, 0, [2.0, 2.0]), (11, 1, [5.0, 6.0]), (19, 2, [8.0, 8.0])];
         let ctx = egui::Context::default();
@@ -212,10 +300,7 @@ mod tests {
         let mut plot_id = None;
         let mut transform = None;
         let mut frame = |tool, events| {
-            let mut region = RegionSelection {
-                tool,
-                selected: None,
-            };
+            let mut region = RegionSelection { tool, change: None };
             let _ = ctx.run_ui(
                 RawInput {
                     screen_rect: Some(Rect::from_min_max(Pos2::ZERO, pos2(400.0, 400.0))),
@@ -225,8 +310,7 @@ mod tests {
                 |ui| {
                     plot_id = Some(ui.make_persistent_id(egui::Id::new(label)));
                     let response = egui_plot::Plot::new(label)
-                        .unified_nav()
-                        .allow_boxed_zoom(false)
+                        .trial_nav(ui, Default::default())
                         .include_x(0.0)
                         .include_x(10.0)
                         .include_y(0.0)
@@ -244,7 +328,7 @@ mod tests {
                     transform = Some(response.transform);
                 },
             );
-            (region.selected, transform.unwrap(), plot_id.unwrap())
+            (region.change, transform.unwrap(), plot_id.unwrap())
         };
         let button = |pos, pressed| Event::PointerButton {
             pos,
@@ -262,7 +346,7 @@ mod tests {
         frame(rectangle, vec![Event::PointerMoved(end)]);
         assert_eq!(
             frame(rectangle, vec![button(end, false)]).0,
-            Some(vec![7, 11])
+            Some(TrialSelectionChange::Select(vec![7, 11]))
         );
 
         let mut memory = egui_plot::PlotMemory::load(&ctx, plot_id).unwrap();
@@ -270,7 +354,10 @@ mod tests {
         memory.store(&ctx, plot_id);
         frame(rectangle, vec![button(start, true)]);
         frame(rectangle, vec![Event::PointerMoved(end)]);
-        assert_eq!(frame(rectangle, vec![button(end, false)]).0, Some(vec![7]));
+        assert_eq!(
+            frame(rectangle, vec![button(end, false)]).0,
+            Some(TrialSelectionChange::Select(vec![7]))
+        );
 
         let mut memory = egui_plot::PlotMemory::load(&ctx, plot_id).unwrap();
         memory.hidden_items.clear();
@@ -282,7 +369,7 @@ mod tests {
         frame(RegionTool::Lasso, vec![Event::PointerMoved(b)]);
         assert_eq!(
             frame(RegionTool::Lasso, vec![button(start, false)]).0,
-            Some(vec![7])
+            Some(TrialSelectionChange::Select(vec![7]))
         );
     }
 }

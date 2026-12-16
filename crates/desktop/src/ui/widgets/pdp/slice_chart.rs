@@ -1,3 +1,4 @@
+use crate::ui::widgets::common::log_scale::LogAxes;
 use crate::ui::widgets::region_selection::RegionSelection;
 use std::collections::HashMap;
 
@@ -5,7 +6,7 @@ use crate::io::artifacts::ArtifactEntry;
 use crate::state::types::{Direction, StudyContext, StudyView};
 use crate::theme::chart_colors::{COLOR_NON_PARETO, COLOR_PARETO};
 use crate::ui::widgets::common::plot_legend::AutoLegend;
-use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
 use crate::ui::widgets::common::range_math::value_range;
 use crate::ui::widgets::trial_detail_modal::{
     axis_row, resolve_click_hover, show_hover_tooltip, TrialDetailModal, TrialDetailTarget,
@@ -19,10 +20,9 @@ use crate::ui::widgets::trial_detail_modal::{
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct SliceChart {
+    pub(crate) log_axes: LogAxes,
     pub selected_param_idx: usize,
     pub selected_obj_idx: usize,
-    /// Y axis (objective function) log-scale toggle
-    pub log_scale: bool,
     /// Trial detail modal opened by clicking a point.
     #[serde(skip)]
     pub detail_modal: TrialDetailModal,
@@ -85,12 +85,6 @@ impl SliceChart {
                         ui.selectable_value(&mut self.selected_obj_idx, i, name);
                     }
                 });
-
-            // Y axis log-scale toggle (same behavior as the optimization history chart)
-            ui.separator();
-            if ui.selectable_label(self.log_scale, "Log Scale").clicked() {
-                self.log_scale = !self.log_scale;
-            }
         });
 
         let param_name = &param_names[self.selected_param_idx];
@@ -108,34 +102,26 @@ impl SliceChart {
             ("Pareto", "Non-Pareto")
         };
 
-        // In log-scale mode, draw with the Y value converted via log10. Only positive
-        // values are converted; values <= 0 are passed through unchanged (since log10 is
-        // undefined for them).
-        let log_scale = self.log_scale;
-        let apply_log = |[x, y]: [f64; 2]| -> [f64; 2] {
-            [x, if log_scale && y > 0.0 { y.log10() } else { y }]
-        };
-
-        // Candidates for point-click hit testing (trial_id, row index, plot coordinates).
-        // The plot coordinates use the log-converted Y to match the drawing.
-        let hit_candidates =
-            compute_hit_candidates(view, param_name, obj_names, obj_idx, log_scale);
+        let mut hit_candidates = compute_hit_candidates(view, param_name, obj_names, obj_idx);
+        let axes = self
+            .log_axes
+            .controls(ui, hit_candidates.iter().map(|p| p.2));
+        for (_, _, point) in &mut hit_candidates {
+            *point = axes.point(*point);
+        }
+        let apply_log = |point| axes.point(point);
 
         let plot_name = "slice_chart_plot";
-        let mut plot = egui_plot::Plot::new(plot_name)
-            .unified_nav()
-            .allow_boxed_zoom(false)
+        let plot = egui_plot::Plot::new(plot_name)
+            .trial_nav(ui, axes)
             .x_axis_label(param_name)
             .y_axis_label(&obj_names[obj_idx]);
-        if log_scale {
-            plot = crate::ui::widgets::common::log_scale::apply_log_y_axis(plot, ui);
-        }
 
         let mut clicked_detail: Option<(u32, usize)> = None;
         // The point currently under the mouse hover (trial_id, row index). Used for tooltip display.
         let mut hovered_detail: Option<(u32, usize)> = None;
         let response = plot.show_with_auto_legend(ui, |plot_ui| {
-            apply_wheel_zoom(plot_ui);
+            apply_trial_navigation(plot_ui, axes);
             // Detects the target of a point click/hover.
             (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, &hit_candidates);
             if !dimmed.is_empty() {
@@ -225,14 +211,12 @@ impl SliceChart {
 }
 
 /// Returns candidates for point-click hit testing (trial_id, row index, plot coordinates [x, y]).
-/// When `log_scale` is enabled, Y is log10-converted to match the drawing position.
 /// Points with NaN/Inf are skipped.
 fn compute_hit_candidates(
     view: &StudyView,
     param_name: &str,
     obj_names: &[String],
     obj_idx: usize,
-    log_scale: bool,
 ) -> Vec<(u32, usize, [f64; 2])> {
     let param_col = view.numeric_column(param_name);
     let obj_col = obj_names
@@ -249,8 +233,7 @@ fn compute_hit_candidates(
                 return None;
             }
             let trial_id = view.trial_ids.get(i).copied().unwrap_or(i as u32);
-            let y_plot = if log_scale && y > 0.0 { y.log10() } else { y };
-            Some((trial_id, i, [x, y_plot]))
+            Some((trial_id, i, [x, y]))
         })
         .collect()
 }

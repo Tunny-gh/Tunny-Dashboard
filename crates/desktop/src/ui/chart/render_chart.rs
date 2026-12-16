@@ -1,6 +1,6 @@
 use crate::state::app_state::{AppState, Direction};
 use crate::state::{
-    filter::{FilterMarks, TrialSelection, TrialSelectionChange},
+    filter::{FilterMarks, TrialSelection},
     layout_state::ChartId,
     types::StudyContext,
 };
@@ -52,12 +52,8 @@ pub(crate) fn render_chart(
         member,
         &mut region,
     );
-    if let Some(ids) = region.selected {
-        if selection.update(
-            member,
-            TrialSelectionChange::Select(ids),
-            FilterMarks::Region,
-        ) {
+    if let Some(change) = region.change {
+        if selection.update(member, change, FilterMarks::Region) {
             ui.ctx().request_repaint();
         }
     }

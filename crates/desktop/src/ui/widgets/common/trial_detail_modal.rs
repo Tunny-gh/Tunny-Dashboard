@@ -45,6 +45,7 @@ pub struct TrialDetailModal {
     open: Option<TrialDetailTarget>,
     /// Show indexed rows for array user attributes in the current trial.
     expand_user_attr_lists: bool,
+    preview: Option<std::path::PathBuf>,
 }
 
 impl TrialDetailModal {
@@ -54,6 +55,7 @@ impl TrialDetailModal {
 
     /// Sets the target trial and opens the modal.
     pub fn open(&mut self, target: TrialDetailTarget) {
+        self.preview = None;
         self.open = Some(target);
     }
 
@@ -88,6 +90,16 @@ impl TrialDetailModal {
         let radar_w = (max_w * 0.3).clamp(300.0, 500.0);
 
         let mut close = false;
+        let entries = artifact_map
+            .get(&target.trial_id)
+            .map_or(&[][..], Vec::as_slice);
+        let preview = entries.iter().find(|entry| {
+            self.preview.as_ref() == Some(&entry.path)
+                && entry.file_type() == ArtifactFileType::Image
+        });
+        if preview.is_none() {
+            self.preview = None;
+        }
         // The heading sits on the same row as the Close button, so we skip the scaffold's
         // automatic heading and draw it ourselves in the body.
         // Keep the modal large regardless of image aspect ratio (min=max=max_w).
@@ -106,6 +118,9 @@ impl TrialDetailModal {
                         .get_trial_number(target.row_index)
                         .unwrap_or(target.row_index as u32);
                     ui.heading(format!("Trial {trial_number}"));
+                    if preview.is_some() && ui.button("Back to details").clicked() {
+                        self.preview = None;
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("× Close").clicked() {
                             close = true;
@@ -114,6 +129,29 @@ impl TrialDetailModal {
                 });
                 ui.separator();
 
+                if let Some(entry) = preview {
+                    if let Some(uri) = file_image_uri(&entry.path) {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(max_w, body_max_h),
+                            egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                            |ui| {
+                                if ui
+                                    .add(
+                                        egui::Image::from_uri(uri)
+                                            .fit_to_exact_size(ui.available_size())
+                                            .sense(egui::Sense::click()),
+                                    )
+                                    .on_hover_cursor(egui::CursorIcon::ZoomOut)
+                                    .on_hover_text(&entry.filename)
+                                    .clicked()
+                                {
+                                    self.preview = None;
+                                }
+                            },
+                        );
+                        return;
+                    }
+                }
                 egui::ScrollArea::vertical()
                     .max_height(body_max_h)
                     .auto_shrink([false, true])
@@ -240,24 +278,21 @@ impl TrialDetailModal {
                             // Right: artifacts (thumbnail + filename).
                             ui.vertical(|ui| {
                                 section_label(ui, "Artifacts");
-                                match artifact_map.get(&target.trial_id) {
-                                    Some(entries) if !entries.is_empty() => {
-                                        render_artifacts(ui, entries)
-                                    }
-                                    _ => {
-                                        ui.label(
-                                            egui::RichText::new("No artifacts for this trial.")
-                                                .weak(),
-                                        );
-                                    }
+                                if entries.is_empty() {
+                                    ui.label(
+                                        egui::RichText::new("No artifacts for this trial.").weak(),
+                                    );
+                                } else {
+                                    self.preview = render_artifacts(ui, entries);
                                 }
                             });
                         });
                     });
             });
 
-        if close || outcome.should_close {
+        if close || (outcome.should_close && self.preview.take().is_none()) {
             self.open = None;
+            self.preview = None;
         }
     }
 }
@@ -451,7 +486,8 @@ pub fn push_feasible_row(rows: &mut Vec<(String, String)>, feas: Feasibility, ro
 }
 
 /// Renders artifacts side by side as a thumbnail (image) + filename.
-fn render_artifacts(ui: &mut egui::Ui, entries: &[ArtifactEntry]) {
+fn render_artifacts(ui: &mut egui::Ui, entries: &[ArtifactEntry]) -> Option<std::path::PathBuf> {
+    let mut preview = None;
     ui.horizontal_wrapped(|ui| {
         for entry in entries {
             ui.allocate_ui(egui::vec2(THUMB_SIZE, THUMB_SIZE + 24.0), |ui| {
@@ -462,10 +498,18 @@ fn render_artifacts(ui: &mut egui::Ui, entries: &[ArtifactEntry]) {
                         // image. Reject it with `to_str()` and fall back the same way as
                         // for non-image files.
                         (ArtifactFileType::Image, Some(uri)) => {
-                            ui.add(
-                                egui::Image::from_uri(uri)
-                                    .fit_to_exact_size(egui::vec2(THUMB_SIZE, THUMB_SIZE)),
-                            );
+                            if ui
+                                .add(
+                                    egui::Image::from_uri(uri)
+                                        .fit_to_exact_size(egui::vec2(THUMB_SIZE, THUMB_SIZE))
+                                        .sense(egui::Sense::click()),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::ZoomIn)
+                                .on_hover_text("Click to enlarge")
+                                .clicked()
+                            {
+                                preview = Some(entry.path.clone());
+                            }
                         }
                         (other, _) => {
                             let icon = if matches!(other, ArtifactFileType::Csv) {
@@ -490,6 +534,7 @@ fn render_artifacts(ui: &mut egui::Ui, entries: &[ArtifactEntry]) {
             });
         }
     });
+    preview
 }
 
 /// Returns the index of the candidate point closest to the click coordinate (screen
@@ -564,25 +609,48 @@ pub fn hit_test_nearest(
     nearest_within(&screen_points, click, threshold).map(|i| (candidates[i].0, candidates[i].1))
 }
 
-/// Consolidates click/hover resolution inside a 2D `egui_plot`. Call it from within the
-/// `plot.show` closure, passing `plot_ui`. Returns `(click, hover)`, each being the closest
-/// candidate point within [`HIT_THRESHOLD`] px as `(trial_id, row_index)` (or `None` if
-/// there is no match).
-///
-/// - Clicks are resolved from `interact_pointer_pos` only on the frame the left button is
-///   pressed.
-/// - Hover is resolved on any frame where `hover_pos` is available.
+// Opening the modal immediately would intercept the second click used to clear a filter.
+pub(crate) fn resolve_trial_click(
+    plot_ui: &egui_plot::PlotUi,
+    candidates: &[(u32, usize, [f64; 2])],
+) -> Option<TrialHit> {
+    let resp = plot_ui.response();
+    let ctx = plot_ui.ctx();
+    let key = resp.id.with("pending_trial");
+    let pending = ctx.data_mut(|data| data.remove_temp::<(f64, TrialHit)>(key));
+    if resp.double_clicked() || resp.dragged() {
+        return None;
+    }
+    let now = ctx.input(|i| i.time);
+    let (deadline, hit) = if resp.clicked_by(egui::PointerButton::Primary) {
+        let hit = hit_test_nearest(
+            plot_ui,
+            candidates,
+            resp.interact_pointer_pos()?,
+            HIT_THRESHOLD,
+        )?;
+        let delay = ctx.options(|options| options.input_options.max_double_click_delay);
+        (now + delay, hit)
+    } else {
+        pending?
+    };
+    if now >= deadline {
+        return candidates
+            .iter()
+            .any(|&(id, row, _)| (id, row) == hit)
+            .then_some(hit);
+    }
+    ctx.data_mut(|data| data.insert_temp(key, (deadline, hit)));
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(deadline - now));
+    None
+}
+
 pub fn resolve_click_hover(
     plot_ui: &egui_plot::PlotUi,
     candidates: &[(u32, usize, [f64; 2])],
 ) -> (Option<TrialHit>, Option<TrialHit>) {
     let resp = plot_ui.response();
-    let clicked = if resp.clicked_by(egui::PointerButton::Primary) {
-        resp.interact_pointer_pos()
-            .and_then(|pos| hit_test_nearest(plot_ui, candidates, pos, HIT_THRESHOLD))
-    } else {
-        None
-    };
+    let clicked = resolve_trial_click(plot_ui, candidates);
     let hovered = resp
         .hover_pos()
         .and_then(|pos| hit_test_nearest(plot_ui, candidates, pos, HIT_THRESHOLD));
@@ -592,6 +660,95 @@ pub fn resolve_click_hover(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clicking_an_image_fills_the_dialog_and_returns_to_the_same_trial() {
+        use egui::{pos2, Event, PointerButton, Pos2, RawInput, Rect};
+        let ctx = egui::Context::default();
+        egui_extras::install_image_loaders(&ctx);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("example.png");
+        image::RgbaImage::new(4, 3).save(&path).unwrap();
+        let entries = HashMap::from([(
+            7,
+            vec![ArtifactEntry {
+                filename: "example.png".into(),
+                mimetype: "image/png".into(),
+                path,
+            }],
+        )]);
+        let view = StudyView::new(
+            std::sync::Arc::new(tdashboard_analysis::dataframe::DataFrame::from_trials(
+                &[tdashboard_analysis::dataframe::TrialRow {
+                    trial_id: 7,
+                    ..Default::default()
+                }],
+                &[],
+                &[],
+                &[],
+                &[],
+                0,
+            )),
+            vec![],
+        );
+        let mut modal = TrialDetailModal::new();
+        modal.open(TrialDetailTarget {
+            trial_id: 7,
+            row_index: 0,
+            context: vec![],
+        });
+        let mut frame = |events| {
+            let output = ctx.run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_max(Pos2::ZERO, pos2(1400.0, 900.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| modal.show(ui, &view, &[], &[], &entries),
+            );
+            output.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Rect(rect) if rect.brush.is_some() => Some(rect.rect),
+                _ => None,
+            })
+        };
+        let click = |pos| {
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ]
+        };
+        frame(vec![]);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let thumbnail = loop {
+            if let Some(rect) = frame(vec![]) {
+                break rect;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "thumbnail did not load"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        assert!(thumbnail.width() <= THUMB_SIZE);
+        frame(click(thumbnail.center()));
+        let expanded = frame(vec![]).unwrap();
+        assert!(expanded.height() > 700.0);
+        assert!((expanded.aspect_ratio() - 4.0 / 3.0).abs() < 0.01);
+        frame(click(expanded.center()));
+        assert_eq!(frame(vec![]).unwrap().size(), thumbnail.size());
+        assert_eq!(modal.open.unwrap().trial_id, 7);
+    }
 
     fn row_pairs(rows: Vec<UserAttributeRow>) -> Vec<(String, String)> {
         rows.into_iter().map(|row| (row.key, row.value)).collect()

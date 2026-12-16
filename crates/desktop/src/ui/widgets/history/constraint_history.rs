@@ -5,11 +5,14 @@ use tdashboard_study::{InputStamp, StudyInput};
 use super::state_colors::empty_state;
 use crate::state::filter::{includes_trial, TrialSelection};
 use crate::theme::chart_colors::{COLOR_NON_PARETO, COLOR_NON_PARETO_DIM};
-use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::log_scale::LogAxes;
+use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
 use crate::ui::widgets::region_selection::RegionSelection;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ConstraintHistory {
+    pub(crate) log_axes: LogAxes,
     #[serde(skip)]
     individual: bool,
     #[serde(skip)]
@@ -149,6 +152,8 @@ impl ConstraintHistory {
         let name = constraint.unwrap_or("Total Violation");
         let scale_label = if self.normalized { "Normalized" } else { "Raw" };
         let filter = selection.filter();
+        let raw = |point: &HistoryPoint| [f64::from(point.number), point.value];
+        let axes = self.log_axes.controls(ui, points.iter().map(raw));
         let mut selected = Vec::new();
         let mut dimmed = Vec::new();
         for point in points {
@@ -157,65 +162,66 @@ impl ConstraintHistory {
             } else {
                 &mut dimmed
             };
-            target.push([f64::from(point.number), point.value]);
+            target.push(axes.point(raw(point)));
         }
         let boundary_color = ui.visuals().weak_text_color();
-        let response = Plot::new((
+        let mut plot = Plot::new((
             "constraint_history",
             stamp.study,
             constraint,
             self.normalized,
         ))
-        .unified_nav()
-        .allow_boxed_zoom(false)
+        .trial_nav(ui, axes)
         .x_axis_label("Trial Number")
-        .y_axis_label(format!("{name} ({scale_label})"))
-        .include_y(0.0)
-        .label_formatter(|hover| {
-            let HoverPosition::NearDataPoint { position, .. } = hover else {
-                return None;
-            };
-            let index = points
-                .binary_search_by(|point| f64::from(point.number).total_cmp(&position.x))
-                .ok()?;
-            let point = points[index];
-            let mut text = format!(
-                "Trial #{}\n{name} ({scale_label}): {}",
-                point.number, point.value
-            );
-            if let Some(details) = &cache.scale_details {
-                text.push_str(&format!("\nRaw: {}\nScales: {details}", point.raw));
-            }
-            Some(text)
-        })
-        .show(ui, |plot| {
-            apply_wheel_zoom(plot);
-            plot.hline(
-                HLine::new("Feasibility Boundary", 0.0)
-                    .color(boundary_color)
-                    .allow_hover(false),
-            );
-            plot.points(
-                Points::new("Unselected Trials", dimmed)
-                    .radius(3.0)
-                    .color(COLOR_NON_PARETO_DIM()),
-            );
-            plot.points(
-                Points::new("Trials", selected)
-                    .radius(3.0)
-                    .color(COLOR_NON_PARETO()),
-            );
-        });
+        .y_axis_label(format!("{name} ({scale_label})"));
+        if !axes.y {
+            plot = plot.include_y(0.0);
+        }
+        let response = plot
+            .label_formatter(|hover| {
+                let HoverPosition::NearDataPoint { position, .. } = hover else {
+                    return None;
+                };
+                let index = points
+                    .binary_search_by(|point| axes.point(raw(point))[0].total_cmp(&position.x))
+                    .ok()?;
+                let point = points[index];
+                let mut text = format!(
+                    "Trial #{}\n{name} ({scale_label}): {}",
+                    point.number, point.value
+                );
+                if let Some(details) = &cache.scale_details {
+                    text.push_str(&format!("\nRaw: {}\nScales: {details}", point.raw));
+                }
+                Some(text)
+            })
+            .show(ui, |plot| {
+                apply_trial_navigation(plot, axes);
+                if !axes.y {
+                    plot.hline(
+                        HLine::new("Feasibility Boundary", 0.0)
+                            .color(boundary_color)
+                            .allow_hover(false),
+                    );
+                }
+                plot.points(
+                    Points::new("Unselected Trials", dimmed)
+                        .radius(3.0)
+                        .color(COLOR_NON_PARETO_DIM()),
+                );
+                plot.points(
+                    Points::new("Trials", selected)
+                        .radius(3.0)
+                        .color(COLOR_NON_PARETO()),
+                );
+            });
         region.interact(
             ui,
             &response,
-            points.iter().enumerate().map(|(index, point)| {
-                (
-                    point.trial_id,
-                    index,
-                    [f64::from(point.number), point.value],
-                )
-            }),
+            points
+                .iter()
+                .enumerate()
+                .map(|(index, point)| (point.trial_id, index, axes.point(raw(point)))),
         );
     }
 }

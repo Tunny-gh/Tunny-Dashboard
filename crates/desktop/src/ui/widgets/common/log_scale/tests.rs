@@ -1,5 +1,20 @@
 use super::*;
 
+#[test]
+fn reloading_a_nonpositive_value_restores_only_the_affected_axis() {
+    let ctx = egui::Context::default();
+    let mut axes = LogAxes { x: true, y: true };
+    let mut reload = |points| {
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            axes.controls(ui, points);
+        });
+        axes.point([100.0, 10.0])
+    };
+    assert_eq!(reload([[1.0, 0.01], [100.0, 10.0]]), [2.0, 1.0]);
+    assert_eq!(reload([[-1.0, 0.01], [100.0, 10.0]]), [100.0, 1.0]);
+    assert_eq!(reload([[1.0, 0.0], [100.0, 10.0]]), [100.0, 10.0]);
+}
+
 fn plan(low: f64, high: f64, points: f64, horizontal: bool) -> LogTicks {
     let bounds = (low.log10(), high.log10());
     log_ticks(

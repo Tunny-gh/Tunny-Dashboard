@@ -1,5 +1,6 @@
 //! MCDM Scatter Chart Widget
 
+use crate::ui::widgets::common::log_scale::LogAxes;
 use crate::ui::widgets::region_selection::RegionSelection;
 mod hit_test;
 mod points;
@@ -42,6 +43,7 @@ struct CacheKey {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct McdmScatterChart {
+    pub(crate) log_axes: LogAxes,
     /// MCDM configuration and execution state (method / weights / Run, etc.)
     pub controls: McdmControls,
     /// X-axis identifier
@@ -73,6 +75,7 @@ pub struct McdmScatterChart {
 impl Default for McdmScatterChart {
     fn default() -> Self {
         Self {
+            log_axes: LogAxes::default(),
             controls: McdmControls::default(),
             x_axis: "Objective0".to_string(),
             y_axis: "Objective1".to_string(),
@@ -252,8 +255,10 @@ impl McdmScatterChart {
         let candidates = self.hit_candidates.as_deref().unwrap_or(&no_candidates);
         let mut clicked_detail: Option<(u32, usize)> = None;
         if let Some(ref batches) = self.display_batches {
+            let axes = self.log_axes.controls(ui, candidates.iter().map(|p| p.2));
             clicked_detail = render_scatter_plot(
                 ui,
+                axes,
                 batches,
                 infeasible,
                 candidates,

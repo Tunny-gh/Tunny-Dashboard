@@ -291,7 +291,7 @@ mod tests {
         widgets.histogram.manual_bins = 42;
         widgets.pareto_2d.x_axis = "x".to_string();
         widgets.pareto_2d.y_axis = "y".to_string();
-        widgets.opt_history.log_scale = true;
+        widgets.opt_history.log_axes.y = true;
         widgets.opt_history.window_size = 25;
 
         let mut layout = LayoutState::default();
@@ -310,7 +310,7 @@ mod tests {
         assert_eq!(w.histogram.manual_bins, 42);
         assert_eq!(w.pareto_2d.x_axis, "x");
         assert_eq!(w.pareto_2d.y_axis, "y");
-        assert!(w.opt_history.log_scale);
+        assert!(w.opt_history.log_axes.y);
         assert_eq!(w.opt_history.window_size, 25);
     }
 

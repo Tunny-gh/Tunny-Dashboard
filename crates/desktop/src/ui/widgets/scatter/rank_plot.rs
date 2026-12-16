@@ -1,3 +1,4 @@
+use crate::ui::widgets::common::log_scale::LogAxes;
 use crate::ui::widgets::region_selection::RegionSelection;
 use std::collections::HashMap;
 
@@ -5,7 +6,7 @@ use crate::io::artifacts::ArtifactEntry;
 use crate::state::types::{Direction, StudyView};
 use crate::theme::colormap::ColorMap;
 use crate::ui::widgets::common::heatmap::draw_gradient_bar;
-use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
 use crate::ui::widgets::trial_detail_modal::{
     axis_row, fmt_opt, resolve_click_hover, show_hover_tooltip, TrialDetailModal, TrialDetailTarget,
 };
@@ -19,6 +20,7 @@ use crate::ui::widgets::trial_detail_modal::{
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct RankPlot2D {
+    pub(crate) log_axes: LogAxes,
     pub x_param_idx: usize,
     pub y_param_idx: usize,
     pub obj_idx: usize,
@@ -35,6 +37,7 @@ pub struct RankPlot2D {
 impl Default for RankPlot2D {
     fn default() -> Self {
         Self {
+            log_axes: LogAxes::default(),
             x_param_idx: 0,
             y_param_idx: 1,
             obj_idx: 0,
@@ -220,7 +223,10 @@ impl RankPlot2D {
             return;
         }
         let ranks = &cache.ranks;
-        let hit_candidates = &cache.hit_candidates;
+        let axes = self
+            .log_axes
+            .controls(ui, cache.hit_candidates.iter().map(|p| p.2));
+        let hit_candidates = axes.candidates(&cache.hit_candidates);
         let color_groups = &cache.color_groups;
 
         let mut clicked_detail: Option<(u32, usize)> = None;
@@ -234,22 +240,26 @@ impl RankPlot2D {
             let plot_w = (avail.x - BAR_W - GUTTER).max(200.0);
 
             let plot = egui_plot::Plot::new("rank_plot")
-                .unified_nav()
-                .allow_boxed_zoom(false)
+                .trial_nav(ui, axes)
                 .width(plot_w)
                 .height(available_height)
                 .x_axis_label(&x_name)
                 .y_axis_label(&y_name);
 
             let response = plot.show(ui, |plot_ui| {
-                apply_wheel_zoom(plot_ui);
-                (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, hit_candidates);
+                apply_trial_navigation(plot_ui, axes);
+                (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, &hit_candidates);
                 for (key, pts) in color_groups {
                     let color = crate::theme::color_compute::key_to_color32(*key);
                     plot_ui.points(
-                        egui_plot::Points::new("", pts.clone())
-                            .color(color)
-                            .radius(2.5),
+                        egui_plot::Points::new(
+                            "",
+                            pts.iter()
+                                .map(|&p| axes.point(p))
+                                .collect::<egui_plot::PlotPoints>(),
+                        )
+                        .color(color)
+                        .radius(2.5),
                     );
                 }
             });

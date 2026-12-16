@@ -1,3 +1,4 @@
+use crate::ui::widgets::common::log_scale::LogAxes;
 use crate::ui::widgets::region_selection::RegionSelection;
 use std::{
     collections::{HashMap, HashSet},
@@ -12,7 +13,7 @@ use crate::theme::chart_colors::{
     COLOR_INFEASIBLE, COLOR_OPT_PRUNED, COLOR_OPT_RUNNING, COLOR_OPT_TRIAL,
 };
 use crate::ui::widgets::common::plot_legend::AutoLegend;
-use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
 use crate::ui::widgets::common::plot_rendering::PlotRendering;
 use crate::ui::widgets::trial_detail_modal::{
     push_feasible_row, resolve_click_hover, show_hover_tooltip, TrialDetailModal, TrialDetailTarget,
@@ -35,7 +36,7 @@ pub struct OptHistoryComparison {
 /// Moving Average is only computed when the display toggle is enabled (no wasted
 /// computation when disabled).
 struct HistoryCache {
-    key: (usize, usize, bool, usize, bool, usize), // Includes DataFrame identity for reclassification.
+    key: (usize, usize, usize, bool, usize), // Includes DataFrame identity for reclassification.
     selection: Option<Arc<HashSet<u32>>>,
     values: Vec<f64>,
     aggregate_input: Vec<f64>,
@@ -53,11 +54,10 @@ struct HistoryCache {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct OptimizationHistoryChart {
+    pub(crate) log_axes: LogAxes,
     pub show_moving_avg: bool,
     pub window_size: usize,
     pub obj_idx: usize,
-    /// REQ-008: Y-axis log scale toggle
-    pub log_scale: bool,
     #[serde(skip)]
     pub(crate) software_resize_preview: bool,
     /// Trial detail modal opened by clicking a point (shared with the scatter plot).
@@ -71,10 +71,10 @@ pub struct OptimizationHistoryChart {
 impl Default for OptimizationHistoryChart {
     fn default() -> Self {
         Self {
+            log_axes: LogAxes::default(),
             show_moving_avg: false,
             window_size: 10,
             obj_idx: 0,
-            log_scale: false,
             software_resize_preview: false,
             detail_modal: TrialDetailModal::new(),
             history_cache: None,
@@ -141,12 +141,6 @@ impl OptimizationHistoryChart {
                         }
                     });
             }
-
-            // REQ-008-D: log scale toggle
-            ui.separator();
-            if ui.selectable_label(self.log_scale, "Log Scale").clicked() {
-                self.log_scale = !self.log_scale;
-            }
         });
 
         // The caller prepares comparison series before the objective selector runs.
@@ -164,7 +158,6 @@ impl OptimizationHistoryChart {
             .get(self.obj_idx)
             .map(|d| matches!(d, Direction::Minimize))
             .unwrap_or(true);
-        let log_scale = self.log_scale;
         let preview = self.software_resize_preview;
         let show_moving_avg = self.show_moving_avg;
         let window_size = self.window_size;
@@ -172,13 +165,12 @@ impl OptimizationHistoryChart {
 
         // The base Study's O(n) computation (values / feasible split / hit-test
         // points / cumulative best value) is not recomputed unless the row count,
-        // objective selection, log/minimize-maximize flag, or moving-average window
+        // objective selection, minimize-maximize flag, or moving-average window
         // changes (Moving Average is lazily computed only when the display toggle is
         // enabled).
         let cache_key = (
             row_count,
             self.obj_idx,
-            log_scale,
             window_size,
             is_minimize,
             std::sync::Arc::as_ptr(&view.df) as usize,
@@ -218,16 +210,13 @@ impl OptimizationHistoryChart {
 
             // Build each trial's point as (trial_id, row index, [x, y]) for click
             // detection.
-            // y is converted with log10 only under log scale, to
-            // match the drawing.
             let base_hit_points: Vec<(u32, usize, [f64; 2])> = values
                 .iter()
                 .enumerate()
                 .filter_map(|(i, &v)| {
                     let tid = *view.trial_ids.get(i)?;
-                    let y = if log_scale && v > 0.0 { v.log10() } else { v };
                     let x = view.df.get_trial_number(i).unwrap_or(i as u32) as f64;
-                    Some((tid, i, [x, y]))
+                    Some((tid, i, [x, v]))
                 })
                 .collect();
 
@@ -267,7 +256,22 @@ impl OptimizationHistoryChart {
         let feasible_vals = &cache.feasible_vals;
         let infeasible_vals = &cache.infeasible_vals;
         let unverified_vals = &cache.unverified_vals;
-        let base_hit_points = &cache.base_hit_points;
+        let axes = self.log_axes.controls(
+            ui,
+            cache
+                .base_hit_points
+                .iter()
+                .map(|p| p.2)
+                .chain(comparisons.iter().flat_map(|study| {
+                    study
+                        .trial_numbers
+                        .iter()
+                        .zip(&study.values)
+                        .map(|(&n, &value)| [f64::from(n), value])
+                })),
+        );
+        let base_hit_points = axes.candidates(&cache.base_hit_points);
+        let apply_log = |point| axes.point(point);
         let best_values = &cache.best_values;
         let moving_avg = cache.moving_avg.as_ref();
 
@@ -278,28 +282,18 @@ impl OptimizationHistoryChart {
         let mut hovered_detail: Option<(u32, usize)> = None;
 
         let plot_name = "optimization_history_plot";
-        let mut plot = egui_plot::Plot::new(plot_name)
-            .unified_nav()
-            .allow_boxed_zoom(false)
+        let plot = egui_plot::Plot::new(plot_name)
+            .trial_nav(ui, axes)
             .x_axis_label("Trial Number")
             .y_axis_label(objective_name.map_or("", String::as_str));
 
-        // Since values are drawn with a log10 transform under log scale, the Y-axis
-        // labels show the original pre-transform values (restored via 10^mark).
-        if log_scale {
-            plot = crate::ui::widgets::common::log_scale::apply_log_y_axis(plot, ui);
-        }
-
         let plot_response = plot.show_with_auto_legend(ui, |plot_ui| {
-            apply_wheel_zoom(plot_ui);
+            apply_trial_navigation(plot_ui, axes);
             // Detect click/hover targets (base Study trials only).
-            (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, base_hit_points);
+            (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, &base_hit_points);
 
             // All Trials is always drawn (display can be toggled via the legend).
             if !values.is_empty() {
-                let apply_log = |[x, v]: [f64; 2]| -> [f64; 2] {
-                    [x, if log_scale && v > 0.0 { v.log10() } else { v }]
-                };
                 if !cache.dimmed.is_empty() {
                     let pts: egui_plot::PlotPoints =
                         cache.dimmed.iter().copied().map(apply_log).collect();
@@ -353,9 +347,6 @@ impl OptimizationHistoryChart {
 
             // Best Value is always drawn (display can be toggled via the legend).
             {
-                let apply_log_y = |[x, y]: [f64; 2]| -> [f64; 2] {
-                    [x, if log_scale && y > 0.0 { y.log10() } else { y }]
-                };
                 if !best_values.is_empty() {
                     // When comparing, switch the label so the base Study can also be
                     // distinguished by name.
@@ -369,7 +360,7 @@ impl OptimizationHistoryChart {
                         base_name
                     };
                     let pts: egui_plot::PlotPoints =
-                        best_values.iter().copied().map(apply_log_y).collect();
+                        best_values.iter().copied().map(apply_log).collect();
                     plot_ui.best_value_line(
                         egui_plot::Line::new(base_label, pts)
                             .color(COLOR_OPT_PRUNED())
@@ -386,7 +377,7 @@ impl OptimizationHistoryChart {
                         &comp.trial_numbers,
                     )
                     .into_iter()
-                    .map(apply_log_y)
+                    .map(apply_log)
                     .collect();
                     plot_ui.best_value_line(
                         egui_plot::Line::new(&comp.name, pts)
@@ -397,13 +388,7 @@ impl OptimizationHistoryChart {
             }
 
             if let Some(avg) = moving_avg.filter(|a| show_moving_avg && !a.is_empty()) {
-                let pts: egui_plot::PlotPoints = avg
-                    .iter()
-                    .map(|&[x, y]| {
-                        let y2 = if log_scale && y > 0.0 { y.log10() } else { y };
-                        [x, y2]
-                    })
-                    .collect();
+                let pts: egui_plot::PlotPoints = avg.iter().copied().map(apply_log).collect();
                 plot_ui.line(
                     egui_plot::Line::new(
                         if filter.is_some() {

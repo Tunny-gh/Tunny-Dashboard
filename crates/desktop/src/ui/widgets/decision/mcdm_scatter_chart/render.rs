@@ -8,8 +8,8 @@ use crate::theme::chart_colors::{COLOR_MCDM_NONE, COLOR_UNSELECTED_POINT};
 use crate::theme::color_compute::{key_to_color32, rgba_key};
 use crate::theme::colormap::ColorMap;
 use crate::ui::widgets::common::plot_legend::AutoLegend;
-use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
-use crate::ui::widgets::trial_detail_modal::{hit_test_nearest, HIT_THRESHOLD};
+use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
+use crate::ui::widgets::trial_detail_modal::resolve_trial_click;
 use egui::Color32;
 
 use super::points::ScatterPoint;
@@ -90,6 +90,7 @@ pub(super) fn build_display_batches(points: &[ScatterPoint]) -> DisplayBatches {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_scatter_plot(
     ui: &mut egui::Ui,
+    axes: crate::ui::widgets::common::log_scale::LogAxes,
     batches: &DisplayBatches,
     infeasible: &[super::points::UnfeasiblePoint],
     hit_candidates: &[(u32, usize, [f64; 2])],
@@ -106,13 +107,14 @@ pub(super) fn render_scatter_plot(
     // Only dimming via the selection set (HashSet) is applied to the precomputed batches
     // (M-16).
 
+    let hit_candidates = axes.candidates(hit_candidates);
     let mut dim_pts: Vec<[f64; 2]> = Vec::new();
     let mut none_pts: Vec<[f64; 2]> = Vec::new();
     for &(trial_id, pt) in &batches.none_pts {
         if !includes_trial(selected_indices, trial_id) {
-            dim_pts.push(pt);
+            dim_pts.push(axes.point(pt));
         } else {
-            none_pts.push(pt);
+            none_pts.push(axes.point(pt));
         }
     }
     // Keep ascending luminance order while routing unselected points into dim_pts.
@@ -122,9 +124,9 @@ pub(super) fn render_scatter_plot(
         let mut drawn: Vec<[f64; 2]> = Vec::with_capacity(pts.len());
         for &(trial_id, pt) in pts {
             if !includes_trial(selected_indices, trial_id) {
-                dim_pts.push(pt);
+                dim_pts.push(axes.point(pt));
             } else {
-                drawn.push(pt);
+                drawn.push(axes.point(pt));
             }
         }
         if !drawn.is_empty() {
@@ -144,25 +146,20 @@ pub(super) fn render_scatter_plot(
     dim_pts.extend(
         infeasible
             .iter()
-            .filter_map(|&(x, y, _, id)| (!includes_trial(selected_indices, id)).then_some([x, y])),
+            .filter(|p| !includes_trial(selected_indices, p.3))
+            .map(|&(x, y, _, _)| axes.point([x, y])),
     );
 
     let mut clicked_detail: Option<(u32, usize)> = None;
     let plot_name = "mcdm_scatter_plot";
     let response = egui_plot::Plot::new(plot_name)
-        .unified_nav()
-        .allow_boxed_zoom(false)
+        .trial_nav(ui, axes)
         .x_axis_label(x_label)
         .y_axis_label(y_label)
         .show_with_auto_legend(ui, |plot_ui| {
-            apply_wheel_zoom(plot_ui);
+            apply_trial_navigation(plot_ui, axes);
             // Detect the target for opening the detail modal on point click.
-            let resp = plot_ui.response();
-            if resp.clicked_by(egui::PointerButton::Primary) {
-                clicked_detail = resp
-                    .interact_pointer_pos()
-                    .and_then(|pos| hit_test_nearest(plot_ui, hit_candidates, pos, HIT_THRESHOLD));
-            }
+            clicked_detail = resolve_trial_click(plot_ui, &hit_candidates);
             // Draw infeasible solutions in the back
             if has_infeasible {
                 for state in [
@@ -172,7 +169,7 @@ pub(super) fn render_scatter_plot(
                     let pts: Vec<[f64; 2]> = infeasible
                         .iter()
                         .filter(|p| p.2 == state && includes_trial(selected_indices, p.3))
-                        .map(|&(x, y, _, _)| [x, y])
+                        .map(|&(x, y, _, _)| axes.point([x, y]))
                         .collect();
                     if !pts.is_empty() {
                         let color = if state

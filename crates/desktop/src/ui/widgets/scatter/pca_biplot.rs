@@ -9,6 +9,7 @@
 //! together under a separate key.
 //! See `theory/{en,ja}/clustering/pca-biplot.md` for details.
 
+use crate::ui::widgets::common::log_scale::LogAxes;
 use crate::ui::widgets::region_selection::RegionSelection;
 use std::collections::BTreeMap;
 
@@ -17,7 +18,7 @@ use crate::theme::chart_colors::{COLOR_EMPTY_STATE, COLOR_SCATTER_DOT};
 use crate::theme::color_compute::{key_to_color32, rgba_key};
 use crate::theme::colormap::ColorMap;
 use crate::ui::widgets::common::plot_legend::AutoLegend;
-use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
 use crate::ui::widgets::common::range_math::finite_value_range;
 use tdashboard_analysis::clustering::PcaResult;
 
@@ -63,6 +64,7 @@ impl PcaSpaceOption {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct PcaBiplotChart {
+    pub(crate) log_axes: LogAxes,
     pub space: PcaSpaceOption,
     pub show_loadings: bool,
     /// The objective function name used for continuous coloring. `None` means a
@@ -109,6 +111,7 @@ struct PcaDraw {
 impl Default for PcaBiplotChart {
     fn default() -> Self {
         Self {
+            log_axes: LogAxes::default(),
             space: PcaSpaceOption::default(),
             show_loadings: true,
             color_objective: None,
@@ -232,21 +235,33 @@ impl PcaBiplotChart {
 
         let draw = &cache.draw;
         let show_loadings = self.show_loadings;
+        let axes = self
+            .log_axes
+            .controls(ui, draw.color_groups.values().flatten().copied());
+        // Loading arrows originate at zero, which has no logarithmic coordinate.
+        let show_loadings = show_loadings && !axes.x && !axes.y;
+        if self.show_loadings && !show_loadings {
+            ui.weak("Loadings require linear axes.");
+        }
         let plot_name = "pca_biplot";
         let response = egui_plot::Plot::new(plot_name)
-            .unified_nav()
-            .allow_boxed_zoom(false)
+            .trial_nav(ui, axes)
             .x_axis_label(&draw.x_label)
             .y_axis_label(&draw.y_label)
             .data_aspect(1.0)
             .show_with_auto_legend(ui, |plot_ui| {
-                apply_wheel_zoom(plot_ui);
+                apply_trial_navigation(plot_ui, axes);
                 for (&key, pts) in &draw.color_groups {
                     let color = key_to_color32(key);
                     plot_ui.points(
-                        egui_plot::Points::new("Trials", pts.clone())
-                            .color(color)
-                            .radius(3.0),
+                        egui_plot::Points::new(
+                            "Trials",
+                            pts.iter()
+                                .map(|&p| axes.point(p))
+                                .collect::<egui_plot::PlotPoints>(),
+                        )
+                        .color(color)
+                        .radius(3.0),
                     );
                 }
 
@@ -276,7 +291,11 @@ impl PcaBiplotChart {
             .zip(&result.row_indices)
             .filter_map(|(projection, &row)| {
                 let trial = *view.trial_ids.get(row)?;
-                Some((trial, row, [*projection.first()?, *projection.get(1)?]))
+                Some((
+                    trial,
+                    row,
+                    axes.point([*projection.first()?, *projection.get(1)?]),
+                ))
             });
         region.interact_visible(ui, &response, Some(plot_name), points, |_, _, hidden| {
             !hidden.hidden_items.contains(&egui::Id::new("Trials"))

@@ -59,7 +59,7 @@ fn compute_obj_axes_2d_single_objective() {
     let view = make_view_with_objs(&[vec![1.5]]);
     let result = compute_obj_axes_2d(&view, &["obj0".to_string()]);
     assert_eq!(result.len(), 1);
-    assert_eq!(result[0], [1.5_f32, 0.0_f32]);
+    assert_eq!(result[0], [1.5, 0.0]);
 }
 
 #[test]

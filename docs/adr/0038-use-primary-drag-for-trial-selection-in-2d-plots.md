@@ -1,6 +1,6 @@
 # ADR-0038: Use primary drag for trial selection in 2D plots
 
-Status: Accepted
+Status: Superseded by ADR-0045
 Date: 2026-12-01
 
 ## Context
