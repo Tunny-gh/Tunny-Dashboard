@@ -263,7 +263,7 @@ pub(super) fn build_rank_plot_csv(
     );
     let obj_values = study.view.numeric_column(obj_name).unwrap_or_default();
     let ranks =
-        crate::ui::widgets::rank_plot::trial_rank_percentiles(&study.view, obj_values, minimize);
+        tdashboard_analysis::pareto::trial_rank_percentiles(&study.view.df, obj_values, minimize);
     let mut w = CsvWriter::new();
     let mut header = vec!["trial_id"];
     header.extend(names.iter().map(|n| n.as_str()));

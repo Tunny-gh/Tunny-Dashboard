@@ -186,7 +186,8 @@ impl RankPlot2D {
             .is_some_and(|c| c.key == cache_key && c.selection == selection.selected);
         if !cache_valid {
             let obj_values = view.numeric_column(&obj_name).unwrap_or_default();
-            let ranks = trial_rank_percentiles(view, obj_values, minimize);
+            let ranks =
+                tdashboard_analysis::pareto::trial_rank_percentiles(&view.df, obj_values, minimize);
             let points = collect_rank_points(view, &x_name, &y_name, &ranks);
 
             // Group by color to limit the number of draw batches (same approach as the MCDM scatter plot).
@@ -389,148 +390,9 @@ pub(super) fn rank_colormap_input(rank: f64) -> f32 {
     (1.0 - rank.clamp(0.0, 1.0)) as f32
 }
 
-/// Constraint domination over all trials, independent of the axes, sampling and selection.
-pub(crate) fn trial_rank_percentiles(view: &StudyView, values: &[f64], minimize: bool) -> Vec<f64> {
-    let input = view.input();
-    let keys = view.trial_keys();
-    let columns = view.numeric_columns(view.df.constraint_col_names());
-    rank_percentiles(values, minimize, view.feasibility(), |row| {
-        // Projected columns can share a name with a parameter. Prefer recorded observations.
-        if let (Some(input), Some(key)) = (&input, keys.and_then(|keys| keys.get(row))) {
-            let data = input.data();
-            if let Some(trial) = data.trial(*key) {
-                return data
-                    .constraint_schema()
-                    .ids
-                    .iter()
-                    .filter_map(|id| trial.constraints.value(id))
-                    .map(|v| v.max(0.0))
-                    .sum();
-            }
-        }
-        columns
-            .iter()
-            .filter_map(|col| col.as_ref()?.get(row))
-            .map(|v| v.max(0.0))
-            .sum()
-    })
-}
-
-fn rank_percentiles(
-    values: &[f64],
-    minimize: bool,
-    feasibility: tdashboard_analysis::dataframe::Feasibility<'_>,
-    violation: impl Fn(usize) -> f64,
-) -> Vec<f64> {
-    use tdashboard_analysis::dataframe::FeasibilityState;
-    let mut finite: Vec<_> = values
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|(_, value)| value.is_finite())
-        .filter_map(|(row, value)| {
-            let key = match feasibility.state(row) {
-                FeasibilityState::Feasible => (false, if minimize { value } else { -value }),
-                FeasibilityState::Infeasible => (true, violation(row)),
-                FeasibilityState::Unverified => return None,
-            };
-            Some((row, key))
-        })
-        .collect();
-    finite.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-
-    let m = finite.len();
-    let mut ranks = vec![1.0f64; values.len()];
-    let mut i = 0;
-    while i < m {
-        let mut j = i;
-        while j < m && finite[j].1 == finite[i].1 {
-            j += 1;
-        }
-        // Normalize the average rank (0-indexed) of the tied interval [i, j) from [0, m-1] to [0, 1].
-        let avg_rank = ((i + j - 1) as f64) / 2.0;
-        let percentile = if m > 1 {
-            avg_rank / (m - 1) as f64
-        } else {
-            0.0
-        };
-        for &(orig_idx, _) in &finite[i..j] {
-            ranks[orig_idx] = percentile;
-        }
-        i = j;
-    }
-    ranks
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn compute_rank_percentiles(values: &[f64], minimize: bool) -> Vec<f64> {
-        rank_percentiles(
-            values,
-            minimize,
-            tdashboard_analysis::dataframe::Feasibility::from_column(None),
-            |_| unreachable!(),
-        )
-    }
-
-    #[test]
-    fn constraint_domination_orders_feasible_first_and_ties_equal_positive_sums() {
-        use tdashboard_analysis::dataframe::{DataFrame, TrialRow};
-        let rows: Vec<_> = [
-            vec![-1., 0.],
-            vec![0., 0.],
-            vec![1., 2.],
-            vec![3., -100.],
-            vec![1., 0.],
-            vec![f64::NAN, 0.],
-        ]
-        .into_iter()
-        .map(|constraint_values| TrialRow {
-            constraint_values,
-            ..Default::default()
-        })
-        .collect();
-        let df = DataFrame::from_trials(&rows, &[], &[], &[], &[], 2);
-        let view = StudyView::new(std::sync::Arc::new(df), vec![]);
-        let values = [50., 60., -100., 100., 0., -200.];
-        assert_eq!(
-            trial_rank_percentiles(&view, &values, true),
-            [0., 0.25, 0.875, 0.875, 0.5, 1.]
-        );
-        assert_eq!(
-            trial_rank_percentiles(&view, &values, false),
-            [0.25, 0., 0.875, 0.875, 0.5, 1.]
-        );
-    }
-
-    #[test]
-    fn compute_rank_percentiles_ascending_minimize() {
-        let ranks = compute_rank_percentiles(&[1.0, 2.0, 3.0, 4.0, 5.0], true);
-        assert_eq!(ranks, vec![0.0, 0.25, 0.5, 0.75, 1.0]);
-        let ranks = compute_rank_percentiles(&[5.0, 4.0, 3.0, 2.0, 1.0], true);
-        assert_eq!(ranks, vec![1.0, 0.75, 0.5, 0.25, 0.0]);
-        let ranks = compute_rank_percentiles(&[1.0, 2.0, 3.0, 4.0, 5.0], false);
-        assert_eq!(ranks, vec![1.0, 0.75, 0.5, 0.25, 0.0]);
-    }
-
-    #[test]
-    fn compute_rank_percentiles_ties_are_averaged() {
-        let ranks = compute_rank_percentiles(&[1.0, 1.0, 2.0], true);
-        assert_eq!(ranks, vec![0.25, 0.25, 1.0]);
-    }
-
-    #[test]
-    fn compute_rank_percentiles_nan_is_worst() {
-        let ranks = compute_rank_percentiles(&[1.0, f64::NAN, 2.0], true);
-        assert_eq!(ranks, vec![0.0, 1.0, 1.0]);
-        let ranks = compute_rank_percentiles(&[42.0], true);
-        assert_eq!(ranks, vec![0.0]);
-        let ranks = compute_rank_percentiles(&[f64::NAN], true);
-        assert_eq!(ranks, vec![1.0]);
-        assert!(compute_rank_percentiles(&[], true).is_empty());
-    }
 
     #[test]
     fn rank_colormap_input_puts_best_at_high_end() {

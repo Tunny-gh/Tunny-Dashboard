@@ -67,6 +67,8 @@ and `Security` as needed — omit headings that have nothing under them.
 - **Rank Plot 2D/3D** and their CSV exports rank feasible trials by objective
   first, followed by infeasible trials in order of increasing total violation.
   Unverified trials receive the worst percentile.
+- **Pareto Scatter** and **Artifact Animation** use the same total violation
+  as Rank Plot. Negative constraint values no longer offset violations.
 - **Compare Surrogates** anchors prediction curves on the best feasible trial
   and labels the objective-only fallback when none are feasible.
 - In 2D plots with trial selection, double-click the left button to clear

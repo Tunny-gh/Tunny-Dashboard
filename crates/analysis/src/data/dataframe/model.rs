@@ -86,11 +86,20 @@ pub struct DataFrame {
     /// Maximum array length for each attribute key that has an array value.
     user_attr_array_lengths: BTreeMap<String, usize>,
     constraint_col_names: Vec<String>,
+    constraint_col_indices: Vec<usize>,
     /// derived columns: is_feasible, constraint_sum 🟢
     derived_col_names: Vec<String>,
 }
 
 impl DataFrame {
+    fn numeric_indices_mut(&mut self) -> impl Iterator<Item = &mut usize> {
+        self.param_numeric_indices
+            .values_mut()
+            .chain(&mut self.objective_col_indices)
+            .chain(&mut self.user_attr_numeric_col_indices)
+            .chain(&mut self.constraint_col_indices)
+    }
+
     pub fn provenance(&self) -> Option<tdashboard_study::AcquiredStamp> {
         self.provenance.as_ref().map(|(stamp, _)| *stamp)
     }
@@ -208,6 +217,7 @@ impl DataFrame {
             user_attr_json_cols: BTreeMap::new(),
             user_attr_array_lengths: BTreeMap::new(),
             constraint_col_names: vec![],
+            constraint_col_indices: vec![],
             derived_col_names: vec![],
         }
     }
@@ -256,6 +266,7 @@ impl DataFrame {
         let mut user_attr_json_cols = JsonAttributeColumns::new();
         let mut user_attr_array_lengths = BTreeMap::new();
         let mut constraint_col_names = Vec::new();
+        let mut constraint_col_indices = Vec::new();
         let mut derived_col_names = Vec::new();
 
         for name in param_names {
@@ -330,6 +341,7 @@ impl DataFrame {
                     .iter()
                     .map(|r| r.constraint_values.get(ci).copied().unwrap_or(f64::NAN))
                     .collect();
+                constraint_col_indices.push(numeric_cols.len());
                 numeric_cols.push((col_name.clone(), vals));
                 constraint_col_names.push(col_name);
             }
@@ -367,6 +379,7 @@ impl DataFrame {
             user_attr_json_cols,
             user_attr_array_lengths,
             constraint_col_names,
+            constraint_col_indices,
             derived_col_names,
             category_values: BTreeMap::new(),
             numeric_discrete: HashMap::new(),
@@ -541,19 +554,9 @@ impl DataFrame {
                 {
                     self.numeric_cols.remove(idx);
                     self.param_numeric_indices.remove(name);
-                    for param_idx in self.param_numeric_indices.values_mut() {
-                        if *param_idx > idx {
-                            *param_idx -= 1;
-                        }
-                    }
-                    for objective_idx in &mut self.objective_col_indices {
-                        if *objective_idx > idx {
-                            *objective_idx -= 1;
-                        }
-                    }
-                    for attr_idx in &mut self.user_attr_numeric_col_indices {
-                        if *attr_idx > idx {
-                            *attr_idx -= 1;
+                    for index in self.numeric_indices_mut() {
+                        if *index > idx {
+                            *index -= 1;
                         }
                     }
                     // Removing shifts every column after idx one position
@@ -676,6 +679,7 @@ impl DataFrame {
                 } else {
                     let mut vals = vec![f64::NAN; old_n];
                     vals.extend(values);
+                    self.constraint_col_indices.push(self.numeric_cols.len());
                     self.numeric_cols.push((col_name.clone(), vals));
                     self.constraint_col_names.push(col_name);
                 }
@@ -824,6 +828,15 @@ impl DataFrame {
         &self.constraint_col_names
     }
 
+    /// A parameter can also be named c1. Use the constraint column positions,
+    /// and never let slack cancel a violation as it can in the signed sum.
+    pub(crate) fn total_violation(&self, row: usize) -> f64 {
+        self.constraint_col_indices
+            .iter()
+            .map(|&index| self.numeric_cols[index].1[row].max(0.0))
+            .sum()
+    }
+
     /// Returns the row count (number of trials).
     pub fn row_count(&self) -> usize {
         self.row_count
@@ -880,12 +893,7 @@ impl DataFrame {
                 }
                 keep
             });
-            for index in self
-                .param_numeric_indices
-                .values_mut()
-                .chain(self.objective_col_indices.iter_mut())
-                .chain(self.user_attr_numeric_col_indices.iter_mut())
-            {
+            for index in self.numeric_indices_mut() {
                 *index = positions[*index];
             }
         }
@@ -931,12 +939,8 @@ impl DataFrame {
             index += 1;
             keep
         });
-        for i in schema
-            .param_numeric_indices
-            .values_mut()
-            .chain(schema.objective_col_indices.iter_mut())
-            .chain(schema.user_attr_numeric_col_indices.iter_mut())
-        {
+        schema.constraint_col_indices.truncate(width);
+        for i in schema.numeric_indices_mut() {
             *i = indices[*i];
         }
         schema.constraint_col_names.truncate(width);
@@ -1088,6 +1092,7 @@ impl DataFrame {
             user_attr_json_cols,
             user_attr_array_lengths,
             constraint_col_names: self.constraint_col_names.clone(),
+            constraint_col_indices: self.constraint_col_indices.clone(),
             derived_col_names: self.derived_col_names.clone(),
         }
     }

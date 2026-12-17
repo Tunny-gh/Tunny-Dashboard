@@ -6,7 +6,6 @@ use std::sync::{
 
 use crate::io::artifacts::ArtifactEntry;
 use crate::state::types::{Direction, StudyContext};
-use tdashboard_analysis::dataframe::FeasibilityState;
 
 #[derive(Clone, Debug)]
 pub(super) struct Frame {
@@ -206,42 +205,13 @@ impl Prefix {
         // Match DataFrame input order for constrained-rank tie-breaking;
         // history remains ordered by Study-local trial number.
         valid.sort_unstable();
-        let feasibility = data.study.view.feasibility();
-        let feasible: Vec<_> = valid
-            .iter()
-            .copied()
-            .filter(|&r| feasibility.state(r) == FeasibilityState::Feasible)
-            .collect();
-        let objectives: Vec<_> = feasible
-            .iter()
-            .map(|&r| data.objectives[r].clone())
-            .collect();
-        let sorted = tdashboard_analysis::pareto::nd_sort(&objectives, &data.minimize);
-        let mut ranks: HashMap<_, _> = feasible.into_iter().zip(sorted).collect();
-        let next = ranks.values().copied().max().unwrap_or(0) + 1;
-        let sums = data.study.view.numeric_column("constraint_sum");
-        let mut infeasible: Vec<_> = valid
-            .iter()
-            .copied()
-            .filter(|&r| feasibility.state(r) == FeasibilityState::Infeasible)
-            .collect();
-        infeasible.sort_by(|&a, &b| {
-            let sum = |r| sums.and_then(|v| v.get(r)).copied().unwrap_or(0.0);
-            sum(a)
-                .partial_cmp(&sum(b))
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        let count = infeasible.len() as u32;
-        for (i, r) in infeasible.into_iter().enumerate() {
-            ranks.insert(r, next + i as u32);
-        }
-        for (i, r) in valid
-            .into_iter()
-            .filter(|&r| feasibility.state(r) == FeasibilityState::Unverified)
-            .enumerate()
-        {
-            ranks.insert(r, next + count + i as u32);
-        }
+        let ranks = tdashboard_analysis::pareto::pareto_ranks_for_rows(
+            &data.study.view.df,
+            &data.objectives,
+            &data.minimize,
+            valid,
+        )
+        .collect();
         Self {
             number,
             rows,

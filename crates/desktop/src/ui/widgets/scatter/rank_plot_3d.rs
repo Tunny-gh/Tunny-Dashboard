@@ -1,8 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use super::rank_plot::{
-    cmap_fingerprint, draw_rank_legend, rank_colormap_input, trial_rank_percentiles,
-};
+use super::rank_plot::{cmap_fingerprint, draw_rank_legend, rank_colormap_input};
 use super::scatter_3d::{
     draw_3d_axes, draw_3d_grid, project_value_3d, setup_3d_canvas, show_hover_and_click_detail,
     show_objective_combo, val_range, ArcballCamera,
@@ -15,6 +13,7 @@ use crate::ui::widgets::scatter_matrix::{downsample_indices_to_cap, MAX_SCATTER_
 use crate::ui::widgets::trial_detail_modal::{
     axis_row, fmt_opt, push_feasible_row, TrialDetailModal,
 };
+use tdashboard_analysis::pareto::trial_rank_percentiles;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -131,7 +130,7 @@ impl RankPlot3D {
             .is_some_and(|c| Arc::ptr_eq(&c.source, &view.df) && c.objective == objective);
         if !ranks_valid {
             let ranks = trial_rank_percentiles(
-                view,
+                &view.df,
                 view.numeric_column(&objectives[self.obj_idx])
                     .unwrap_or_default(),
                 minimize,
@@ -354,7 +353,7 @@ mod tests {
             assert_eq!(
                 cache.ranks,
                 trial_rank_percentiles(
-                    &study.view,
+                    &study.view.df,
                     study.view.numeric_column("f").unwrap(),
                     minimize
                 )

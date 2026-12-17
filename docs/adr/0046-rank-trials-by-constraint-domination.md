@@ -19,6 +19,11 @@ population for both dimensions and CSV export, before sampling and filtering
 by displayed coordinates. Exclude unverified trials from the denominator
 and assign them percentile 1 as for non-finite objectives.
 
+Share the constraint partition and violation ordering with Pareto Scatter
+and Artifact Animation. Keep feasible Pareto layers based on all objectives
+and the Rank Plot percentile based on the selected objective. Pareto displays
+retain input order for equal violations, while percentiles average ties.
+
 ## Alternatives
 
 Ordering every point by the objective alone can make infeasible designs
