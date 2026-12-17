@@ -13,6 +13,12 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Added
 
+- **Slice Chart** distinguishes infeasible trials and trials with unverified
+  feasibility in the plot, legend and hover details. Only feasible trials can
+  be highlighted as Best or Pareto.
+- **Rank Plot 2D/3D**, **PCA Biplot**, **Observed Contour**, **Compare Surrogates**
+  and the **Surrogate Optimizer** validation plot use circles for feasible
+  trials, crosses for violations and diamonds for unverified feasibility.
 - **Log X** and **Log Y** independently switch the axes of 2D plots with
   trial selection to logarithmic scales. Each axis requires positive values
   and returns to linear if a reload introduces zero or a negative value.
@@ -58,6 +64,13 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Changed
 
+- **Rank Plot 2D/3D** and their CSV exports rank feasible trials by objective
+  first, followed by infeasible trials in order of increasing total violation.
+  Unverified trials receive the worst percentile.
+- **Pareto Scatter** and **Artifact Animation** use the same total violation
+  as Rank Plot. Negative constraint values no longer offset violations.
+- **Compare Surrogates** anchors prediction curves on the best feasible trial
+  and labels the objective-only fallback when none are feasible.
 - In 2D plots with trial selection, double-click the left button to clear
   that plot's filter. Drag the middle button to zoom into a rectangle and
   double-click it to restore the full view.

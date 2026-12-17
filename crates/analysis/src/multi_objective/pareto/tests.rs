@@ -369,8 +369,92 @@ fn tc_cav_01_infeasible_excluded_from_pareto_front() {
 }
 
 #[test]
-fn tc_cav_02_infeasible_ranked_by_constraint_sum_ascending() {
-    // All infeasible, ranked by constraint_sum ascending
+fn slack_and_missing_cells_cannot_reduce_recorded_violations() {
+    let mut rows = vec![
+        make_row_constrained(0, vec![0., 0.], vec![3., -100.]),
+        make_row_constrained(1, vec![1., 1.], vec![1., f64::NAN]),
+        make_row_constrained(2, vec![2., 2.], vec![0., -1.]),
+        make_row_constrained(3, vec![3., 3.], vec![f64::NAN, 0.]),
+    ];
+    for row in &mut rows {
+        row.param_display.insert("c1".into(), 42.);
+        row.param_display.insert("choice".into(), 1.);
+    }
+    rows[2]
+        .param_category_label
+        .insert("choice".into(), "A".into());
+    let params = ["c1".into(), "choice".into()];
+    let names = ["obj0".into(), "obj1".into()];
+    let mut df = DataFrame::from_trials(&rows[..2], &params, &names, &[], &[], 2);
+    df.append_trials(&rows[2..], &params, &names, &[], &[], 2);
+    let result = compute_pareto_ranks(&df, &[true, true]);
+    assert_eq!(result.pareto_indices, [2]);
+    assert_eq!(result.ranks, [2, 1, 0, 3]);
+    assert_eq!(
+        trial_rank_percentiles(&df, &[0., 1., 2., 3.], true),
+        [1., 0.5, 0., 1.]
+    );
+    let filtered = df.filter_rows(&[true, true, true, false]);
+    assert_eq!(
+        compute_pareto_ranks(&filtered, &[true, true]).ranks,
+        [2, 1, 0]
+    );
+}
+
+#[test]
+fn rank_plot_uses_one_objective_but_shares_violation_order_with_pareto() {
+    let rows = vec![
+        make_row_constrained(0, vec![10., 5.], vec![0., 0.]),
+        make_row_constrained(1, vec![12., 3.], vec![-1., 0.]),
+        make_row_constrained(2, vec![0., 0.], vec![1., 2.]),
+        make_row_constrained(3, vec![1., 1.], vec![3., -100.]),
+        make_row_constrained(4, vec![2., 2.], vec![1., 0.]),
+        make_row_constrained(5, vec![3., 3.], vec![f64::NAN, 0.]),
+    ];
+    let df = setup_study_constrained(rows, &["cost", "weight"], 2);
+    let result = compute_pareto_ranks(&df, &[true, true]);
+    assert_eq!(result.pareto_indices, [0, 1]);
+    assert_eq!(result.ranks, [0, 0, 2, 3, 1, 4]);
+    let cost = df.objective_column("cost").unwrap();
+    let weight = df.objective_column("weight").unwrap();
+    assert_eq!(
+        trial_rank_percentiles(&df, cost, true),
+        [0., 0.25, 0.875, 0.875, 0.5, 1.]
+    );
+    assert_eq!(
+        trial_rank_percentiles(&df, weight, true),
+        [0.25, 0., 0.875, 0.875, 0.5, 1.]
+    );
+    assert_eq!(
+        trial_rank_percentiles(&df, cost, false),
+        [0.25, 0., 0.875, 0.875, 0.5, 1.]
+    );
+}
+
+#[test]
+fn unconstrained_percentiles_preserve_direction_ties_and_invalid_values() {
+    let rank = |values: &[f64], minimize| {
+        let rows = values
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| make_row_obj(i as u32, vec![v]))
+            .collect();
+        trial_rank_percentiles(&setup_study(rows, &["f"]), values, minimize)
+    };
+    assert_eq!(rank(&[1., 2., 3., 4., 5.], true), [0., 0.25, 0.5, 0.75, 1.]);
+    assert_eq!(
+        rank(&[1., 2., 3., 4., 5.], false),
+        [1., 0.75, 0.5, 0.25, 0.]
+    );
+    assert_eq!(rank(&[1., 1., 2.], true), [0.25, 0.25, 1.]);
+    assert_eq!(rank(&[1., f64::NAN, 2.], true), [0., 1., 1.]);
+    assert_eq!(rank(&[42.], true), [0.]);
+    assert_eq!(rank(&[f64::NAN], true), [1.]);
+    assert!(rank(&[], true).is_empty());
+}
+
+#[test]
+fn tc_cav_02_infeasible_ranked_by_total_violation_ascending() {
     let rows = vec![
         make_row_constrained(0, vec![1.0, 2.0], vec![3.0]),
         make_row_constrained(1, vec![2.0, 1.0], vec![1.0]),

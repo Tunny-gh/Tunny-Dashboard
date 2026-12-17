@@ -401,6 +401,7 @@ fn render_multi_validation(
 /// When `data_aspect` is set, auto-fit no longer takes effect after the first frame, so
 /// `reset = true` recomputes the range whenever the displayed data changes.
 fn render_oof_plot(ui: &mut egui::Ui, v: &SurrogateValidationReport, id_salt: &str, reset: bool) {
+    use crate::ui::widgets::common::trial_marker::{marker_legend, TrialMarker};
     if v.oof_pairs.is_empty() {
         return;
     }
@@ -445,7 +446,12 @@ fn render_oof_plot(ui: &mut egui::Ui, v: &SurrogateValidationReport, id_salt: &s
         ui.colored_label(
             crate::theme::chart_colors::COLOR_PARETO(),
             format!(
-                "Pareto-front fit — {}{} ({} front pts)",
+                "{} fit — {}{} ({} front pts)",
+                if v.oof_feasibility.is_empty() {
+                    "Pareto-front"
+                } else {
+                    "Objective-only front"
+                },
                 r2_text,
                 if rmse_text.is_empty() {
                     String::new()
@@ -462,15 +468,23 @@ fn render_oof_plot(ui: &mut egui::Ui, v: &SurrogateValidationReport, id_salt: &s
         );
     }
 
-    // Split into front points (red) and the rest (blue).
-    let mut front_pts: Vec<[f64; 2]> = Vec::new();
-    let mut other_pts: Vec<[f64; 2]> = Vec::new();
+    let constrained = !v.oof_feasibility.is_empty();
+    if constrained {
+        marker_legend(ui);
+    }
+    let mut groups = std::collections::BTreeMap::new();
     for (i, &(actual, pred)) in v.oof_pairs.iter().enumerate() {
-        if has_front_flags && v.oof_is_front.get(i).copied().unwrap_or(false) {
-            front_pts.push([actual, pred]);
-        } else {
-            other_pts.push([actual, pred]);
-        }
+        let front = has_front_flags && v.oof_is_front[i];
+        let marker = v
+            .oof_feasibility
+            .get(i)
+            .copied()
+            .map(TrialMarker::from)
+            .unwrap_or(TrialMarker::Circle);
+        groups
+            .entry((front, marker))
+            .or_insert_with(Vec::new)
+            .push([actual, pred]);
     }
 
     let ref_line: egui_plot::PlotPoints = vec![[min_val, min_val], [max_val, max_val]].into();
@@ -492,19 +506,27 @@ fn render_oof_plot(ui: &mut egui::Ui, v: &SurrogateValidationReport, id_salt: &s
     }
     plot.show_with_auto_legend(ui, |plot_ui| {
         apply_wheel_zoom(plot_ui);
-        // Non-front points (blue) in the back.
-        plot_ui.points(
-            egui_plot::Points::new("Out-of-fold predictions", other_pts)
-                .color(egui::Color32::from_rgb(59, 130, 246)) // blue-500
-                .radius(3.0),
-        );
         plot_ui.line(ref_seg);
-        // Front points (red, larger) in front.
-        if !front_pts.is_empty() {
+        for ((front, marker), points) in groups {
+            let (name, color, radius) = if front {
+                let name = if constrained {
+                    "Objective-only front"
+                } else {
+                    "Pareto front"
+                };
+                (name, crate::theme::chart_colors::COLOR_PARETO(), 4.0)
+            } else {
+                (
+                    "Out-of-fold predictions",
+                    egui::Color32::from_rgb(59, 130, 246),
+                    3.0,
+                )
+            };
             plot_ui.points(
-                egui_plot::Points::new("Pareto front", front_pts)
-                    .color(crate::theme::chart_colors::COLOR_PARETO())
-                    .radius(4.0),
+                egui_plot::Points::new(name, points)
+                    .shape(marker.shape())
+                    .color(color)
+                    .radius(marker.radius(radius)),
             );
         }
     });

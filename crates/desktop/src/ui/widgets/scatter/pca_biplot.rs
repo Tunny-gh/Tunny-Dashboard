@@ -20,6 +20,7 @@ use crate::theme::colormap::ColorMap;
 use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
 use crate::ui::widgets::common::range_math::finite_value_range;
+use crate::ui::widgets::common::trial_marker::{marker_legend, TrialMarker};
 use tdashboard_analysis::clustering::PcaResult;
 
 /// The target space for PCA. Since `tdashboard_analysis::clustering::PcaSpace` doesn't
@@ -99,7 +100,7 @@ struct PcaBiplotCache {
 /// Draw artifacts for the PCA biplot (cached to avoid rebuilding every frame, M-17).
 struct PcaDraw {
     /// Colored point groups (color -> list of projected coordinates).
-    color_groups: BTreeMap<[u8; 4], Vec<[f64; 2]>>,
+    color_groups: BTreeMap<(TrialMarker, [u8; 4]), Vec<[f64; 2]>>,
     /// Start points (always the origin) and end points of the loadings arrows.
     loading_origins: Vec<[f64; 2]>,
     loading_tips: Vec<[f64; 2]>,
@@ -243,6 +244,9 @@ impl PcaBiplotChart {
         if self.show_loadings && !show_loadings {
             ui.weak("Loadings require linear axes.");
         }
+        if view.feasibility().has_constraints() {
+            marker_legend(ui);
+        }
         let plot_name = "pca_biplot";
         let response = egui_plot::Plot::new(plot_name)
             .trial_nav(ui, axes)
@@ -251,7 +255,7 @@ impl PcaBiplotChart {
             .data_aspect(1.0)
             .show_with_auto_legend(ui, |plot_ui| {
                 apply_trial_navigation(plot_ui, axes);
-                for (&key, pts) in &draw.color_groups {
+                for (&(marker, key), pts) in &draw.color_groups {
                     let color = key_to_color32(key);
                     plot_ui.points(
                         egui_plot::Points::new(
@@ -261,7 +265,8 @@ impl PcaBiplotChart {
                                 .collect::<egui_plot::PlotPoints>(),
                         )
                         .color(color)
-                        .radius(3.0),
+                        .shape(marker.shape())
+                        .radius(marker.radius(3.0)),
                     );
                 }
 
@@ -319,18 +324,14 @@ fn compute_pca_draw(
         .and_then(|name| view.numeric_column(name));
     let (color_min, color_max) = color_range(color_col);
 
-    let mut color_groups: BTreeMap<[u8; 4], Vec<[f64; 2]>> = BTreeMap::new();
-    for (i, row) in result.projections.iter().enumerate() {
+    let mut color_groups = BTreeMap::new();
+    let feas = view.feasibility();
+    for (row, &source) in result.projections.iter().zip(&result.row_indices) {
         let x = row.first().copied().unwrap_or(0.0);
         let y = row.get(1).copied().unwrap_or(0.0);
         let color = match color_col {
             Some(col) => {
-                let v = result
-                    .row_indices
-                    .get(i)
-                    .and_then(|&source| col.get(source))
-                    .copied()
-                    .unwrap_or(f64::NAN);
+                let v = col.get(source).copied().unwrap_or(f64::NAN);
                 if v.is_finite() && color_max > color_min {
                     let t = ((v - color_min) / (color_max - color_min)) as f32;
                     cmap.interpolate(t)
@@ -340,16 +341,15 @@ fn compute_pca_draw(
             }
             None => COLOR_SCATTER_DOT(),
         };
-        let trial_id = result
-            .row_indices
-            .get(i)
-            .and_then(|&row| view.trial_ids.get(row))
-            .copied()
-            .unwrap_or(i as u32);
+        let trial_id = view.trial_ids.get(source).copied().unwrap_or(source as u32);
         let key = rgba_key(crate::theme::color_compute::trial_point_color(
             filter, trial_id, color,
         ));
-        color_groups.entry(key).or_default().push([x, y]);
+        let marker = TrialMarker::from(feas.state(source));
+        color_groups
+            .entry((marker, key))
+            .or_insert_with(Vec::new)
+            .push([x, y]);
     }
 
     let max_abs_score = result
@@ -430,7 +430,11 @@ mod tests {
                 user_attrs_numeric: Default::default(),
                 user_attrs_string: Default::default(),
                 user_attrs_json: Default::default(),
-                constraint_values: vec![],
+                constraint_values: vec![match i {
+                    1 => 1.0,
+                    3 => f64::NAN,
+                    _ => -1.0,
+                }],
             })
             .collect();
         let df = DataFrame::from_trials(
@@ -453,10 +457,13 @@ mod tests {
         assert_eq!(result.row_indices, vec![1, 3]);
         let cmap = ColorMap::turbo();
         let draw = compute_pca_draw(&result, &Some("obj".to_string()), &view, &cmap, None);
-        for (projection, fraction) in [(0, 1.0 / 3.0), (1, 1.0)] {
+        for (projection, fraction, marker) in [
+            (0, 1.0 / 3.0, TrialMarker::Cross),
+            (1, 1.0, TrialMarker::Diamond),
+        ] {
             let key = rgba_key(cmap.interpolate(fraction));
             assert_eq!(
-                draw.color_groups[&key],
+                draw.color_groups[&(marker, key)],
                 vec![[
                     result.projections[projection][0],
                     result.projections[projection][1]

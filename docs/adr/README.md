@@ -113,3 +113,4 @@ order:
 | 0043 | [Default to automatic constraint intervals](0043-default-to-automatic-constraint-intervals.md) | Accepted | 2026-12-05 |
 | 0044 | [Use Optuna 5.1 per-trial feasibility](0044-use-optuna-per-trial-feasibility.md) | Accepted | 2026-12-13 |
 | 0045 | [Separate trial selection and zoom in 2D plots](0045-separate-trial-selection-and-zoom.md) | Accepted | 2026-12-17 |
+| 0046 | [Rank trials by constraint domination](0046-rank-trials-by-constraint-domination.md) | Accepted | 2026-12-17 |

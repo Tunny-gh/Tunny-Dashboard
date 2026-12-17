@@ -65,6 +65,7 @@ pub struct ObservedContourResult {
     pub points: Vec<[f64; 3]>,
     /// trial_id in the same order as `points` (for point-click → detail view).
     pub point_trial_ids: Vec<u32>,
+    pub feasibility: Vec<tdashboard_analysis::dataframe::FeasibilityState>,
 }
 
 // ============================================================
@@ -167,6 +168,7 @@ pub struct SurrogateCompareUiResult {
     )>,
     /// Observed data (x, y) for the parameter being sliced.
     pub observed: Vec<(f64, f64)>,
+    pub feasibility: Vec<tdashboard_analysis::dataframe::FeasibilityState>,
     /// Name of the parameter being sliced.
     pub param_name: String,
     pub objective_name: String,

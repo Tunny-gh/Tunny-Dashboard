@@ -20,12 +20,13 @@ use crate::ui::widgets::common::axis_labels::allocate_plot_with_axis_titles;
 use crate::ui::widgets::common::heatmap::{
     draw_colorbar_simple, draw_heatmap_masked, normalize, value_range_masked,
 };
+use crate::ui::widgets::common::trial_marker::{marker_legend, TrialMarker};
 use crate::ui::widgets::scatter_3d::{
     axis_segments_3d, draw_3d_axis_labels, draw_3d_grid, normalize_to_clip, setup_3d_canvas,
     ArcballCamera,
 };
 use crate::ui::widgets::trial_detail_modal::{
-    show_hover_tooltip, TrialDetailTarget, HIT_THRESHOLD,
+    push_feasible_row, show_hover_tooltip, TrialDetailTarget, HIT_THRESHOLD,
 };
 
 /// Number of points along one side of the grid.
@@ -187,19 +188,23 @@ pub fn show(
             ui.label("Select columns to see the observed contour.");
             return;
         };
+        if show_points && has_constraints {
+            marker_legend(ui);
+        }
         if view_3d {
             // The 3D canvas uses up all remaining space, so draw the caption first (above it).
             ui.label(
                 "3D surface interpolated from observed trials; gaps = no data (not extrapolated).",
             );
             let opts3d = Render3dOpts {
+                modal_open: state.detail_modal.is_open(),
                 show_points,
                 density_shade: state.density_shade,
-                modal_open: state.detail_modal.is_open(),
             };
             render_3d(ui, result, &cmap, &mut state.camera, &opts3d, view)
         } else {
             let opts = RenderOpts {
+                modal_open: state.detail_modal.is_open(),
                 show_points,
                 show_contour_lines,
                 log_scale,
@@ -229,6 +234,7 @@ fn combo(ui: &mut egui::Ui, salt: &str, selected: &mut String, columns: &[String
 }
 
 struct RenderOpts {
+    modal_open: bool,
     show_points: bool,
     show_contour_lines: bool,
     log_scale: bool,
@@ -313,8 +319,8 @@ fn render_2d(
                 rect.left() + fx * rect.width(),
                 rect.bottom() - fy * rect.height(),
             );
-            screen_points.push((pos, idx));
             if opts.show_points {
+                screen_points.push((pos, idx));
                 let cv = if use_log {
                     p[2].max(1e-300).log10()
                 } else {
@@ -325,8 +331,13 @@ fn render_2d(
                 } else {
                     ((cv - cv_min) / (cv_max - cv_min)).clamp(0.0, 1.0) as f32
                 };
-                painter.circle_filled(pos, 2.5, cmap.interpolate(t));
-                painter.circle_stroke(pos, 2.5, egui::Stroke::new(0.6, egui::Color32::BLACK));
+                TrialMarker::from(result.feasibility[idx]).paint(
+                    &painter,
+                    pos,
+                    cmap.interpolate(t),
+                    2.5,
+                    egui::Stroke::new(0.6, egui::Color32::BLACK),
+                );
             }
         }
     }
@@ -344,29 +355,26 @@ fn render_2d(
     };
     draw_colorbar_simple(ui, bar_rect, v_min, v_max, cmap.clone(), Some(&title));
 
-    // Click -> show details for the nearest observed point.
-    if response.clicked() {
-        if let Some(click) = response.interact_pointer_pos() {
-            if let Some(idx) = nearest_point(&screen_points, click, HIT_THRESHOLD) {
-                let trial_id = result.point_trial_ids.get(idx).copied()?;
-                let row_index = view.trial_ids.iter().position(|&t| t == trial_id)?;
-                let value = result.points.get(idx).map(|p| p[2]).unwrap_or(f64::NAN);
-                return Some(TrialDetailTarget {
-                    trial_id,
-                    row_index,
-                    context: vec![(result.value_name.clone(), format!("{:.6}", value))],
-                });
-            }
-        }
+    if opts.modal_open {
+        return None;
     }
-    None
+    let click = response
+        .interact_pointer_pos()
+        .filter(|_| response.clicked());
+    interact_observed(
+        ui,
+        result,
+        view,
+        &screen_points,
+        response.hover_pos(),
+        click,
+    )
 }
 
 struct Render3dOpts {
+    modal_open: bool,
     show_points: bool,
     density_shade: bool,
-    /// Suppresses the hover tooltip while the detail modal is open.
-    modal_open: bool,
 }
 
 /// Renders the 3D surface. Skips cells with a `None` corner (masked) = never
@@ -443,7 +451,7 @@ fn render_3d(
 
     enum Prim {
         Cell([egui::Pos2; 4], egui::Color32),
-        Point(egui::Pos2, egui::Color32),
+        Point(egui::Pos2, egui::Color32, TrialMarker),
         Line(egui::Pos2, egui::Pos2, egui::Color32),
     }
     let mut items: Vec<(f32, Prim)> = Vec::new();
@@ -504,7 +512,10 @@ fn render_3d(
             let (pos, depth) = project(clip);
             if pos.x.is_finite() && pos.y.is_finite() {
                 let color = cmap.interpolate(normalize(p[2], v_min, v_max));
-                items.push((depth, Prim::Point(pos, color)));
+                items.push((
+                    depth,
+                    Prim::Point(pos, color, TrialMarker::from(result.feasibility[idx])),
+                ));
                 screen_points.push((pos, idx));
             }
         }
@@ -536,12 +547,17 @@ fn render_3d(
             Prim::Line(a, b, color) => {
                 push_edge(&mut mesh, *a, *b, *color, 0.75);
             }
-            Prim::Point(pos, color) => {
+            Prim::Point(pos, color, marker) => {
                 if !mesh.is_empty() {
                     painter.add(egui::Shape::mesh(std::mem::take(&mut mesh)));
                 }
-                painter.circle_filled(*pos, 3.0, *color);
-                painter.circle_stroke(*pos, 3.0, egui::Stroke::new(0.6, egui::Color32::BLACK));
+                marker.paint(
+                    &painter,
+                    *pos,
+                    *color,
+                    3.0,
+                    egui::Stroke::new(0.6, egui::Color32::BLACK),
+                );
             }
         }
     }
@@ -557,7 +573,20 @@ fn render_3d(
         [(x_min, x_max), (v_min, v_max), (y_min, y_max)],
     );
 
-    // Builds the detail target from a hit observed point (shared by hover and click).
+    if opts.modal_open {
+        return None;
+    }
+    interact_observed(ui, result, view, &screen_points, hover_pos, click_pos)
+}
+
+fn interact_observed(
+    ui: &egui::Ui,
+    result: &ObservedContourResult,
+    view: &StudyView,
+    screen_points: &[(egui::Pos2, usize)],
+    hover: Option<egui::Pos2>,
+    click: Option<egui::Pos2>,
+) -> Option<TrialDetailTarget> {
     let target_at = |idx: usize| -> Option<TrialDetailTarget> {
         let trial_id = result.point_trial_ids.get(idx).copied()?;
         let row_index = view.trial_ids.iter().position(|&t| t == trial_id)?;
@@ -569,35 +598,24 @@ fn render_3d(
         })
     };
 
-    // Hover -> tooltip (same feel as the 2D version and other 3D scatter
-    // plots; suppressed while the modal is open).
-    if !opts.modal_open {
-        if let Some(hover) = hover_pos {
-            if let Some(idx) = nearest_point(&screen_points, hover, HIT_THRESHOLD) {
-                if let Some(target) = target_at(idx) {
-                    let trial_number = view
-                        .df
-                        .get_trial_number(target.row_index)
-                        .unwrap_or(target.row_index as u32);
-                    let p = &result.points[idx];
-                    let rows = vec![
-                        (result.x_name.clone(), format!("{:.4}", p[0])),
-                        (result.y_name.clone(), format!("{:.4}", p[1])),
-                        (result.value_name.clone(), format!("{:.4}", p[2])),
-                    ];
-                    show_hover_tooltip(ui, "observed_contour3d_hover_tooltip", trial_number, &rows);
-                }
-            }
+    let nearest = |pos| nearest_point(screen_points, pos, HIT_THRESHOLD);
+    if let Some(idx) = hover.and_then(nearest) {
+        if let Some(target) = target_at(idx) {
+            let trial_number = view
+                .df
+                .get_trial_number(target.row_index)
+                .unwrap_or(target.row_index as u32);
+            let p = &result.points[idx];
+            let mut rows = vec![
+                (result.x_name.clone(), format!("{:.4}", p[0])),
+                (result.y_name.clone(), format!("{:.4}", p[1])),
+                (result.value_name.clone(), format!("{:.4}", p[2])),
+            ];
+            push_feasible_row(&mut rows, view.feasibility(), target.row_index);
+            show_hover_tooltip(ui, "observed_contour_hover_tooltip", trial_number, &rows);
         }
     }
-
-    // Click -> show details for the nearest observed point.
-    if let Some(click) = click_pos {
-        if let Some(idx) = nearest_point(&screen_points, click, HIT_THRESHOLD) {
-            return target_at(idx);
-        }
-    }
-    None
+    click.and_then(nearest).and_then(target_at)
 }
 
 /// Adds a triangle to the raw mesh (no normal computation, so degenerate

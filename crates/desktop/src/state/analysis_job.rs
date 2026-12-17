@@ -578,13 +578,13 @@ fn bind_trained(message: &mut AppMessage, key: &ResultKey, prepared: &PreparedAn
         | AppMessage::RobustnessFitDone(model)
         | AppMessage::ResponseSurfaceFitDone(model) => {
             if let Some(model) = std::sync::Arc::get_mut(model) {
-                model.bind_fit_key(key.clone(), &prepared.row_maps()[0]);
+                model.bind_fit_key(key.clone(), prepared);
             }
         }
         AppMessage::SurrogateMultiFitDone(models) => {
             if let Some(models) = std::sync::Arc::get_mut(models) {
                 for model in models {
-                    model.bind_fit_key(key.clone(), &prepared.row_maps()[0]);
+                    model.bind_fit_key(key.clone(), prepared);
                 }
             }
         }
@@ -955,6 +955,7 @@ pub(crate) mod tests {
                     },
                     points: vec![[1.0, 2.0, 13.0]],
                     point_trial_ids: vec![90],
+                    feasibility: vec![tdashboard_analysis::dataframe::FeasibilityState::Infeasible],
                 }),
             ),
             (
@@ -1002,6 +1003,7 @@ pub(crate) mod tests {
                     rows: vec![],
                     slices: vec![],
                     observed: vec![(1.0, 13.0)],
+                    feasibility: vec![tdashboard_analysis::dataframe::FeasibilityState::Feasible],
                     param_name: "x".into(),
                     objective_name: "y".into(),
                     anchor: vec![1.0],

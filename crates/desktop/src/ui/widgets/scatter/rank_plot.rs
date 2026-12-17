@@ -7,8 +7,10 @@ use crate::state::types::{Direction, StudyView};
 use crate::theme::colormap::ColorMap;
 use crate::ui::widgets::common::heatmap::draw_gradient_bar;
 use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
+use crate::ui::widgets::common::trial_marker::{marker_legend, TrialMarker};
 use crate::ui::widgets::trial_detail_modal::{
-    axis_row, fmt_opt, resolve_click_hover, show_hover_tooltip, TrialDetailModal, TrialDetailTarget,
+    axis_row, fmt_opt, push_feasible_row, resolve_click_hover, show_hover_tooltip,
+    TrialDetailModal, TrialDetailTarget,
 };
 
 /// Rank Plot 2D widget
@@ -55,10 +57,10 @@ impl Default for RankPlot2D {
 /// Since the colormap can be switched by the user via theme settings, the color itself
 /// affects the cached result (the key of color_groups), so it's included in the cache key.
 struct RankPlotCache {
-    key: (usize, usize, usize, usize, u64),
+    key: (usize, usize, usize, usize, bool, u64),
     ranks: Vec<f64>,
     selection: Option<std::sync::Arc<std::collections::HashSet<u32>>>,
-    color_groups: HashMap<[u8; 4], Vec<[f64; 2]>>,
+    color_groups: HashMap<(TrialMarker, [u8; 4]), Vec<[f64; 2]>>,
     hit_candidates: Vec<(u32, usize, [f64; 2])>,
 }
 
@@ -175,6 +177,7 @@ impl RankPlot2D {
             self.x_param_idx,
             self.y_param_idx,
             self.obj_idx,
+            minimize,
             cmap_fingerprint(cmap),
         );
         let cache_valid = self
@@ -182,17 +185,14 @@ impl RankPlot2D {
             .as_ref()
             .is_some_and(|c| c.key == cache_key && c.selection == selection.selected);
         if !cache_valid {
-            let obj_values: Vec<f64> = view
-                .numeric_column(&obj_name)
-                .map(|c| c.to_vec())
-                .unwrap_or_default();
-            // Ranks are computed from the full objective-value column (all COMPLETE trials).
-            // A row with a missing parameter doesn't affect the ranks of other rows.
-            let ranks = compute_rank_percentiles(&obj_values, minimize);
+            let obj_values = view.numeric_column(&obj_name).unwrap_or_default();
+            let ranks =
+                tdashboard_analysis::pareto::trial_rank_percentiles(&view.df, obj_values, minimize);
             let points = collect_rank_points(view, &x_name, &y_name, &ranks);
 
             // Group by color to limit the number of draw batches (same approach as the MCDM scatter plot).
-            let mut color_groups: HashMap<[u8; 4], Vec<[f64; 2]>> = HashMap::new();
+            let mut color_groups = HashMap::new();
+            let feas = view.feasibility();
             let hit_candidates: Vec<(u32, usize, [f64; 2])> = points
                 .iter()
                 .map(|p| (p.trial_id, p.row, [p.x, p.y]))
@@ -203,8 +203,11 @@ impl RankPlot2D {
                     p.trial_id,
                     cmap.interpolate(rank_colormap_input(p.rank)),
                 );
-                let key = [color.r(), color.g(), color.b(), color.a()];
-                color_groups.entry(key).or_default().push([p.x, p.y]);
+                let key = (TrialMarker::from(feas.state(p.row)), color.to_array());
+                color_groups
+                    .entry(key)
+                    .or_insert_with(Vec::new)
+                    .push([p.x, p.y]);
             }
 
             self.cache = Some(RankPlotCache {
@@ -228,6 +231,9 @@ impl RankPlot2D {
             .controls(ui, cache.hit_candidates.iter().map(|p| p.2));
         let hit_candidates = axes.candidates(&cache.hit_candidates);
         let color_groups = &cache.color_groups;
+        if view.feasibility().has_constraints() {
+            marker_legend(ui);
+        }
 
         let mut clicked_detail: Option<(u32, usize)> = None;
         let mut hovered_detail: Option<(u32, usize)> = None;
@@ -249,7 +255,7 @@ impl RankPlot2D {
             let response = plot.show(ui, |plot_ui| {
                 apply_trial_navigation(plot_ui, axes);
                 (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, &hit_candidates);
-                for (key, pts) in color_groups {
+                for ((marker, key), pts) in color_groups {
                     let color = crate::theme::color_compute::key_to_color32(*key);
                     plot_ui.points(
                         egui_plot::Points::new(
@@ -259,7 +265,8 @@ impl RankPlot2D {
                                 .collect::<egui_plot::PlotPoints>(),
                         )
                         .color(color)
-                        .radius(2.5),
+                        .shape(marker.shape())
+                        .radius(marker.radius(2.5)),
                     );
                 }
             });
@@ -279,7 +286,7 @@ impl RankPlot2D {
         // If there's a hovered point, show a summary tooltip at the pointer position.
         if let Some((_, row)) = hovered_detail {
             let trial_number = view.df.get_trial_number(row).unwrap_or(row as u32);
-            let rows = vec![
+            let mut rows = vec![
                 axis_row(&x_name, view.numeric_column(&x_name), row),
                 axis_row(&y_name, view.numeric_column(&y_name), row),
                 axis_row(&obj_name, view.numeric_column(&obj_name), row),
@@ -288,6 +295,7 @@ impl RankPlot2D {
                     fmt_opt(ranks.get(row).copied()),
                 ),
             ];
+            push_feasible_row(&mut rows, view.feasibility(), row);
             show_hover_tooltip(ui, "rank_plot_hover_tooltip", trial_number, &rows);
         }
 
@@ -382,86 +390,9 @@ pub(super) fn rank_colormap_input(rank: f64) -> f32 {
     (1.0 - rank.clamp(0.0, 1.0)) as f32
 }
 
-/// Computes the rank percentiles of objective values (0.0=best to 1.0=worst).
-///
-/// - When `minimize=true`, smaller values are closer to 0; when `false`, larger values are
-///   closer to 0 (Direction is reflected so a "good solution" is always on the 0 side).
-/// - Equal values (ties) are handled with the average rank (splitting the difference between ranks).
-/// - NaN is treated as worst (1.0).
-/// - When there's only a single finite value, it's 0.0 (the sole observation is treated as best).
-/// - An empty array returns empty.
-pub fn compute_rank_percentiles(values: &[f64], minimize: bool) -> Vec<f64> {
-    let n = values.len();
-    if n == 0 {
-        return Vec::new();
-    }
-
-    let mut finite: Vec<(usize, f64)> = values
-        .iter()
-        .enumerate()
-        .filter(|(_, v)| v.is_finite())
-        .map(|(i, &v)| (i, v))
-        .collect();
-
-    if minimize {
-        finite.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-    } else {
-        finite.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
-    }
-
-    let m = finite.len();
-    let mut ranks = vec![1.0f64; n]; // Non-finite values such as NaN stay at worst (1.0)
-    let mut i = 0;
-    while i < m {
-        let mut j = i;
-        while j < m && finite[j].1 == finite[i].1 {
-            j += 1;
-        }
-        // Normalize the average rank (0-indexed) of the tied interval [i, j) from [0, m-1] to [0, 1].
-        let avg_rank = ((i + j - 1) as f64) / 2.0;
-        let percentile = if m > 1 {
-            avg_rank / (m - 1) as f64
-        } else {
-            0.0
-        };
-        for &(orig_idx, _) in &finite[i..j] {
-            ranks[orig_idx] = percentile;
-        }
-        i = j;
-    }
-    ranks
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn compute_rank_percentiles_ascending_minimize() {
-        let ranks = compute_rank_percentiles(&[1.0, 2.0, 3.0, 4.0, 5.0], true);
-        assert_eq!(ranks, vec![0.0, 0.25, 0.5, 0.75, 1.0]);
-        let ranks = compute_rank_percentiles(&[5.0, 4.0, 3.0, 2.0, 1.0], true);
-        assert_eq!(ranks, vec![1.0, 0.75, 0.5, 0.25, 0.0]);
-        let ranks = compute_rank_percentiles(&[1.0, 2.0, 3.0, 4.0, 5.0], false);
-        assert_eq!(ranks, vec![1.0, 0.75, 0.5, 0.25, 0.0]);
-    }
-
-    #[test]
-    fn compute_rank_percentiles_ties_are_averaged() {
-        let ranks = compute_rank_percentiles(&[1.0, 1.0, 2.0], true);
-        assert_eq!(ranks, vec![0.25, 0.25, 1.0]);
-    }
-
-    #[test]
-    fn compute_rank_percentiles_nan_is_worst() {
-        let ranks = compute_rank_percentiles(&[1.0, f64::NAN, 2.0], true);
-        assert_eq!(ranks, vec![0.0, 1.0, 1.0]);
-        let ranks = compute_rank_percentiles(&[42.0], true);
-        assert_eq!(ranks, vec![0.0]);
-        let ranks = compute_rank_percentiles(&[f64::NAN], true);
-        assert_eq!(ranks, vec![1.0]);
-        assert!(compute_rank_percentiles(&[], true).is_empty());
-    }
 
     #[test]
     fn rank_colormap_input_puts_best_at_high_end() {

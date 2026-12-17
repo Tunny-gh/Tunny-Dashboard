@@ -718,8 +718,16 @@ fn prepare_fit(
         } else {
             f64::NEG_INFINITY
         };
+        let feas = table.dataframe.feasibility();
+        let has_feasible = values
+            .iter()
+            .enumerate()
+            .any(|(r, v)| v.is_finite() && feas.is_feasible(r));
         for (r, &v) in values.iter().enumerate() {
-            if v.is_finite() && (if minimize { v < value } else { v > value }) {
+            if v.is_finite()
+                && (!has_feasible || feas.is_feasible(r))
+                && (if minimize { v < value } else { v > value })
+            {
                 value = v;
                 best = Some(r);
             }

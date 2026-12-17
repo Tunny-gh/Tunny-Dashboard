@@ -118,9 +118,20 @@ impl TrainedSurrogate {
     pub fn bind_fit_key(
         &mut self,
         key: crate::session::ResultKey,
-        input_rows: &[tdashboard_study::TrialKey],
+        prepared: &crate::session::PreparedAnalysis,
     ) {
         assert!(self.fit_key.is_none(), "A fitted model cannot be relabeled");
+        let input_rows = &prepared.row_maps()[0];
+        let feas = prepared.tables()[0].dataframe.feasibility();
+        if feas.has_constraints() {
+            let rows = &prepared.data().fit().rows;
+            self.validation.oof_feasibility = self
+                .validation
+                .oof_rows
+                .iter()
+                .map(|&index| feas.state(rows[self.training_rows[index]]))
+                .collect();
+        }
         self.fit_rows = self
             .training_rows
             .iter()
