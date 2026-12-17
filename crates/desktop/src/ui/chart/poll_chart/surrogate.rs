@@ -540,6 +540,8 @@ pub(super) fn poll_surrogate_compare(
                 .expect("Compare preparation owns the anchor")
                 .clone();
             let observed = data.observed.clone();
+            let feas = prepared.tables()[0].dataframe.feasibility();
+            let feasibility: Vec<_> = data.rows.iter().map(|&row| feas.state(row)).collect();
             use crate::state::messages::{SurrogateCompareRow, SurrogateCompareUiResult};
 
             let mut rows: Vec<SurrogateCompareRow> = Vec::with_capacity(kinds.len());
@@ -608,6 +610,7 @@ pub(super) fn poll_surrogate_compare(
                     rows,
                     slices,
                     observed,
+                    feasibility,
                     param_name,
                     objective_name,
                     anchor,

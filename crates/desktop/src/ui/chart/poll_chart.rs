@@ -502,6 +502,11 @@ fn poll_observed_contour(
                 surface,
                 points: data.points.clone(),
                 point_trial_ids: data.trial_ids.clone(),
+                feasibility: data
+                    .rows
+                    .iter()
+                    .map(|&row| p.tables()[0].dataframe.feasibility().state(row))
+                    .collect(),
             })
         },
     );

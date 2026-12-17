@@ -22,4 +22,5 @@ pub mod rdb_url_modal;
 pub(crate) mod region_selection;
 pub mod report_modal;
 pub mod trial_detail_modal;
+pub(crate) mod trial_marker;
 pub mod trial_table;
