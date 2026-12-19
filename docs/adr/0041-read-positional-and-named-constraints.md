@@ -1,6 +1,6 @@
 # ADR-0041: Read positional and named constraints
 
-Status: Accepted
+Status: Superseded by ADR-0044
 Date: 2026-12-04
 
 ## Context

@@ -493,13 +493,14 @@ pub(super) fn series(data: &Data, ready: &ReadyFrame, p: &Presentation, history:
             if !value.is_finite() {
                 continue;
             }
-            // Match the existing history's objective-only cumulative best semantics.
-            if data.minimize[p.history_objective] {
-                best = best.min(value);
-            } else {
-                best = best.max(value);
+            if feas.is_feasible(row) {
+                if data.minimize[p.history_objective] {
+                    best = best.min(value);
+                } else {
+                    best = best.max(value);
+                }
+                best_points.push([data.number(row) as f64, best]);
             }
-            best_points.push([data.number(row) as f64, best]);
             [data.number(row) as f64, value]
         } else {
             if !ready.prefix.ranks.contains_key(&row) {

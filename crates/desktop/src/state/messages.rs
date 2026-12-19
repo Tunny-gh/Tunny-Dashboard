@@ -1,9 +1,9 @@
 use crate::state::app_state::{
     ClusterResult, HeatmapMatrix, McdmResult, SensitivityResult, SobolResult, StudyMeta,
 };
+use crate::state::cluster::ClusterCacheKey;
+use crate::state::mcdm::McdmCacheKey;
 use crate::state::results::{ConvergenceHistory, EntropyResult};
-use crate::ui::widgets::cluster_scatter::ClusterCacheKey;
-use crate::ui::widgets::mcdm_chart::McdmCacheKey;
 use tdashboard_analysis::pdp::{PdpResult1d, PdpResult2d};
 
 /// The chart that started clustering. Results are shared via the config key,
@@ -14,7 +14,6 @@ use tdashboard_analysis::pdp::{PdpResult1d, PdpResult2d};
 pub enum ClusterChartSource {
     Scatter2D,
     Scatter3D,
-    Table,
     ArtifactGallery,
 }
 
@@ -22,11 +21,32 @@ pub enum ClusterChartSource {
 /// carried so execution state can be reflected on the originating widget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum McdmChartSource {
-    Rank,
     Scatter2D,
     Scatter3D,
-    Table,
     ArtifactGallery,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeliverySlot {
+    Convergence,
+    Importance,
+    Heatmap,
+    Pdp1d,
+    Pdp2d,
+    Contour,
+    Representatives,
+    Cluster(ClusterChartSource),
+    Mcdm(McdmChartSource),
+    Entropy(McdmChartSource),
+    Fit,
+    MultiFit,
+    Optimize,
+    MultiOptimize,
+    Suggest,
+    MultiSuggest,
+    Robustness,
+    Surface,
+    Compare,
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +85,7 @@ pub struct ObservedContourResult {
     pub points: Vec<[f64; 3]>,
     /// trial_id in the same order as `points` (for point-click → detail view).
     pub point_trial_ids: Vec<u32>,
+    pub feasibility: Vec<tdashboard_analysis::dataframe::FeasibilityState>,
 }
 
 // ============================================================
@@ -167,6 +188,7 @@ pub struct SurrogateCompareUiResult {
     )>,
     /// Observed data (x, y) for the parameter being sliced.
     pub observed: Vec<(f64, f64)>,
+    pub feasibility: Vec<tdashboard_analysis::dataframe::FeasibilityState>,
     /// Name of the parameter being sliced.
     pub param_name: String,
     pub objective_name: String,
@@ -181,16 +203,16 @@ pub struct SurrogateCompareUiResult {
 pub enum AppMessage {
     ConsumerDelivery {
         consumer: u64,
-        slot: super::analysis_job::DeliverySlot,
+        slot: DeliverySlot,
         message: Box<AppMessage>,
     },
     SharedAnalysis {
-        slot: super::analysis_job::DeliverySlot,
+        slot: DeliverySlot,
         result: tdashboard_analysis::session::ResultHandle,
     },
-    AnalysisUnavailable(super::analysis_job::DeliverySlot),
+    AnalysisUnavailable(DeliverySlot),
     AnalysisCompleted {
-        slot: super::analysis_job::DeliverySlot,
+        slot: DeliverySlot,
         completion: tdashboard_analysis::session::AnalysisCompletion,
     },
     JournalScanned {
@@ -222,8 +244,7 @@ pub enum AppMessage {
     },
     /// For Sensitivity Heatmap: sensitivity matrix of all parameters × all objectives for the selected method.
     SensitivityHeatmapDone {
-        metric: crate::ui::widgets::importance_chart::ImportanceMetric,
-        feasible_only: bool,
+        key: (u8, bool),
         result: HeatmapMatrix,
     },
     SobolDone {
@@ -300,6 +321,7 @@ pub enum AppMessage {
     /// Observed Contour grid generation has completed (interpolation of observed points).
     ObservedContourDone(ObservedContourResult),
     ObservedContourFailed(String),
+    RepresentativesDone(Result<tdashboard_analysis::representatives::Representatives, String>),
     /// Surrogate fitting + validation has completed (the optimization stage is a separate message).
     SurrogateFitDone(std::sync::Arc<tdashboard_analysis::surrogate_opt::TrainedSurrogate>),
     SurrogateFitFailed(String),

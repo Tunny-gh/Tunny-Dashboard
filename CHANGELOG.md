@@ -13,6 +13,32 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Added
 
+- **Pareto Only** in Parallel Coordinates and Pareto Scatter 2D/3D intersects
+  the current selection with the feasible Study front. Chart CSV and clipboard
+  exports now follow the selection, including empty results.
+- Preview CSV and JSONL tables in Trial Details and inspect STL and OBJ
+  geometry in a dedicated offline window.
+- **Representative Selection 2D and 3D** preview diverse trials using MaxMin, DPP,
+  Facility Location, ProtoDash or k-Medoids. Choose additional feasible
+  designs around pinned trials. Multi-objective studies start on the Pareto
+  front. Teal diamonds mark new representatives. Review separation and
+  coverage and apply the result in one undoable step.
+- Select a canvas group and press **Delete** to dissolve the group while
+  keeping its widgets in place.
+- **Slice Chart** distinguishes infeasible trials and trials with unverified
+  feasibility in the plot, legend and hover details. Only feasible trials can
+  be highlighted as Best or Pareto.
+- **Rank Plot 2D/3D**, **PCA Biplot**, **Observed Contour**, **Compare Surrogates**
+  and the **Surrogate Optimizer** validation plot use circles for feasible
+  trials, crosses for violations and diamonds for unverified feasibility.
+- **Log X** and **Log Y** independently switch the axes of 2D plots with
+  trial selection to logarithmic scales. Each axis requires positive values
+  and returns to linear if a reload introduces zero or a negative value.
+- **Trial Details** lists feasibility and the recorded value of each constraint
+  above **User Attributes**. A dash marks a missing value.
+- In **Trial Details**, click **Enlarge** below an image or click the image
+  itself to fit it to the dialog. Click the enlarged image or choose
+  **Back to details** to return.
 - **Constraint History** shows individual constraints and total violation by
   Study trial number. **Normalize** calculates scales automatically, with
   optional manual overrides saved per Study.
@@ -45,11 +71,35 @@ and `Security` as needed — omit headings that have nothing under them.
   using the **Compare** palette when the selected Studies have matching
   objectives and optimization directions.
 - Left-drag with **Rectangle** or **Lasso** to select trials in Pareto Scatter
-  2D, Optimization History, Cluster Scatter 2D, Rank Plot 2D, PCA Biplot, MCDM
-  Scatter Chart 2D, and Slice Chart.
+  2D, Optimization History, Constraint History, Cluster Scatter 2D, Rank Plot
+  2D, PCA Biplot, MCDM Scatter Chart 2D, and Slice Chart.
 
 ### Changed
 
+- **MCDM Scatter Chart 3D** uses only objective axes and requires at least
+  three objectives. Rank determines color. Score axes remain available in 2D.
+- **Selection & Comparison** groups Representative Selection, MCDM Scatter
+  2D and 3D, Radar Comparison and Comparison Table in the widget picker.
+- **Trial Table** and its CSV now follow the shared selection in Study order.
+  A cleared filter shows all trials. A filter with no matches shows none.
+  Pinning a trial no longer adds it to a filtered table. The table CSV
+  omits `cluster_id`. Export the cluster scatter plot for assignments.
+- **Rank Plot 2D/3D** and their CSV exports rank feasible trials by objective
+  first, followed by infeasible trials in order of increasing total violation.
+  Unverified trials receive the worst percentile.
+- **Pareto Scatter** and **Artifact Animation** use the same total violation
+  as Rank Plot. Negative constraint values no longer offset violations.
+- **Compare Surrogates** anchors prediction curves on the best feasible trial
+  and labels the objective-only fallback when none are feasible.
+- In 2D plots with trial selection, double-click the left button to clear
+  that plot's filter. Drag the middle button to zoom into a rectangle and
+  double-click it to restore the full view.
+- Best results, optimization history and reports use the constraints recorded
+  on each trial, matching Optuna 5.1. Introducing another constraint no longer
+  excludes earlier trials. A missing value remains blank in its own column.
+- Grasshopper and process runs save named constraints and UTC timestamps,
+  including when resuming a legacy Journal. Offset-aware timestamps display
+  in local time and older timestamps retain their original clock time.
 - Large Optuna Journal Studies load faster, and the canvas skips chart work
   outside the viewport. Moving widgets, selecting groups, and resizing the
   window do less work when charts contain many trials. Parallel Coordinates
@@ -71,8 +121,8 @@ and `Security` as needed — omit headings that have nothing under them.
   The **Actions** menu lists save, copy, and help commands.
 - Optimization History, Timeline, and Intermediate Values dim trials outside the
   group selection. History computes Best Value and Moving Average from selected
-  trials and shows their original trial numbers. Trial Table and Artifact
-  Gallery follow the selection in every mode. Distribution and correlation
+  trials and shows their original trial numbers. Artifact Gallery follows
+  the selection in every mode. Distribution and correlation
   charts, Scatter Matrix, EDF, and Observed Contour use selected observations.
   More scatter plots highlight the selection, and Artifact Animation filters its
   playback and GIF frames to selected trials.
@@ -91,10 +141,15 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Removed
 
+- Removed **MCDM Ranking** and the **Trial Table** mode selector. Click a
+  point in an MCDM or cluster scatter plot to see its rank or cluster.
 - Removed the left panel, including its parameter sliders, Study Info, and
   single-objective Convergence card.
 
 ### Fixed
+
+- Histograms keep bin edges finite across extreme ranges and count values on
+  interior boundaries in the bin that starts there.
 
 - Widget tiles in the right panel highlight as soon as they scroll under the
   pointer. The panel loads icon graphics as they come into view, reducing the
@@ -102,7 +157,7 @@ and `Security` as needed — omit headings that have nothing under them.
 - Pareto Scatter 2D, Slice Chart, Optimization History, 1D PDP, and Observed
   Contour 2D label their axes with the plotted objectives or parameters. Box
   and violin plots show the grouping variable below their category labels.
-  Importance Charts, MCDM Ranking, and Dendrogram label their axes.
+  Importance Charts and Dendrogram label their axes.
 - Windows source builds using Cargo 1.100 place the LightGBM DLL beside the
   executable so the app starts from `cargo run` and editor tasks.
 - Opening an Optuna Journal now restores Study IDs and trials correctly after a

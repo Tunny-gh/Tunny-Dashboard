@@ -12,10 +12,9 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use tdashboard_io::{rdb::RdbUrl, storage::ReadSource};
+use tunny_dashboard::app::message_handler::MessageHandler;
 use tunny_dashboard::state::messages::AppMessage;
-use tunny_dashboard::state::{
-    app_state::AppState, journal_studies::JournalStudies, message_handler::MessageHandler,
-};
+use tunny_dashboard::state::{app_state::AppState, journal_studies::JournalStudies};
 use tunny_dashboard::ui::widget_states::WidgetStates;
 
 const TEST_DB_URL: &str = "postgresql://tunny:tunnypass@127.0.0.1:5432/tunny_test";
@@ -51,9 +50,17 @@ fn load_single_study_task_loads_mo_constrained() {
     let mut widgets = WidgetStates::default();
     let mut loading = true;
     let mut error = None;
+    let mut dialogs = Default::default();
     while loading {
         let message = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        MessageHandler::handle(message, &mut state, &mut widgets, &mut loading, &mut error);
+        MessageHandler::handle(
+            message,
+            &mut state,
+            &mut widgets,
+            &mut loading,
+            &mut error,
+            &mut dialogs,
+        );
     }
     assert!(error.is_none());
     assert!(state.current_study.unwrap().view.row_count() > 0);

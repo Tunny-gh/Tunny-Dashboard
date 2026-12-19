@@ -34,9 +34,7 @@ pub(super) fn build_all_trials_csv(
         .trial_ids
         .iter()
         .enumerate()
-        .filter_map(|(row, &id)| {
-            (includes_trial(filter, id) || app_state.pinned_trials.contains(&id)).then_some(row)
-        })
+        .filter_map(|(row, &id)| includes_trial(filter, id).then_some(row))
         .collect();
     Some(crate::io::export::build_trial_table_csv_from_view(
         &study.view,

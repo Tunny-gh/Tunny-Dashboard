@@ -63,7 +63,17 @@ pub(crate) struct WidgetFilter {
     pub(crate) marks: FilterMarks,
 }
 
-pub(crate) type WidgetFilters = HashMap<u64, WidgetFilter>;
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct WidgetFilters {
+    pub(crate) members: HashMap<u64, WidgetFilter>,
+    front: Option<Arc<HashSet<u32>>>,
+}
+
+impl WidgetFilters {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.members.is_empty() && self.front.is_none()
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct TrialSelection {
@@ -75,6 +85,20 @@ pub struct TrialSelection {
 }
 
 impl TrialSelection {
+    pub(crate) fn pareto_only(&self) -> bool {
+        self.filters.front.is_some()
+    }
+
+    pub(crate) fn toggle_pareto(&mut self, view: &StudyView) {
+        let mut filters = self.filters.clone();
+        filters.front = if self.pareto_only() {
+            None
+        } else {
+            Some(Arc::new(view.front_ids()))
+        };
+        self.commit(filters);
+    }
+
     pub fn filter(&self) -> TrialFilter<'_> {
         self.selected.as_deref()
     }
@@ -92,24 +116,40 @@ impl TrialSelection {
             }),
             TrialSelectionChange::Clear => None,
         };
-        if self.filters.get(&member) == filter.as_ref() {
+        if self.filters.members.get(&member) == filter.as_ref() {
             return false;
         }
         let mut filters = self.filters.clone();
         if let Some(filter) = filter {
-            filters.insert(member, filter);
+            filters.members.insert(member, filter);
         } else {
-            filters.remove(&member);
+            filters.members.remove(&member);
         }
         self.commit(filters);
         true
+    }
+
+    pub(crate) fn replace(&mut self, member: u64, ids: HashSet<u32>) {
+        let filters = WidgetFilters {
+            front: None,
+            members: HashMap::from([(
+                member,
+                WidgetFilter {
+                    ids: Arc::new(ids),
+                    marks: FilterMarks::Region,
+                },
+            )]),
+        };
+        if self.filters != filters {
+            self.commit(filters);
+        }
     }
 
     pub(crate) fn clear(&mut self) -> bool {
         if self.filters.is_empty() {
             return false;
         }
-        self.commit(WidgetFilters::new());
+        self.commit(WidgetFilters::default());
         true
     }
 
@@ -136,30 +176,34 @@ impl TrialSelection {
     }
 
     fn recompute(&mut self) {
-        let selected =
-            self.filters
-                .values()
-                .min_by_key(|filter| filter.ids.len())
-                .map(|smallest| {
-                    if self.filters.len() == 1 {
-                        return smallest.ids.clone();
-                    }
-                    let ids =
-                        smallest.ids.iter().copied().filter(|id| {
-                            self.filters.values().all(|filter| filter.ids.contains(id))
-                        });
-                    Arc::new(ids.collect())
-                });
+        let sets = self
+            .filters
+            .members
+            .values()
+            .map(|f| &f.ids)
+            .chain(&self.filters.front);
+        let selected = sets.clone().min_by_key(|ids| ids.len()).map(|smallest| {
+            if sets.clone().nth(1).is_none() {
+                return smallest.clone();
+            }
+            Arc::new(
+                smallest
+                    .iter()
+                    .copied()
+                    .filter(|id| sets.clone().all(|set| set.contains(id)))
+                    .collect(),
+            )
+        });
         if self.selected != selected {
             self.selected = selected;
         }
     }
 
     pub(crate) fn remove_sources(&mut self, keep: impl Fn(u64) -> bool) {
-        self.filters.retain(|&member, _| keep(member));
+        self.filters.members.retain(|&member, _| keep(member));
         for history in [&mut self.undo, &mut self.redo] {
             for filters in history.iter_mut() {
-                filters.retain(|&member, _| keep(member));
+                filters.members.retain(|&member, _| keep(member));
             }
             history.dedup();
             if history.last() == Some(&self.filters) {
@@ -183,13 +227,20 @@ impl TrialSelection {
         }
     }
 
-    pub(crate) fn refresh(&mut self, live: &HashSet<u32>) {
+    pub(crate) fn refresh(
+        &mut self,
+        live: &HashSet<u32>,
+        front: &mut impl FnMut() -> Arc<HashSet<u32>>,
+    ) {
         let mut refreshed = HashMap::new();
         for filters in std::iter::once(&mut self.filters)
             .chain(&mut self.undo)
             .chain(&mut self.redo)
         {
-            for filter in filters.values_mut() {
+            if filters.front.is_some() {
+                filters.front = Some(front());
+            }
+            for filter in filters.members.values_mut() {
                 let old = &filter.ids;
                 filter.ids = refreshed
                     .entry(Arc::as_ptr(old))
@@ -271,7 +322,7 @@ mod tests {
         );
         selection.clear();
         selection.remove_sources(|member| member != 20);
-        selection.refresh(&HashSet::from([1, 3]));
+        selection.refresh(&HashSet::from([1, 3]), &mut || unreachable!());
         selection.undo();
         assert_eq!(selection.filter(), Some(&HashSet::from([3])));
         selection.undo();

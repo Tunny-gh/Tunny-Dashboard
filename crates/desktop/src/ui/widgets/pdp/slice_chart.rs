@@ -1,28 +1,27 @@
-use crate::ui::widgets::region_selection::RegionSelection;
 use std::collections::HashMap;
 
+use super::pdp_chart::{classify_observed, ObservedKind};
 use crate::io::artifacts::ArtifactEntry;
+use crate::state::filter::{includes_trial, TrialFilter};
 use crate::state::types::{Direction, StudyContext, StudyView};
-use crate::theme::chart_colors::{COLOR_NON_PARETO, COLOR_PARETO};
+use crate::theme::chart_colors::COLOR_UNSELECTED_POINT;
+use crate::ui::widgets::common::log_scale::LogAxes;
 use crate::ui::widgets::common::plot_legend::AutoLegend;
-use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
 use crate::ui::widgets::common::range_math::value_range;
+use crate::ui::widgets::region_selection::RegionSelection;
 use crate::ui::widgets::trial_detail_modal::{
-    axis_row, resolve_click_hover, show_hover_tooltip, TrialDetailModal, TrialDetailTarget,
+    axis_row, push_feasible_row, resolve_click_hover, show_hover_tooltip, TrialDetailModal,
+    TrialDetailTarget,
 };
 
-/// A Slice scatter widget of parameter vs. objective function.
-///
-/// Plots the selected parameter value on the X axis and the selected objective function
-/// value on the Y axis, highlighting Pareto-optimal (pareto_rank == 0) trials with the
-/// accent color.
+/// Observed parameter vs. objective values, highlighting the feasible best or Pareto front.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct SliceChart {
+    pub(crate) log_axes: LogAxes,
     pub selected_param_idx: usize,
     pub selected_obj_idx: usize,
-    /// Y axis (objective function) log-scale toggle
-    pub log_scale: bool,
     /// Trial detail modal opened by clicking a point.
     #[serde(skip)]
     pub detail_modal: TrialDetailModal,
@@ -34,7 +33,7 @@ impl SliceChart {
         ui: &mut egui::Ui,
         study: &StudyContext,
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
-        filter: crate::state::filter::TrialFilter<'_>,
+        filter: TrialFilter<'_>,
         region: &mut RegionSelection,
     ) {
         let view = &study.view;
@@ -85,12 +84,6 @@ impl SliceChart {
                         ui.selectable_value(&mut self.selected_obj_idx, i, name);
                     }
                 });
-
-            // Y axis log-scale toggle (same behavior as the optimization history chart)
-            ui.separator();
-            if ui.selectable_label(self.log_scale, "Log Scale").clicked() {
-                self.log_scale = !self.log_scale;
-            }
         });
 
         let param_name = &param_names[self.selected_param_idx];
@@ -98,124 +91,107 @@ impl SliceChart {
 
         let is_single = directions.len() == 1;
         let minimize = is_single && matches!(directions.first(), Some(Direction::Minimize));
-        let (highlighted_pts, normal_pts, dimmed, best) = plot_points(
-            view, param_name, obj_names, obj_idx, is_single, minimize, filter,
-        );
-
-        let (highlight_label, normal_label) = if is_single {
-            ("Best", "Trials")
-        } else {
-            ("Pareto", "Non-Pareto")
+        let candidates = compute_hit_candidates(view, param_name, obj_names, obj_idx);
+        let axes = self.log_axes.controls(ui, candidates.iter().map(|p| p.2));
+        let mut hit_candidates = Vec::with_capacity(candidates.len());
+        let points = plot_points(view, candidates, is_single, minimize, filter);
+        let feas = view.feasibility();
+        let (highlight_label, normal_label) = match (is_single, feas.has_constraints()) {
+            (true, true) => ("Best (feasible)", "Feasible"),
+            (false, true) => ("Pareto (feasible)", "Non-Pareto (feasible)"),
+            (true, false) => ("Best", "Trials"),
+            (false, false) => ("Pareto", "Non-Pareto"),
         };
-
-        // In log-scale mode, draw with the Y value converted via log10. Only positive
-        // values are converted; values <= 0 are passed through unchanged (since log10 is
-        // undefined for them).
-        let log_scale = self.log_scale;
-        let apply_log = |[x, y]: [f64; 2]| -> [f64; 2] {
-            [x, if log_scale && y > 0.0 { y.log10() } else { y }]
-        };
-
-        // Candidates for point-click hit testing (trial_id, row index, plot coordinates).
-        // The plot coordinates use the log-converted Y to match the drawing.
-        let hit_candidates =
-            compute_hit_candidates(view, param_name, obj_names, obj_idx, log_scale);
 
         let plot_name = "slice_chart_plot";
-        let mut plot = egui_plot::Plot::new(plot_name)
-            .unified_nav()
-            .allow_boxed_zoom(false)
+        let plot = egui_plot::Plot::new(plot_name)
+            .trial_nav(ui, axes)
             .x_axis_label(param_name)
             .y_axis_label(&obj_names[obj_idx]);
-        if log_scale {
-            plot = crate::ui::widgets::common::log_scale::apply_log_y_axis(plot, ui);
-        }
 
-        let mut clicked_detail: Option<(u32, usize)> = None;
-        // The point currently under the mouse hover (trial_id, row index). Used for tooltip display.
-        let mut hovered_detail: Option<(u32, usize)> = None;
+        let memory =
+            egui_plot::PlotMemory::load(ui.ctx(), ui.make_persistent_id(egui::Id::new(plot_name)));
         let response = plot.show_with_auto_legend(ui, |plot_ui| {
-            apply_wheel_zoom(plot_ui);
-            // Detects the target of a point click/hover.
-            (clicked_detail, hovered_detail) = resolve_click_hover(plot_ui, &hit_candidates);
-            if !dimmed.is_empty() {
-                let pts: egui_plot::PlotPoints = dimmed.into_iter().map(apply_log).collect();
+            apply_trial_navigation(plot_ui, axes);
+            for (name, color, radius, group) in [
+                (
+                    "Unselected Trials",
+                    COLOR_UNSELECTED_POINT(),
+                    1.5,
+                    points.dimmed,
+                ),
+                (
+                    ObservedKind::Unverified.label(),
+                    ObservedKind::Unverified.color(),
+                    2.0,
+                    points.unverified,
+                ),
+                (
+                    ObservedKind::Infeasible.label(),
+                    ObservedKind::Infeasible.color(),
+                    2.0,
+                    points.infeasible,
+                ),
+                (
+                    normal_label,
+                    ObservedKind::NonPareto.color(),
+                    1.5,
+                    points.normal,
+                ),
+                (
+                    highlight_label,
+                    ObservedKind::Pareto.color(),
+                    3.0,
+                    points.highlighted,
+                ),
+            ] {
+                if group.is_empty() {
+                    continue;
+                }
+                let visible = !memory
+                    .as_ref()
+                    .is_some_and(|m| m.hidden_items.contains(&egui::Id::new(name)));
+                let pts: egui_plot::PlotPoints = group
+                    .into_iter()
+                    .map(|(id, row, raw)| {
+                        let point = axes.point(raw);
+                        if visible {
+                            hit_candidates.push((id, row, point));
+                        }
+                        point
+                    })
+                    .collect();
                 plot_ui.points(
-                    egui_plot::Points::new("Unselected Trials", pts)
-                        .color(crate::theme::chart_colors::COLOR_UNSELECTED_POINT())
-                        .radius(1.5),
+                    egui_plot::Points::new(name, pts)
+                        .color(color)
+                        .radius(radius),
                 );
             }
-            if !normal_pts.is_empty() {
-                let pts: egui_plot::PlotPoints = normal_pts.into_iter().map(apply_log).collect();
-                plot_ui.points(
-                    egui_plot::Points::new(normal_label, pts)
-                        .color(COLOR_NON_PARETO())
-                        .radius(1.5),
-                );
-            }
-            if !highlighted_pts.is_empty() {
-                let pts: egui_plot::PlotPoints =
-                    highlighted_pts.into_iter().map(apply_log).collect();
-                plot_ui.points(
-                    egui_plot::Points::new(highlight_label, pts)
-                        .color(COLOR_PARETO())
-                        .radius(3.0),
-                );
-            }
+            // Hit-test the topmost series first when trials coincide.
+            hit_candidates.reverse();
+            resolve_click_hover(plot_ui, &hit_candidates)
         });
-
-        let objective = view.numeric_column(&obj_names[obj_idx]);
-        region.interact_visible(
-            ui,
-            &response,
-            Some(plot_name),
-            hit_candidates.iter().copied(),
-            |trial, row, hidden| {
-                let name = if !crate::state::filter::includes_trial(filter, trial) {
-                    "Unselected Trials"
-                } else {
-                    let highlighted = if is_single {
-                        objective
-                            .and_then(|col| col.get(row))
-                            .is_some_and(|&value| value == best)
-                    } else {
-                        view.pareto_rank.get(row).copied().unwrap_or(0) == 0
-                    };
-                    if highlighted {
-                        highlight_label
-                    } else {
-                        normal_label
-                    }
-                };
-                !hidden.hidden_items.contains(&egui::Id::new(name))
-            },
-        );
+        let (clicked_detail, hovered_detail) = response.inner;
+        region.interact(ui, &response, hit_candidates);
 
         // If there's a hovered point, show a summary tooltip at the pointer position.
         if let Some((_, row)) = hovered_detail {
             let trial_number = view.df.get_trial_number(row).unwrap_or(row as u32);
-            let rank = view.pareto_rank.get(row).copied().unwrap_or(0);
-            let obj_label = obj_names.get(obj_idx).cloned().unwrap_or_default();
-            let obj_col = obj_names
-                .get(obj_idx)
-                .and_then(|name| view.numeric_column(name));
-            let rows = vec![
+            let obj_label = &obj_names[obj_idx];
+            let mut rows = vec![
                 axis_row(param_name, view.numeric_column(param_name), row),
-                axis_row(&obj_label, obj_col, row),
-                ("Pareto Rank".to_string(), rank.to_string()),
+                axis_row(obj_label, view.numeric_column(obj_label), row),
             ];
+            rows.extend(rank_context(view, row));
+            push_feasible_row(&mut rows, feas, row);
             show_hover_tooltip(ui, "slice_hover_tooltip", trial_number, &rows);
         }
 
-        // A point click opens the trial detail modal (scatter plot info = Pareto rank).
         if let Some((trial_id, row)) = clicked_detail {
-            let rank = view.pareto_rank.get(row).copied().unwrap_or(0);
-            let context = vec![("Pareto Rank".to_string(), rank.to_string())];
             self.detail_modal.open(TrialDetailTarget {
                 trial_id,
                 row_index: row,
-                context,
+                context: rank_context(view, row),
             });
         }
 
@@ -224,16 +200,22 @@ impl SliceChart {
     }
 }
 
-/// Returns candidates for point-click hit testing (trial_id, row index, plot coordinates [x, y]).
-/// When `log_scale` is enabled, Y is log10-converted to match the drawing position.
-/// Points with NaN/Inf are skipped.
+fn rank_context(view: &StudyView, row: usize) -> Vec<(String, String)> {
+    if !view.feasibility().is_feasible(row) {
+        return Vec::new();
+    }
+    let rank = view.pareto_rank.get(row).copied().unwrap_or(0);
+    vec![("Pareto Rank".to_string(), rank.to_string())]
+}
+
+type Candidate = (u32, usize, [f64; 2]);
+
 fn compute_hit_candidates(
     view: &StudyView,
     param_name: &str,
     obj_names: &[String],
     obj_idx: usize,
-    log_scale: bool,
-) -> Vec<(u32, usize, [f64; 2])> {
+) -> Vec<Candidate> {
     let param_col = view.numeric_column(param_name);
     let obj_col = obj_names
         .get(obj_idx)
@@ -249,99 +231,58 @@ fn compute_hit_candidates(
                 return None;
             }
             let trial_id = view.trial_ids.get(i).copied().unwrap_or(i as u32);
-            let y_plot = if log_scale && y > 0.0 { y.log10() } else { y };
-            Some((trial_id, i, [x, y_plot]))
+            Some((trial_id, i, [x, y]))
         })
         .collect()
 }
 
-/// Computes the drawing points of the Slice chart from a view (a testable pure function).
-///
-/// - Returns a point series with the parameter matching `param_name` on the X axis and
-///   the objective function `obj_names[obj_idx]` on the Y axis
-/// - When `single_objective=true`: classifies the trial with the best value (minimum for
-///   minimize, maximum for maximize) into the 1st tuple element and the rest into the 2nd
-/// - When `single_objective=false`: classifies pareto_rank == 0 into the 1st element and
-///   the rest into the 2nd
-/// - Returns empty when `param_name` doesn't exist in the view, or `obj_idx` is out of range
-/// - Skips NaN/Inf values
-#[cfg(test)]
-fn compute_plot_points(
-    view: &StudyView,
-    param_name: &str,
-    obj_names: &[String],
-    obj_idx: usize,
-    single_objective: bool,
-    minimize: bool,
-) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
-    let (highlighted, normal, _, _) = plot_points(
-        view,
-        param_name,
-        obj_names,
-        obj_idx,
-        single_objective,
-        minimize,
-        None,
-    );
-    (highlighted, normal)
+#[derive(Default)]
+struct SlicePoints {
+    highlighted: Vec<Candidate>,
+    normal: Vec<Candidate>,
+    infeasible: Vec<Candidate>,
+    unverified: Vec<Candidate>,
+    dimmed: Vec<Candidate>,
 }
-
-type SlicePointSeries = (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 2]>, f64);
 
 fn plot_points(
     view: &StudyView,
-    param_name: &str,
-    obj_names: &[String],
-    obj_idx: usize,
+    candidates: Vec<Candidate>,
     single_objective: bool,
     minimize: bool,
-    filter: crate::state::filter::TrialFilter<'_>,
-) -> SlicePointSeries {
-    let param_col = view.numeric_column(param_name);
-    let obj_col = obj_names
-        .get(obj_idx)
-        .and_then(|name| view.numeric_column(name));
-    let (Some(params), Some(objs)) = (param_col, obj_col) else {
-        return (vec![], vec![], vec![], f64::NAN);
-    };
-
-    // Collect valid points (skipping NaN/Inf)
-    let valid: Vec<(usize, f64, f64, u32)> = (0..view.row_count())
-        .filter_map(|i| {
-            let x = params.get(i).copied()?;
-            let y = objs.get(i).copied()?;
-            if !x.is_finite() || !y.is_finite() {
-                return None;
-            }
-            let rank = view.pareto_rank.get(i).copied().unwrap_or(0);
-            Some((i, x, y, rank))
-        })
-        .collect();
-
+    filter: TrialFilter<'_>,
+) -> SlicePoints {
+    let feas = view.feasibility();
     let best = if single_objective {
-        let y_range = value_range(valid.iter().map(|(_, _, y, _)| *y));
-        if minimize {
-            y_range.map(|(mn, _)| mn).unwrap_or(f64::INFINITY)
-        } else {
-            y_range.map(|(_, mx)| mx).unwrap_or(f64::NEG_INFINITY)
-        }
+        value_range(
+            candidates
+                .iter()
+                .filter(|(_, row, _)| feas.is_feasible(*row))
+                .map(|(_, _, [_, y])| *y),
+        )
+        .map(|(min, max)| if minimize { min } else { max })
     } else {
-        f64::NAN
+        None
     };
-    let mut highlighted = Vec::new();
-    let mut normal = Vec::new();
-    let mut dimmed = Vec::new();
-    for (row, x, y, rank) in valid {
-        let trial_id = view.trial_ids.get(row).copied().unwrap_or(row as u32);
-        if !crate::state::filter::includes_trial(filter, trial_id) {
-            dimmed.push([x, y]);
-        } else if (single_objective && y == best) || (!single_objective && rank == 0) {
-            highlighted.push([x, y]);
+    let mut points = SlicePoints::default();
+    for candidate @ (trial, row, [_, y]) in candidates {
+        if !includes_trial(filter, trial) {
+            points.dimmed.push(candidate);
+            continue;
+        }
+        let rank = if single_objective {
+            u32::from(Some(y) != best)
         } else {
-            normal.push([x, y]);
+            view.pareto_rank.get(row).copied().unwrap_or(0)
+        };
+        match classify_observed(feas.state(row), rank) {
+            ObservedKind::Pareto => points.highlighted.push(candidate),
+            ObservedKind::NonPareto => points.normal.push(candidate),
+            ObservedKind::Infeasible => points.infeasible.push(candidate),
+            ObservedKind::Unverified => points.unverified.push(candidate),
         }
     }
-    (highlighted, normal, dimmed, best)
+    points
 }
 
 #[cfg(test)]
@@ -352,6 +293,15 @@ mod tests {
     use tdashboard_analysis::dataframe::{DataFrame, TrialRow as CoreRow};
 
     fn make_view(param_vals: &[f64], obj_vals: &[f64], pareto_ranks: Vec<u32>) -> StudyView {
+        make_constrained_view(param_vals, obj_vals, pareto_ranks, &[])
+    }
+
+    fn make_constrained_view(
+        param_vals: &[f64],
+        obj_vals: &[f64],
+        pareto_ranks: Vec<u32>,
+        constraints: &[f64],
+    ) -> StudyView {
         let n = param_vals.len();
         let core_rows: Vec<CoreRow> = (0..n)
             .map(|i| CoreRow {
@@ -364,7 +314,7 @@ mod tests {
                 user_attrs_numeric: HashMap::new(),
                 user_attrs_string: HashMap::new(),
                 user_attrs_json: HashMap::new(),
-                constraint_values: vec![],
+                constraint_values: constraints.get(i).copied().into_iter().collect(),
             })
             .collect();
         let df = DataFrame::from_trials(
@@ -376,6 +326,92 @@ mod tests {
             0,
         );
         StudyView::new(Arc::new(df), pareto_ranks)
+    }
+
+    fn compute_plot_points(
+        view: &StudyView,
+        param: &str,
+        objectives: &[String],
+        index: usize,
+        single: bool,
+        minimize: bool,
+    ) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
+        let candidates = compute_hit_candidates(view, param, objectives, index);
+        let points = plot_points(view, candidates, single, minimize, None);
+        let coords = |group: Vec<Candidate>| group.into_iter().map(|p| p.2).collect();
+        (coords(points.highlighted), coords(points.normal))
+    }
+
+    #[test]
+    fn only_feasible_values_compete_for_best_or_pareto() {
+        let view = make_constrained_view(
+            &[1., 2., 3., 4.],
+            &[1., 2., 3., 4.],
+            vec![0, 1, 0, 0],
+            &[1., 0., -1., f64::NAN],
+        );
+        let candidates = compute_hit_candidates(&view, "x", &["obj0".into()], 0);
+        for (single, minimize, expected) in [(true, true, 1), (true, false, 2), (false, false, 2)] {
+            let points = plot_points(&view, candidates.clone(), single, minimize, None);
+            assert_eq!(points.highlighted, [candidates[expected]]);
+            assert_eq!(points.infeasible, [candidates[0]]);
+            assert_eq!(points.unverified, [candidates[3]]);
+        }
+        assert!(rank_context(&view, 0).is_empty());
+        assert!(rank_context(&view, 3).is_empty());
+        let selected = [0, 2].into_iter().collect();
+        let points = plot_points(&view, candidates.clone(), true, true, Some(&selected));
+        assert_eq!(points.dimmed, [candidates[1], candidates[3]]);
+        assert_eq!(points.normal, [candidates[2]]);
+        assert!(points.highlighted.is_empty());
+    }
+
+    #[test]
+    fn no_feasible_trials_show_only_constraint_series_in_the_legend() {
+        let study = StudyContext {
+            meta: crate::state::types::StudyMeta {
+                study_id: 1,
+                name: "slice".into(),
+                directions: vec![Direction::Minimize],
+                completed_trials: 2,
+                param_names: vec!["x".into()],
+                objective_names: vec!["obj0".into()],
+                param_bounds: Default::default(),
+            },
+            view: make_constrained_view(&[1., 2.], &[1., 2.], vec![0, 0], &[1., f64::NAN]),
+            pareto_indices: vec![],
+        };
+        let ctx = egui::Context::default();
+        let mut chart = SliceChart::default();
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900., 600.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                chart.show(
+                    ui,
+                    &study,
+                    &HashMap::new(),
+                    None,
+                    &mut RegionSelection::default(),
+                )
+            },
+        );
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert!(labels.contains(&"Infeasible"));
+        assert!(labels.contains(&"Feasibility unverified"));
+        assert!(!labels.iter().any(|label| label.starts_with("Best")));
     }
 
     fn make_empty_view() -> StudyView {

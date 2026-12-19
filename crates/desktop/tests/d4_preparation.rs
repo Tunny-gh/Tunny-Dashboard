@@ -315,7 +315,21 @@ fn nominal_numeric_looking_categories_remain_ready_unsupported_ridge_data_not_a_
 #[test]
 fn model_preparation_owns_the_fitted_dependency_and_rejects_missing_or_retargeted_models() {
     use tdashboard_analysis::surrogate_opt::*;
-    let input = study(12, 1, true, |_, _| {});
+    let input = study(13, 1, true, |i, t| {
+        if i == 1 {
+            Arc::make_mut(&mut t.parameters).clear();
+        }
+        t.constraints = ConstraintObservation {
+            present: true,
+            values: vec![Number(match i {
+                4 => 1.0,
+                7 => f64::NAN,
+                _ => 0.0,
+            })]
+            .into(),
+            ..Default::default()
+        };
+    });
     let mut s = AnalysisSession::default();
     assert!(matches!(
         s.prepare(vec![input.clone()], request(AnalysisKind::Optimize), &[]),
@@ -347,11 +361,23 @@ fn model_preparation_owns_the_fitted_dependency_and_rejects_missing_or_retargete
             param_bounds: Some(data.bounds.clone()),
         };
         let mut model = fit_surrogate_with_validation(&req)?;
-        model.bind_fit_key(key.clone(), &p.row_maps()[0]);
+        model.bind_fit_key(key.clone(), p);
         Ok(model)
     });
     let result = s.complete(completion).unwrap();
     let model = result.payload::<TrainedSurrogate>().unwrap().unwrap();
+    let report = &model.validation;
+    assert_eq!(report.oof_feasibility.len(), 12);
+    for (&(actual, _), &state) in report.oof_pairs.iter().zip(&report.oof_feasibility) {
+        assert_eq!(
+            state,
+            match actual as usize {
+                4 => FeasibilityState::Infeasible,
+                7 => FeasibilityState::Unverified,
+                _ => FeasibilityState::Feasible,
+            }
+        );
+    }
     let p = s
         .prepare_models(
             vec![input],
@@ -370,6 +396,42 @@ fn model_preparation_owns_the_fitted_dependency_and_rejects_missing_or_retargete
             Models::Single(model)
         )
         .is_err());
+}
+
+#[test]
+fn comparison_prefers_a_feasible_anchor_and_keeps_all_observations() {
+    for (all_infeasible, expected) in [(false, 2.), (true, 0.)] {
+        let input = study(5, 1, true, |i, t| {
+            t.constraints = ConstraintObservation {
+                present: true,
+                values: vec![Number(if all_infeasible || i == 0 {
+                    1.0
+                } else if i == 1 {
+                    f64::NAN
+                } else {
+                    0.0
+                })]
+                .into(),
+                ..Default::default()
+            };
+        });
+        let prepared = AnalysisSession::default()
+            .prepare_for(
+                vec![input],
+                request(AnalysisKind::Compare),
+                Preparation::Compare {
+                    objective: 0,
+                    slice: 0,
+                },
+                &[],
+            )
+            .unwrap();
+        assert_eq!(
+            prepared.data().fit().anchor.as_deref(),
+            Some([expected].as_slice())
+        );
+        assert_eq!(prepared.data().fit().observed.len(), 5);
+    }
 }
 
 #[test]

@@ -45,7 +45,7 @@ pub fn build_trial_csv_from_view(
     )
 }
 
-/// Trial Table's All Trials CSV, including user attributes only when visible.
+/// Trial Table CSV, including user attributes only when visible.
 pub fn build_trial_table_csv_from_view(
     view: &StudyView,
     row_indices: &[usize],
@@ -61,7 +61,7 @@ pub fn build_trial_table_csv_from_view(
         objective_names,
         TrialCsvColumns {
             pareto_rank: true,
-            cluster_id: true,
+            cluster_id: false,
         },
         show_user_attrs,
         expand_user_attr_lists,
@@ -191,17 +191,11 @@ pub fn select_row_indices_for_export(
                 .filter(|&i| view.trial_ids.get(i).is_some_and(|id| ids.contains(id)))
                 .collect()
         }
-        ExportTarget::ParetoOnly => {
-            let pareto_set: std::collections::HashSet<u32> =
-                pareto_indices.iter().copied().collect();
-            (0..n)
-                .filter(|&i| {
-                    view.trial_ids
-                        .get(i)
-                        .is_some_and(|id| pareto_set.contains(id))
-                })
-                .collect()
-        }
+        ExportTarget::ParetoOnly => pareto_indices
+            .iter()
+            .map(|&row| row as usize)
+            .filter(|&row| row < n)
+            .collect(),
     }
 }
 

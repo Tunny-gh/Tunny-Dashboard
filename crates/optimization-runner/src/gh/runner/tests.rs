@@ -1,9 +1,9 @@
-use super::validate::{constrained_penalty_fitness, FAIL_PENALTY};
 use super::*;
 use crate::gh::fixtures::sample_ghx;
 use crate::gh::problem::extract_problem;
 use crate::test_support::parse_single_study;
-use tdashboard_io::journal::parser::OptimizationDirection;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use tdashboard_study::Direction;
 
 use crate::gh::compute::{GhAttrValue, GhEvaluation};
 
@@ -19,10 +19,7 @@ impl<F: Fn(&[f64]) -> Result<GhEvaluation, String> + Send + Sync> GhEvaluator fo
 fn test_cfg(sampler: GhSampler) -> GhRunConfig {
     GhRunConfig {
         study_name: "gh-test".to_string(),
-        directions: vec![
-            OptimizationDirection::Minimize,
-            OptimizationDirection::Maximize,
-        ],
+        directions: vec![Direction::Minimize, Direction::Maximize],
         sampler,
         n_trials: 6,
         population_size: 4,
@@ -63,6 +60,9 @@ fn recording_reuse_is_explicit_compatible_and_starts_a_fresh_invocation() {
     .unwrap();
     drop(prep);
     let prefix = std::fs::read(&path).unwrap();
+    assert!(std::str::from_utf8(&prefix)
+        .unwrap()
+        .contains(&format!("\"constraints:{}\"", problem.constraints[0].name)));
     assert!(prepare_gh_run(&path, &problem, &cfg)
         .err()
         .unwrap()
@@ -75,10 +75,7 @@ fn recording_reuse_is_explicit_compatible_and_starts_a_fresh_invocation() {
     assert!(prepare_gh_run(&path, &problem, &cfg).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), prefix);
     problem.objectives.push(second_objective);
-    cfg.directions = vec![
-        OptimizationDirection::Minimize,
-        OptimizationDirection::Maximize,
-    ];
+    cfg.directions = vec![Direction::Minimize, Direction::Maximize];
     problem.objectives[0].name = "new label".into();
     let prep = prepare_gh_run(&path, &problem, &cfg).unwrap();
     assert_eq!(prep.study_id(), first.study_id);
@@ -159,32 +156,6 @@ fn random_sampler_records_all_trials() {
     for i in 0..df.row_count() {
         assert!((area[i] - span[i] * count[i]).abs() < 1e-9);
     }
-}
-
-#[test]
-fn constrained_penalty_fitness_orders_by_violation_below_failure() {
-    // Feasible: no penalty
-    assert_eq!(constrained_penalty_fitness(2, &[-1.0, 0.0]), None);
-    assert_eq!(constrained_penalty_fitness(2, &[]), None);
-    // Infeasible: identical penalized value on every objective,
-    // ordered by total violation (constrained-domination emulation)
-    let a = constrained_penalty_fitness(2, &[0.5, -1.0]).unwrap();
-    let b = constrained_penalty_fitness(2, &[2.0, 1.0]).unwrap();
-    assert_eq!(a.len(), 2);
-    assert_eq!(a[0], a[1]);
-    assert!(a[0] < b[0], "less violation must rank better");
-    assert!(a[0] > 1e11, "penalty must dominate any real objective");
-
-    let worst_infeasible = constrained_penalty_fitness(1, &[f64::MAX]).unwrap();
-    assert!(b[0] <= worst_infeasible[0]);
-    assert!(
-        worst_infeasible[0] < FAIL_PENALTY,
-        "infeasible fitness {} must stay below FAIL_PENALTY {}",
-        worst_infeasible[0],
-        FAIL_PENALTY
-    );
-    let mild_infeasible = constrained_penalty_fitness(1, &[1e-3]).unwrap();
-    assert!(mild_infeasible[0] < FAIL_PENALTY);
 }
 
 /// A non-finite constraint value must not be treated as feasible (f64::max
@@ -386,10 +357,7 @@ fn cma_minimizes_and_maximizes_real_objective() {
     let mut problem = single_problem();
     problem.constraints.clear();
     problem.attributes.clear();
-    for direction in [
-        OptimizationDirection::Minimize,
-        OptimizationDirection::Maximize,
-    ] {
+    for direction in [Direction::Minimize, Direction::Maximize] {
         let cfg = GhRunConfig {
             sampler: GhSampler::CmaEs,
             directions: vec![direction],
@@ -410,8 +378,8 @@ fn cma_minimizes_and_maximizes_real_objective() {
         let (_, df, _) = parse_single_study(&std::fs::read(journal).unwrap(), 0).unwrap();
         let ys = df.get_numeric_column("weight").unwrap().to_vec();
         match direction {
-            OptimizationDirection::Minimize => assert!(ys.iter().any(|y| *y <= 3.1)),
-            OptimizationDirection::Maximize => assert!(ys.iter().any(|y| *y >= 11.9)),
+            Direction::Minimize => assert!(ys.iter().any(|y| *y <= 3.1)),
+            Direction::Maximize => assert!(ys.iter().any(|y| *y >= 11.9)),
         }
     }
 }

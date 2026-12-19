@@ -42,40 +42,9 @@ impl Default for ComputeConfig {
     }
 }
 
-/// A per-trial attribute value (recorded as an Optuna trial user attribute).
-/// Numeric values become numeric user-attribute columns in the dashboard;
-/// anything else is kept as text.
-#[derive(Debug, Clone, PartialEq)]
-pub enum GhAttrValue {
-    Number(f64),
-    Text(String),
-}
+pub use crate::evaluation::{AttrValue as GhAttrValue, Evaluation as GhEvaluation};
 
-/// Result of evaluating one trial.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GhEvaluation {
-    /// Objective values (in the same order as `GhProblem.objectives`).
-    pub objectives: Vec<f64>,
-    /// Constraint values (in the same order as `GhProblem.constraints`; empty
-    /// when the problem has no constraints). Feasible when every value <= 0.
-    pub constraints: Vec<f64>,
-    /// Per-trial attribute values (in the same order as `GhProblem.attributes`).
-    /// `None` when the attribute output was empty for this trial — attributes
-    /// are auxiliary metadata, so an empty output is tolerated rather than
-    /// failing the trial.
-    pub attributes: Vec<Option<GhAttrValue>>,
-}
-
-/// Evaluator for the real objective function. The implementation can be
-/// swapped between Rhino.Compute (production) and a mock (for tests and for
-/// verifying the runner in isolation).
-pub trait GhEvaluator: Send + Sync {
-    /// Takes variable values (in the same order as `GhProblem.variables`) and
-    /// returns the evaluation (objectives, constraints, and per-trial
-    /// attributes — each in the same order as the corresponding `GhProblem`
-    /// list, with matching lengths).
-    fn evaluate(&self, values: &[f64]) -> Result<GhEvaluation, String>;
-}
+pub use crate::evaluation::Evaluator as GhEvaluator;
 
 /// `GhEvaluator` implementation that evaluates via Rhino.Compute.
 pub struct ComputeEvaluator {
@@ -624,7 +593,7 @@ mod tests {
         let config = GhRunConfig {
             sampler: GhSampler::Random,
             n_trials: 2,
-            directions: vec![tdashboard_io::journal::parser::OptimizationDirection::Minimize],
+            directions: vec![tdashboard_study::Direction::Minimize],
             ..Default::default()
         };
         let dir = tempfile::tempdir().unwrap();

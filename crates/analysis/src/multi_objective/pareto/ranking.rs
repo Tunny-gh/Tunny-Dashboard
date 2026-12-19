@@ -201,14 +201,86 @@ fn compute_hypervolume(
     }
 }
 
-/// Computes Pareto ranks and hypervolume for the supplied table's objective columns.
-///
-/// Without constraints, all rows go through `nd_sort`. With constraints,
-/// only feasible rows are ranked; infeasible rows are given ranks after the
-/// max feasible rank, ordered by ascending constraint violation
-/// (`constraint_sum`). Unverified rows follow both groups in input order.
-/// Hypervolume is `Some` only when there are 2+
-/// objectives and the Pareto front has 2+ points. Empty input returns an empty result.
+#[derive(Default)]
+struct ConstraintOrder {
+    feasible: Vec<usize>,
+    violations: Vec<(usize, f64)>,
+    unverified: Vec<usize>,
+}
+
+fn constraint_order(
+    df: &crate::dataframe::DataFrame,
+    rows: impl IntoIterator<Item = usize>,
+) -> ConstraintOrder {
+    use crate::dataframe::FeasibilityState;
+    let feasibility = df.feasibility();
+    let mut order = ConstraintOrder::default();
+    for row in rows {
+        match feasibility.state(row) {
+            FeasibilityState::Feasible => order.feasible.push(row),
+            FeasibilityState::Infeasible => order.violations.push((row, df.total_violation(row))),
+            FeasibilityState::Unverified => order.unverified.push(row),
+        }
+    }
+    order.violations.sort_by(|a, b| a.1.total_cmp(&b.1));
+    order
+}
+
+/// Pareto layers for the requested population, including animation prefixes.
+/// Reserve rank zero for feasible trials even when the feasible set is empty.
+pub fn pareto_ranks_for_rows(
+    df: &crate::dataframe::DataFrame,
+    objectives: &[Vec<f64>],
+    is_minimize: &[bool],
+    rows: impl IntoIterator<Item = usize>,
+) -> impl Iterator<Item = (usize, u32)> {
+    let ConstraintOrder {
+        feasible,
+        violations,
+        unverified,
+    } = constraint_order(df, rows);
+    let values: Vec<_> = feasible
+        .iter()
+        .map(|&row| objectives[row].clone())
+        .collect();
+    let ranks = nd_sort(&values, is_minimize);
+    let next = ranks.iter().max().copied().unwrap_or(0) + 1;
+    let remaining = violations.into_iter().map(|(row, _)| row).chain(unverified);
+    feasible.into_iter().zip(ranks).chain(remaining.zip(next..))
+}
+
+/// Rank Plot and CSV share the constraint order with Pareto layers. Only the
+/// selected objective orders feasible rows. Equal scores share a percentile.
+pub fn trial_rank_percentiles(
+    df: &crate::dataframe::DataFrame,
+    values: &[f64],
+    minimize: bool,
+) -> Vec<f64> {
+    let rows = (0..values.len()).filter(|&row| values[row].is_finite());
+    let order = constraint_order(df, rows);
+    let mut feasible: Vec<_> = order
+        .feasible
+        .into_iter()
+        .map(|row| (row, if minimize { values[row] } else { -values[row] }))
+        .collect();
+    feasible.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let count = feasible.len() + order.violations.len();
+    let denominator = count.saturating_sub(1).max(1) as f64;
+    let mut ranks = vec![1.0; values.len()];
+    let mut start = 0;
+    for group in [feasible, order.violations] {
+        for ties in group.chunk_by(|a, b| a.1 == b.1) {
+            let avg = start as f64 + (ties.len() - 1) as f64 / 2.0;
+            for &(row, _) in ties {
+                ranks[row] = avg / denominator;
+            }
+            start += ties.len();
+        }
+    }
+    ranks
+}
+
+/// Computes the feasible Pareto front, ranks and hypervolume for the table.
 pub fn compute_pareto_ranks(
     df: &crate::dataframe::DataFrame,
     is_minimize: &[bool],
@@ -246,69 +318,20 @@ pub fn compute_pareto_ranks_from_df(
         })
         .collect();
 
-    let feas = df.feasibility();
-    let constraint_sum_col = df.get_numeric_column("constraint_sum");
-
-    if !feas.has_constraints() {
-        // No constraints: the original flow
-        let ranks = nd_sort(&objectives, is_minimize);
-        let pareto_indices: Vec<u32> = ranks
-            .iter()
-            .enumerate()
-            .filter(|(_, &r)| r == 0)
-            .map(|(i, _)| i as u32)
-            .collect();
-        let hypervolume = compute_hypervolume(&pareto_indices, &objectives, is_minimize, m);
-        return ParetoResult {
-            ranks,
-            pareto_indices,
-            hypervolume,
-        };
-    }
-
-    // With constraints: separate feasible/infeasible flow
-    let (feasible_indices, infeasible_indices, unverified_indices) = feas.partition_indices(n);
-    let feasible_objectives: Vec<Vec<f64>> = feasible_indices
-        .iter()
-        .map(|&i| objectives[i].clone())
-        .collect();
-
-    let mut ranks = vec![0u32; n];
-
-    let max_feasible_rank = if feasible_objectives.is_empty() {
-        0u32
-    } else {
-        let feasible_ranks = nd_sort(&feasible_objectives, is_minimize);
-        let max_r = feasible_ranks.iter().max().copied().unwrap_or(0);
-        for (k, &orig_idx) in feasible_indices.iter().enumerate() {
-            ranks[orig_idx] = feasible_ranks[k];
+    let ranks = if df.feasibility().has_constraints() {
+        let mut ranks = vec![0; n];
+        for (row, rank) in pareto_ranks_for_rows(df, &objectives, is_minimize, 0..n) {
+            ranks[row] = rank;
         }
-        max_r
+        ranks
+    } else {
+        nd_sort(&objectives, is_minimize)
     };
-
-    let mut infeasible_with_sum: Vec<(usize, f64)> = infeasible_indices
-        .into_iter()
-        .map(|i| {
-            let sum = constraint_sum_col
-                .and_then(|col| col.get(i))
-                .copied()
-                .unwrap_or(0.0);
-            (i, sum)
-        })
-        .collect();
-    infeasible_with_sum.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-
-    for (violation_rank, (orig_idx, _)) in infeasible_with_sum.iter().enumerate() {
-        ranks[*orig_idx] = max_feasible_rank + 1 + violation_rank as u32;
-    }
-    for (offset, orig_idx) in unverified_indices.iter().enumerate() {
-        ranks[*orig_idx] = max_feasible_rank + 1 + infeasible_with_sum.len() as u32 + offset as u32;
-    }
-
-    let pareto_indices: Vec<u32> = feasible_indices
+    let pareto_indices: Vec<_> = ranks
         .iter()
-        .filter(|&&i| ranks[i] == 0)
-        .map(|&i| i as u32)
+        .enumerate()
+        .filter(|(_, rank)| **rank == 0)
+        .map(|(row, _)| row as u32)
         .collect();
 
     let hypervolume = compute_hypervolume(&pareto_indices, &objectives, is_minimize, m);

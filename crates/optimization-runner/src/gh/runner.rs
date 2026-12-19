@@ -16,7 +16,6 @@
 //! conversion to/from the real variable ranges and sign-flipping for Maximize.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use rayon::prelude::*;
@@ -31,9 +30,7 @@ use super::compute::GhEvaluator;
 use super::problem::GhProblem;
 
 mod config;
-mod recorder;
 mod summary;
-mod validate;
 
 #[cfg(test)]
 mod tests;
@@ -41,10 +38,30 @@ mod tests;
 pub use config::{GhRunConfig, GhSampler};
 pub use summary::{GhIterationDiagnostic, GhRunSummary, GhStopReason};
 
-pub(in crate::gh) use recorder::TrialRecorder;
-pub(in crate::gh) use validate::{denormalize, round_variable};
+use crate::problem::{Problem, Variable};
+use crate::recorder::TrialRecorder;
 
-use validate::normalize_current;
+impl From<&GhProblem> for Problem {
+    fn from(problem: &GhProblem) -> Self {
+        Self {
+            variables: problem
+                .variables
+                .iter()
+                .map(|v| Variable {
+                    name: v.name.clone(),
+                    low: v.low,
+                    high: v.high,
+                    value: v.value,
+                    digits: v.digits,
+                    is_integer: v.is_integer,
+                })
+                .collect(),
+            objective_names: problem.objectives.iter().map(|o| o.name.clone()).collect(),
+            constraint_names: problem.constraints.iter().map(|c| c.name.clone()).collect(),
+            attribute_names: problem.attributes.iter().map(|a| a.name.clone()).collect(),
+        }
+    }
+}
 
 /// Result of `prepare_gh_run`. Holds a writer with the recording Study resolved.
 pub struct PreparedGhRun {
@@ -83,6 +100,7 @@ pub fn prepare_gh_run(
         return Err("No variables".to_string());
     }
     validate_method(problem, cfg)?;
+    crate::validate_constraint_names(problem.constraints.iter().map(|c| c.name.as_str()))?;
     let mut writer = JournalWriter::open(journal_path)?;
     let objective_names: Vec<String> = problem.objectives.iter().map(|o| o.name.clone()).collect();
     let study_id = writer.create_study_with_options(
@@ -108,22 +126,20 @@ pub fn prepare_gh_run(
 pub fn run_prepared(
     prep: &PreparedGhRun,
     problem: &GhProblem,
-    evaluator: &dyn GhEvaluator,
+    evaluator: &(dyn GhEvaluator + Send),
     cfg: &GhRunConfig,
     progress: &FitProgress,
 ) -> Result<GhRunSummary, String> {
     validate_method(problem, cfg)?;
-    let recorder = TrialRecorder {
-        writer: &prep.writer,
-        study_id: prep.study_id,
+    let problem = &Problem::from(problem);
+    let recorder = TrialRecorder::new(
+        &prep.writer,
+        prep.study_id,
         problem,
-        directions: &cfg.directions,
+        &cfg.directions,
         evaluator,
         progress,
-        completed: AtomicUsize::new(0),
-        failed: AtomicUsize::new(0),
-        io_error: Mutex::new(None),
-    };
+    );
     let n_dims = problem.variables.len();
     progress.set_stage("Evaluating with Rhino.Compute");
 
@@ -158,7 +174,7 @@ pub fn run_prepared(
                 ..Nsga2Config::for_objectives(cfg.directions.len())
             };
             // Seed the initial individual with the slider values at the time the definition was saved
-            let initial = vec![normalize_current(problem)];
+            let initial = vec![problem.normalize_current()];
             nsga2_minimize(|x| recorder.eval_signed(x), n_dims, &initial, &nsga_cfg);
         }
         GhSampler::CmaEs => {
@@ -167,7 +183,7 @@ pub fn run_prepared(
             progress.set_stage("CMA-ES: evaluating with Rhino.Compute");
             cma_es_minimize_until(
                 |x| recorder.eval_signed(x)[0],
-                &normalize_current(problem),
+                &problem.normalize_current(),
                 &CmaEsConfig {
                     max_generations: cfg.cma_generations,
                     seed: cfg.seed,
@@ -182,16 +198,9 @@ pub fn run_prepared(
         }
     }
 
-    if let Some(e) = recorder
-        .io_error
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-    {
-        return Err(format!(
-            "Aborted because writing to the journal failed: {e}"
-        ));
-    }
+    let (completed, failed) = recorder
+        .finish()
+        .map_err(|e| format!("Aborted because writing to the journal failed: {e}"))?;
     if let Some(outcome) = adaptive_outcome {
         let outcome = outcome?;
         adaptive_diagnostics = outcome.diagnostics;
@@ -203,8 +212,8 @@ pub fn run_prepared(
     }
     Ok(GhRunSummary {
         study_id: prep.study_id,
-        completed: recorder.completed.load(Ordering::Relaxed),
-        failed: recorder.failed.load(Ordering::Relaxed),
+        completed,
+        failed,
         adaptive_diagnostics,
         stop_reason,
     })

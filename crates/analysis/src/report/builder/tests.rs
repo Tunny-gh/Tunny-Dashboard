@@ -193,6 +193,67 @@ fn trial_summary_keeps_json_attributes_and_omits_missing_keys() {
 // =============================================================================
 
 #[test]
+fn single_objective_ranking_and_history_require_feasible_trials() {
+    use OptimizationDirection::{Maximize, Minimize};
+    for (direction, sign) in [(Minimize, 1.0), (Maximize, -1.0)] {
+        let mut meta = meta_single();
+        meta.directions = vec![direction];
+        meta.has_constraints = true;
+        meta.param_names.clear();
+        let mut rows: Vec<_> = [(0.0, 1.0), (3.0, 0.0), (1.0, 1.0), (2.0, -1.0)]
+            .into_iter()
+            .enumerate()
+            .map(|(id, (value, constraint))| {
+                let mut trial = row(id as u32, &[], &[value * sign]);
+                trial.constraint_values = vec![constraint];
+                trial
+            })
+            .collect();
+        let report = |rows: &[TrialRow]| {
+            let df = DataFrame::from_trials(rows, &[], &meta.objective_names, &[], &[], 0);
+            build_study_report(&meta, &df, None, &source(), &opts())
+        };
+        let mixed = report(&rows);
+        let Outcome::SingleObj { best_trial, top_n } = mixed.outcome else {
+            panic!("expected single-objective outcome")
+        };
+        assert_eq!(best_trial.unwrap().trial_number, 3);
+        assert_eq!(
+            top_n.iter().map(|t| t.trial_number).collect::<Vec<_>>(),
+            [3, 1]
+        );
+        assert_eq!(mixed.convergence.found_at_trial_number, Some(3));
+        assert_eq!(
+            mixed
+                .convergence
+                .series
+                .iter()
+                .map(|p| (p.trial_number, p.value))
+                .collect::<Vec<_>>(),
+            [(1, 3.0 * sign), (3, 2.0 * sign)]
+        );
+        let best = mixed
+            .key_findings
+            .iter()
+            .find(|f| f.kind == FindingKind::BestSingle)
+            .unwrap();
+        assert_eq!(best.metrics["trial"], 3.0);
+        rows.retain(|t| t.constraint_values[0] > 0.0);
+        let none = report(&rows);
+        let Outcome::SingleObj { best_trial, top_n } = none.outcome else {
+            panic!("expected single-objective outcome")
+        };
+        assert!(best_trial.is_none());
+        assert!(top_n.is_empty());
+        assert!(none.convergence.series.is_empty());
+        assert!(none
+            .key_findings
+            .iter()
+            .all(|f| f.kind != FindingKind::BestSingle));
+    }
+}
+
+#[test]
 fn single_objective_outcome_and_convergence() {
     let report = build_study_report(&meta_single(), &df_single(), None, &source(), &opts());
 
@@ -310,6 +371,7 @@ fn constrained_finite_front_preserves_feasibility_and_fallback_counts() {
         ];
         rows[0].constraint_values = vec![if nonfinite_feasible { -1.0 } else { 1.0 }];
         rows[1].constraint_values = vec![1.0];
+        rows[2].constraint_values = vec![f64::NAN];
         rows[3].constraint_values = vec![1.0];
         if finite_feasible {
             let mut feasible = row(76, &[], &[9.0, 9.0]);

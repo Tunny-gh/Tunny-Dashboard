@@ -1,6 +1,6 @@
 //! Run configuration: the sampler kind and `GhRunConfig`.
 
-use tdashboard_io::journal::parser::OptimizationDirection;
+use tdashboard_study::Direction;
 
 /// The kind of sampler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +25,7 @@ pub struct GhRunConfig {
     /// Reuse a compatible Study for recording only; each optimizer starts fresh.
     pub load_if_exists: bool,
     /// Optimization direction per objective (same count and order as `GhProblem.objectives`)
-    pub directions: Vec<OptimizationDirection>,
+    pub directions: Vec<Direction>,
     pub sampler: GhSampler,
     /// Trial count for the Random sampler
     pub n_trials: usize,

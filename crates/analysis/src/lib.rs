@@ -16,6 +16,7 @@ pub mod pdp;
 pub mod preparation;
 pub mod projection;
 pub mod report;
+pub mod representatives;
 pub mod results;
 pub mod sensitivity;
 pub mod session;

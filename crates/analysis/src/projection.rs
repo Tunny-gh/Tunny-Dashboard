@@ -5,22 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use tdashboard_study::*;
 
-pub use tdashboard_study::Direction as OptimizationDirection;
-
-/// Names and bounds of the derived COMPLETE-only analysis view.
-#[derive(Debug, Clone)]
-pub struct StudyMeta {
-    pub study_id: u32,
-    pub name: String,
-    pub directions: Vec<OptimizationDirection>,
-    pub completed_trials: u32,
-    pub total_trials: u32,
-    pub param_names: Vec<String>,
-    pub objective_names: Vec<String>,
-    pub user_attr_names: Vec<String>,
-    pub has_constraints: bool,
-    pub param_bounds: std::collections::HashMap<String, (f64, f64)>,
-}
+pub use tdashboard_study::{Direction as OptimizationDirection, StudySummary as StudyMeta};
 
 #[derive(Clone, Debug)]
 pub struct Projection {
@@ -281,18 +266,28 @@ fn project_with_schema(input: &StudyInput, previous: Option<&DataFrame>) -> Proj
         &string_attrs.into_iter().collect::<Vec<_>>(),
         schema.ids.len(),
     );
-    if schema.present && !dataframe.feasibility().has_constraints() {
-        dataframe.mark_constrained();
+    if schema.present {
+        // Display columns pad absent IDs with NaN. Only a recorded NaN disqualifies a trial.
+        dataframe.set_feasibility(
+            trials
+                .iter()
+                .map(|t| schema.classify(&t.constraints).numeric())
+                .collect(),
+        );
     }
     let directions: Vec<_> = metadata.objectives.iter().map(|o| o.direction).collect();
     let history = if objective_names.len() == 1 && directions.len() == 1 {
+        let feasibility = dataframe.feasibility();
+        let (numbers, values): (Vec<_>, Vec<_>) = rows
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| feasibility.is_feasible(*i))
+            .map(|(_, row)| (row.trial_number, row.objective_values[0]))
+            .unzip();
         Some(crate::convergence::build_best_trial_history(
-            &rows.iter().map(|r| r.trial_number).collect::<Vec<_>>(),
-            &rows
-                .iter()
-                .map(|r| r.objective_values[0])
-                .collect::<Vec<_>>(),
-            matches!(directions[0], OptimizationDirection::Minimize),
+            &numbers,
+            &values,
+            directions[0].is_minimize(),
         ))
     } else {
         None

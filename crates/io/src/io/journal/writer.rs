@@ -11,13 +11,10 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use crate::io::datetime::format_naive_datetime;
-use crate::io::journal::parser::OptimizationDirection;
-use tdashboard_study::TrialState;
+use tdashboard_study::{Direction as OptimizationDirection, TrialState};
 
 /// Default value for worker_id (included in every record for compatibility with the original Optuna reader).
 const DEFAULT_WORKER_ID: &str = "tunny-dashboard";
@@ -184,7 +181,7 @@ impl JournalWriter {
             ("op_code", j(4)),
             ("worker_id", j(&self.worker_id)),
             ("study_id", j(study_id)),
-            ("datetime_start", j(format_naive_datetime(now_unix_secs()))),
+            ("datetime_start", j(utc_now())),
         ]);
         self.write_line(&record)?;
         self.next_trial_id = next;
@@ -261,20 +258,17 @@ impl JournalWriter {
         self.write_line(&record)
     }
 
-    /// Writes op9 (SET_TRIAL_SYSTEM_ATTR) with the trial's constraint values under
-    /// the `"constraints"` key — the same layout Optuna's samplers write, which the
-    /// existing parsers read for feasibility (feasible when every value <= 0).
-    pub fn set_trial_constraints(
+    /// Optuna replays exactly one system attribute per op9 record.
+    pub fn set_trial_constraint(
         &mut self,
         trial_id: u32,
-        constraints: &[f64],
+        name: &str,
+        value: f64,
     ) -> Result<(), String> {
-        // serde_json serializes non-finite f64 as null, which the parsers then
-        // drop — silently shifting later constraints into earlier columns.
-        // Reject instead of corrupting the journal.
-        if constraints.iter().any(|c| !c.is_finite()) {
+        // serde_json would silently convert non-finite values to null.
+        if !value.is_finite() {
             return Err(format!(
-                "constraint values must be finite (trial {trial_id}: {constraints:?})"
+                "constraint values must be finite (trial {trial_id})"
             ));
         }
         let record = ordered_object(&[
@@ -283,14 +277,14 @@ impl JournalWriter {
             ("trial_id", j(trial_id)),
             (
                 "system_attr",
-                ordered_object(&[("constraints", j(constraints))]),
+                ordered_object(&[(&format!("constraints:{name}"), j(value))]),
             ),
         ]);
         self.write_line(&record)
     }
 
     /// Writes op6. Writes values as an array when state is Complete, otherwise null.
-    /// datetime_complete is the current time.
+    /// RUNNING sets the start time. Terminal states set the completion time.
     pub fn finish_trial(
         &mut self,
         trial_id: u32,
@@ -315,18 +309,19 @@ impl JournalWriter {
             Value::Null
         };
 
-        let record = ordered_object(&[
+        let mut fields = vec![
             ("op_code", j(6)),
             ("worker_id", j(&self.worker_id)),
             ("trial_id", j(trial_id)),
             ("state", j(state_code)),
             ("values", j(&values_json)),
-            (
-                "datetime_complete",
-                j(format_naive_datetime(now_unix_secs())),
-            ),
-        ]);
-        self.write_line(&record)
+        ];
+        match state {
+            TrialState::Running => fields.push(("datetime_start", j(utc_now()))),
+            TrialState::Waiting => {}
+            _ => fields.push(("datetime_complete", j(utc_now()))),
+        }
+        self.write_line(&ordered_object(&fields))
     }
 
     /// The path to the journal file.
@@ -381,12 +376,10 @@ fn j<T: serde::Serialize>(value: T) -> String {
     serde_json::to_string(&value).expect("primitive JSON serialization cannot fail")
 }
 
-/// Returns the current time as unix seconds (f64). Returns 0.0 on failure (never panics).
-fn now_unix_secs() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs_f64())
-        .unwrap_or(0.0)
+fn utc_now() -> String {
+    jiff::Timestamp::now()
+        .strftime("%Y-%m-%dT%H:%M:%S%.6f+00:00")
+        .to_string()
 }
 
 /// Validate only the replay evidence needed to append without guessing identities.
@@ -800,6 +793,35 @@ mod tests {
     }
 
     #[test]
+    fn nonterminal_state_changes_do_not_set_completion_times() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("state.journal");
+        let mut writer = JournalWriter::open(&path).unwrap();
+        let study = writer
+            .create_study("A", &[OptimizationDirection::Minimize], &[])
+            .unwrap();
+        let trial = writer.create_trial(study).unwrap();
+        writer
+            .finish_trial(trial, TrialState::Waiting, &[])
+            .unwrap();
+        writer
+            .finish_trial(trial, TrialState::Running, &[])
+            .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let states: Vec<Value> = text
+            .lines()
+            .skip(2)
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert!(states.iter().all(|r| r.get("datetime_complete").is_none()));
+        assert!(states[0].get("datetime_start").is_none());
+        assert!(states[1]["datetime_start"]
+            .as_str()
+            .unwrap()
+            .ends_with("+00:00"));
+    }
+
+    #[test]
     fn writer_rejects_nonfinite_constraints_and_roundtrips_finite_values() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("study.journal");
@@ -809,47 +831,71 @@ mod tests {
             .create_study("con-study", &[OptimizationDirection::Minimize], &[])
             .unwrap();
 
-        // trial0: feasible (all <= 0), trial1: infeasible
-        let trial0 = writer.create_trial(study_id).unwrap();
-        assert!(writer
-            .set_trial_constraints(trial0, &[f64::NAN, 5.0])
-            .is_err());
-        assert!(writer
-            .set_trial_constraints(trial0, &[f64::INFINITY])
-            .is_err());
-        writer.set_trial_constraints(trial0, &[-0.5, 0.0]).unwrap();
+        let trial = writer.create_trial(study_id).unwrap();
+        for value in [f64::NAN, f64::INFINITY] {
+            assert!(writer.set_trial_constraint(trial, "stress", value).is_err());
+        }
+        writer.set_trial_constraint(trial, "stress", -0.5).unwrap();
+        writer.set_trial_constraint(trial, "0", 0.25).unwrap();
         writer
-            .finish_trial(trial0, TrialState::Complete, &[1.0])
-            .unwrap();
-        let trial1 = writer.create_trial(study_id).unwrap();
-        writer.set_trial_constraints(trial1, &[0.25, -1.0]).unwrap();
-        writer
-            .finish_trial(trial1, TrialState::Complete, &[2.0])
+            .finish_trial(trial, TrialState::Complete, &[1.0])
             .unwrap();
 
         let data = std::fs::read(&path).unwrap();
-        // The lightweight study-list scan does not track constraints; the full
-        // parse does.
+        let records: Vec<Value> = std::str::from_utf8(&data)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records.len(), 5);
+        assert_eq!(
+            records[2]["system_attr"],
+            serde_json::json!({"constraints:stress": -0.5})
+        );
+        assert_eq!(
+            records[3]["system_attr"],
+            serde_json::json!({"constraints:0": 0.25})
+        );
+        for field in [
+            &records[1]["datetime_start"],
+            &records[4]["datetime_complete"],
+        ] {
+            let time = field.as_str().unwrap();
+            assert!(time.ends_with("+00:00"));
+            assert!(time.parse::<jiff::Timestamp>().is_ok());
+        }
         let (_, trials) = read(&data, 0);
-        assert!(trials.iter().all(|t| t.constraints.present));
-        assert_eq!(
-            trials[0]
-                .constraints
-                .values
-                .iter()
-                .map(|n| n.0)
-                .collect::<Vec<_>>(),
-            vec![-0.5, 0.0]
-        );
-        assert_eq!(
-            trials[1]
-                .constraints
-                .values
-                .iter()
-                .map(|n| n.0)
-                .collect::<Vec<_>>(),
-            vec![0.25, -1.0]
-        );
+        assert_eq!(trials[0].constraints.value("stress"), Some(-0.5));
+        assert_eq!(trials[0].constraints.value("0"), Some(0.25));
+    }
+
+    #[test]
+    fn named_constraints_append_to_legacy_study_without_rewriting_trials() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("legacy.journal");
+        let prefix = br#"{"op_code":0,"worker_id":"legacy","study_name":"A","directions":[1]}
+{"op_code":4,"worker_id":"legacy","study_id":0,"datetime_start":"2025-01-01T12:00:00"}
+{"op_code":9,"worker_id":"legacy","trial_id":0,"system_attr":{"constraints":[1.0]}}
+{"op_code":6,"worker_id":"legacy","trial_id":0,"state":1,"values":[1.0],"datetime_complete":"2025-01-01T12:01:00"}
+"#;
+        std::fs::write(&path, prefix).unwrap();
+        let mut writer = JournalWriter::open(&path).unwrap();
+        let study = writer
+            .create_study_with_options("A", &[OptimizationDirection::Minimize], &[], true)
+            .unwrap();
+        let trial = writer.create_trial(study).unwrap();
+        assert_eq!(trial, 1);
+        writer.set_trial_constraint(trial, "stress", 0.0).unwrap();
+        writer
+            .finish_trial(trial, TrialState::Complete, &[2.0])
+            .unwrap();
+
+        let data = std::fs::read(&path).unwrap();
+        assert!(data.starts_with(prefix));
+        let (_, trials) = read(&data, 0);
+        assert_eq!(trials.len(), 2);
+        assert_eq!(trials[0].constraints.value("0"), Some(1.0));
+        assert_eq!(trials[1].constraints.value("stress"), Some(0.0));
     }
 
     /// User-attribute round-trip: op8 written by the writer is read back by the

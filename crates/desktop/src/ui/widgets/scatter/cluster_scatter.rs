@@ -1,3 +1,4 @@
+use crate::ui::widgets::common::log_scale::LogAxes;
 use crate::ui::widgets::region_selection::RegionSelection;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -10,12 +11,11 @@ use crate::theme::colormap::ColorMap;
 use crate::theme::ERROR_COLOR;
 use crate::ui::widgets::common::cluster_controls::ClusterControls;
 use crate::ui::widgets::common::plot_legend::AutoLegend;
-use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
 use crate::ui::widgets::trial_detail_modal::{
-    hit_test_nearest, TrialDetailModal, TrialDetailTarget, HIT_THRESHOLD,
+    resolve_trial_click, TrialDetailModal, TrialDetailTarget,
 };
 
-mod cache;
 mod matrix;
 mod settings;
 #[cfg(test)]
@@ -23,14 +23,15 @@ mod tests;
 
 use matrix::compute_obj_axes_2d;
 
-pub use cache::{validate_cluster_request, ClusterCacheKey, ClusterComputeRequest};
-pub use matrix::ClusterMatrix;
-pub use settings::{ClusterSpace, KMeansInitStrategy, KSelectionMode};
+use crate::state::cluster::{
+    ClusterCacheKey, ClusterComputeRequest, ClusterSpace, KMeansInitStrategy, KSelectionMode,
+};
 
 /// Cluster scatter plot widget.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ClusterScatter {
+    pub(crate) log_axes: LogAxes,
     pub k: usize,
     pub target_space: ClusterSpace,
     pub k_mode: KSelectionMode,
@@ -47,7 +48,7 @@ pub struct ClusterScatter {
     #[serde(skip)]
     pub detail_modal: TrialDetailModal,
     #[serde(skip)]
-    cached_points: Option<Vec<[f32; 2]>>,
+    cached_points: Option<Vec<[f64; 2]>>,
     #[serde(skip)]
     cache_key: (usize, usize, usize), // (df_ptr, trial_count, n_clusters)
 }
@@ -55,6 +56,7 @@ pub struct ClusterScatter {
 impl Default for ClusterScatter {
     fn default() -> Self {
         Self {
+            log_axes: LogAxes::default(),
             k: 3,
             target_space: ClusterSpace::Objective,
             k_mode: KSelectionMode::ElbowDefault,
@@ -171,6 +173,7 @@ impl ClusterScatter {
         }
         let plot_points = self.cached_points.as_ref().unwrap();
 
+        let axes = self.log_axes.controls(ui, plot_points.iter().copied());
         let feas = view.feasibility();
 
         // Candidates for point-click hit testing (trial_id, row index, coordinates).
@@ -179,7 +182,7 @@ impl ClusterScatter {
             .enumerate()
             .map(|(i, &[x, y])| {
                 let trial_id = view.trial_ids.get(i).copied().unwrap_or(i as u32);
-                (trial_id, i, [x as f64, y as f64])
+                (trial_id, i, axes.point([x, y]))
             })
             .collect();
 
@@ -201,29 +204,25 @@ impl ClusterScatter {
         let mut infeasible_pts: Vec<[f64; 2]> = Vec::new();
         let mut unverified_pts = Vec::new();
         let mut other_pts: Vec<[f64; 2]> = Vec::new();
-        for (i, &[x, y]) in plot_points.iter().enumerate() {
-            let trial_id = view.trial_ids.get(i).copied().unwrap_or(i as u32);
+        for &(trial_id, i, point) in &hit_candidates {
             if !includes_trial(selected, trial_id) {
-                unselected_pts.push([x as f64, y as f64]);
+                unselected_pts.push(point);
                 continue;
             }
             if feas.state(i) == tdashboard_analysis::dataframe::FeasibilityState::Unverified {
-                unverified_pts.push([x as f64, y as f64]);
+                unverified_pts.push(point);
                 continue;
             }
             if !feas.is_feasible(i) {
-                infeasible_pts.push([x as f64, y as f64]);
+                infeasible_pts.push(point);
                 continue;
             }
             let label = cr.labels.get(i).copied().unwrap_or(-1);
             if label < 0 {
                 // Solution outside the Pareto front (not a clustering target).
-                other_pts.push([x as f64, y as f64]);
+                other_pts.push(point);
             } else {
-                cluster_points
-                    .entry(label)
-                    .or_default()
-                    .push([x as f64, y as f64]);
+                cluster_points.entry(label).or_default().push(point);
             }
         }
 
@@ -232,19 +231,13 @@ impl ClusterScatter {
         let mut clicked_detail: Option<(u32, usize)> = None;
         let plot_name = "cluster_scatter";
         let response = egui_plot::Plot::new(plot_name)
-            .unified_nav()
-            .allow_boxed_zoom(false)
+            .trial_nav(ui, axes)
             .x_axis_label(x_label)
             .y_axis_label(y_label)
             .show_with_auto_legend(ui, |plot_ui| {
-                apply_wheel_zoom(plot_ui);
+                apply_trial_navigation(plot_ui, axes);
                 // Detect the target for opening the detail modal via point click.
-                let resp = plot_ui.response();
-                if resp.clicked_by(egui::PointerButton::Primary) {
-                    clicked_detail = resp.interact_pointer_pos().and_then(|pos| {
-                        hit_test_nearest(plot_ui, &hit_candidates, pos, HIT_THRESHOLD)
-                    });
-                }
+                clicked_detail = resolve_trial_click(plot_ui, &hit_candidates);
                 // Draw infeasible points at the very back.
                 if !unverified_pts.is_empty() {
                     plot_ui.points(

@@ -429,11 +429,11 @@ mod tests {
     }
 
     #[test]
-    fn feasible_only_excludes_unverified_nonfinite_constraints() {
+    fn feasible_only_includes_negative_infinity_and_excludes_nan() {
         let df = make_constrained_df(&[-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1.0, 0.0]);
         let (x, y) = extract_xy(&df, &["x".into()], "obj0", true);
-        assert_eq!(x, vec![vec![0.0], vec![5.0]]);
-        assert_eq!(y, vec![0.0, 50.0]);
+        assert_eq!(x, vec![vec![0.0], vec![3.0], vec![5.0]]);
+        assert_eq!(y, vec![0.0, 30.0, 50.0]);
         let (all, _) = extract_xy(&df, &["x".into()], "obj0", false);
         assert_eq!(all.len(), 6);
     }

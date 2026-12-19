@@ -1,3 +1,4 @@
+pub mod artifact_mesh;
 pub mod artifacts;
 mod constraint_attr;
 pub mod csv;
@@ -6,6 +7,7 @@ pub mod file;
 pub mod flat_csv;
 pub mod journal;
 pub mod optuna_json;
+mod optuna_parameter;
 pub mod rdb;
 pub mod sqlite;
 pub mod storage;

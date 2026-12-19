@@ -72,6 +72,9 @@ impl Models {
 #[derive(Clone, Debug)]
 pub enum Preparation {
     Table,
+    Representatives {
+        pareto: bool,
+    },
     Entropy,
     Mcdm,
     Cluster {
@@ -142,6 +145,12 @@ impl Preparation {
     pub(crate) fn condition(&self) -> Condition {
         Condition::Text(format!("{self:?}"))
     }
+    pub fn requires_front(&self) -> bool {
+        matches!(
+            self,
+            Self::Cluster { .. } | Self::Mcdm | Self::Representatives { pareto: true }
+        )
+    }
     pub(crate) fn matches(&self, kind: AnalysisKind) -> bool {
         match self {
             Self::Table => matches!(
@@ -153,6 +162,7 @@ impl Preparation {
                     | AnalysisKind::Optimize
                     | AnalysisKind::Suggest
             ),
+            Self::Representatives { .. } => kind == AnalysisKind::Representatives,
             Self::Entropy => kind == AnalysisKind::Entropy,
             Self::Mcdm => kind == AnalysisKind::Mcdm,
             Self::Cluster { .. } => kind == AnalysisKind::Cluster,
@@ -199,6 +209,22 @@ pub struct FeatureData {
     pub rows: Vec<usize>,
     pub total_rows: usize,
 }
+
+impl FeatureData {
+    pub(crate) fn validate_cluster_size(
+        &self,
+        manual_k: Option<usize>,
+    ) -> Result<(), &'static str> {
+        if self.rows.len() < 2 || self.names.is_empty() {
+            return Err("At least 2 trials and one feature are required.");
+        }
+        if manual_k.is_some_and(|k| k < 2 || k > self.rows.len()) {
+            return Err("k must be in [2, trial_count].");
+        }
+        Ok(())
+    }
+}
+
 pub struct FitData {
     pub names: Vec<String>,
     pub x: Vec<Vec<f64>>,
@@ -327,13 +353,7 @@ pub(crate) fn flags(table: &Projection, names: &[String]) -> Vec<bool> {
     // must not collapse different objective directions to the first match.
     if names == table.meta.objective_names {
         return (0..names.len())
-            .map(|i| {
-                table
-                    .meta
-                    .directions
-                    .get(i)
-                    .is_none_or(|d| matches!(d, tdashboard_study::Direction::Minimize))
-            })
+            .map(|i| table.meta.directions.get(i).is_none_or(|d| d.is_minimize()))
             .collect();
     }
     names
@@ -345,7 +365,7 @@ pub(crate) fn flags(table: &Projection, names: &[String]) -> Vec<bool> {
                 .iter()
                 .position(|n| n == name)
                 .and_then(|i| table.meta.directions.get(i))
-                .is_none_or(|d| matches!(d, tdashboard_study::Direction::Minimize))
+                .is_none_or(|d| d.is_minimize())
         })
         .collect()
 }
@@ -382,7 +402,7 @@ pub(crate) fn prepare(
     let df = &table.dataframe;
     let all = || (0..df.row_count()).collect::<Vec<_>>();
     match spec {
-        Preparation::Table => Ok(PreparedData::Table),
+        Preparation::Table | Preparation::Representatives { .. } => Ok(PreparedData::Table),
         Preparation::Entropy => {
             let data = objectives(table, all());
             if data.rows.is_empty() || data.names.is_empty() {
@@ -425,14 +445,7 @@ pub(crate) fn prepare(
                 *space,
                 &front.ranks,
             );
-            if data.rows.len() < 2 || data.names.is_empty() {
-                return Err(unavailable(
-                    "At least 2 trials and one feature are required.",
-                ));
-            }
-            if manual_k.is_some_and(|k| k < 2 || k > data.rows.len()) {
-                return Err(unavailable("k must be in [2, trial_count]."));
-            }
+            data.validate_cluster_size(*manual_k).map_err(unavailable)?;
             Ok(PreparedData::Features(data))
         }
         Preparation::Fit {
@@ -718,8 +731,16 @@ fn prepare_fit(
         } else {
             f64::NEG_INFINITY
         };
+        let feas = table.dataframe.feasibility();
+        let has_feasible = values
+            .iter()
+            .enumerate()
+            .any(|(r, v)| v.is_finite() && feas.is_feasible(r));
         for (r, &v) in values.iter().enumerate() {
-            if v.is_finite() && (if minimize { v < value } else { v > value }) {
+            if v.is_finite()
+                && (!has_feasible || feas.is_feasible(r))
+                && (if minimize { v < value } else { v > value })
+            {
                 value = v;
                 best = Some(r);
             }

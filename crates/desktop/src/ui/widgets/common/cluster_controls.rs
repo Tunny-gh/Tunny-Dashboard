@@ -1,7 +1,6 @@
 //! Common logic for the clustering settings UI and compute-queue submission (D-3).
 //!
-//! The 4 widgets — 2D / 3D cluster scatter plots, the cluster table, and the Artifact
-//! gallery — all share the same clustering settings (k / Max k / target space /
+//! The 2D and 3D cluster scatter plots and the Artifact Gallery share the same clustering settings (k / Max k / target space /
 //! k-selection mode / Init strategy) and execution state (computing / pending / error),
 //! and used to duplicate the same control-row UI and "Run clicked -> validation ->
 //! queue submission" flow.
@@ -12,11 +11,11 @@
 //! references to those fields ([`ClusterControls`]) and shares only the UI drawing and
 //! queue-submission logic.
 
-use crate::state::messages::ClusterUiError;
-use crate::ui::widgets::cluster_scatter::{
+use crate::state::cluster::{
     validate_cluster_request, ClusterComputeRequest, ClusterSpace, KMeansInitStrategy,
     KSelectionMode,
 };
+use crate::state::messages::ClusterUiError;
 
 /// A bundle of mutable references to the settings and execution state that the
 /// cluster control UI edits.

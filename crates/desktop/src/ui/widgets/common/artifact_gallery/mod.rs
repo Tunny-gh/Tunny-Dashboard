@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
 use crate::io::artifacts::ArtifactEntry;
+use crate::state::cluster::{
+    ClusterCacheKey, ClusterComputeRequest, ClusterSpace, KMeansInitStrategy, KSelectionMode,
+};
 use crate::state::{app_state::AppState, filter::TrialSelection};
 use crate::theme::colormap_name::colormap_from_name;
 use crate::theme::ERROR_COLOR;
-use crate::ui::widgets::cluster_scatter::{
-    ClusterCacheKey, ClusterComputeRequest, ClusterSpace, KMeansInitStrategy, KSelectionMode,
-};
 use crate::ui::widgets::common::cluster_controls::ClusterControls;
 use crate::ui::widgets::mcdm_chart::McdmControls;
 use crate::ui::widgets::trial_detail_modal::{TrialDetailModal, TrialDetailTarget};
@@ -341,6 +341,7 @@ impl ArtifactGallery {
     fn apply_card_outcome(
         &mut self,
         ui: &egui::Ui,
+        app_state: &AppState,
         selection: &mut TrialSelection,
         clicked: Option<u32>,
         detail: Option<TrialDetailTarget>,
@@ -349,7 +350,20 @@ impl ArtifactGallery {
             selection.highlight(ui, trial_id);
         }
         if let Some(target) = detail {
+            let entry = app_state
+                .artifact_map
+                .get(&target.trial_id)
+                .and_then(|entries| entries.get(self.artifact_index));
             self.detail_modal.open(target);
+            if let Some(entry) = entry {
+                use crate::io::artifacts::ArtifactFileType;
+                if matches!(
+                    entry.file_type(),
+                    ArtifactFileType::Csv | ArtifactFileType::JsonLines
+                ) {
+                    self.detail_modal.preview_table(entry);
+                }
+            }
         }
     }
 
@@ -434,7 +448,7 @@ impl ArtifactGallery {
                 detail = p;
             });
         self.refresh_displayed_textures(&ctx, page_uris);
-        self.apply_card_outcome(ui, selection, clicked, detail);
+        self.apply_card_outcome(ui, app_state, selection, clicked, detail);
     }
 
     /// Cluster mode: settings UI + per-cluster sections.
@@ -596,7 +610,7 @@ impl ArtifactGallery {
                 }
             });
         self.refresh_displayed_textures(&ctx, page_uris);
-        self.apply_card_outcome(ui, selection, clicked, detail);
+        self.apply_card_outcome(ui, app_state, selection, clicked, detail);
     }
 
     /// MCDM mode: settings UI + ranking-order display.
@@ -682,7 +696,7 @@ impl ArtifactGallery {
                 detail = p;
             });
         self.refresh_displayed_textures(&ctx, page_uris);
-        self.apply_card_outcome(ui, selection, clicked, detail);
+        self.apply_card_outcome(ui, app_state, selection, clicked, detail);
     }
 
     /// Clustering settings UI (same feel as ClusterTable's `show_controls`).

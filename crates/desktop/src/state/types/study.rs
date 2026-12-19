@@ -22,6 +22,33 @@ pub struct StudyMeta {
     pub param_bounds: HashMap<String, (f64, f64)>,
 }
 
+impl From<tdashboard_study::StudySummary> for StudyMeta {
+    fn from(meta: tdashboard_study::StudySummary) -> Self {
+        Self {
+            study_id: meta.study_id,
+            name: meta.name,
+            directions: meta.directions,
+            completed_trials: meta.completed_trials as usize,
+            param_names: meta.param_names,
+            objective_names: meta.objective_names,
+            param_bounds: meta.param_bounds,
+        }
+    }
+}
+
+pub(crate) fn objective_directions(maximize: &[bool]) -> Vec<Direction> {
+    maximize
+        .iter()
+        .map(|&max| {
+            if max {
+                Direction::Maximize
+            } else {
+                Direction::Minimize
+            }
+        })
+        .collect()
+}
+
 impl StudyMeta {
     pub(crate) fn has_same_objectives(&self, other: &Self) -> bool {
         let count = self.directions.len();
@@ -61,7 +88,6 @@ impl StudyMeta {
 ///
 /// A flat CSV doesn't include the optimization directions (maximize/minimize) or the variables'
 /// declared ranges, so this dialog lets the user check and correct them right after loading.
-/// The dialog is shown while `AppState::csv_import_settings` is `Some`.
 #[derive(Debug, Clone)]
 pub struct CsvImportSettings {
     /// The target Study (CSV always yields a single Study, so this is always exactly one).
@@ -113,17 +139,7 @@ impl CsvImportSettings {
 
     /// Applies the edited values to `meta` (overwrites `directions` and `param_bounds`).
     pub fn apply_to(&self, meta: &mut StudyMeta) {
-        meta.directions = self
-            .maximize
-            .iter()
-            .map(|&m| {
-                if m {
-                    Direction::Maximize
-                } else {
-                    Direction::Minimize
-                }
-            })
-            .collect();
+        meta.directions = objective_directions(&self.maximize);
         for pb in &self.param_bounds {
             meta.param_bounds.insert(pb.name.clone(), (pb.low, pb.high));
         }
@@ -274,7 +290,7 @@ pub fn format_user_attribute(value: Option<&serde_json::Value>) -> String {
     }
 }
 
-/// A base attribute column or an optional array element column in All Trials.
+/// A base attribute column or an optional array element column in Trial Table.
 pub struct UserAttributeDisplayColumn<'a> {
     pub key: &'a str,
     pub array_index: Option<usize>,
@@ -337,6 +353,14 @@ impl StudyView {
 
     pub fn input(&self) -> Option<tdashboard_study::StudyInput> {
         self.input.clone()
+    }
+
+    pub(crate) fn front_ids(&self) -> std::collections::HashSet<u32> {
+        self.front
+            .iter()
+            .flat_map(|front| &front.pareto_indices)
+            .filter_map(|&row| self.trial_ids.get(row as usize).copied())
+            .collect()
     }
 
     pub(crate) fn from_projection(

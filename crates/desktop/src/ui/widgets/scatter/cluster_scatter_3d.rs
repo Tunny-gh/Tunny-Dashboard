@@ -1,10 +1,10 @@
 use crate::state::app_state::AppState;
+use crate::state::cluster::{
+    ClusterCacheKey, ClusterComputeRequest, ClusterSpace, KMeansInitStrategy, KSelectionMode,
+};
 use crate::theme::chart_colors::{COLOR_INFEASIBLE, COLOR_NON_PARETO_DIM};
 use crate::theme::colormap_name::colormap_from_name;
 use crate::theme::ERROR_COLOR;
-use crate::ui::widgets::cluster_scatter::{
-    ClusterCacheKey, ClusterComputeRequest, ClusterSpace, KMeansInitStrategy, KSelectionMode,
-};
 use crate::ui::widgets::common::cluster_controls::ClusterControls;
 use crate::ui::widgets::scatter_3d::{
     compute_range_from_col, draw_3d_axes, draw_3d_grid, draw_depth_sorted_points, project_value_3d,
@@ -322,11 +322,7 @@ impl ClusterScatter3D {
                 push_feasible_row(&mut rows, feas, row);
                 rows
             },
-            |row| {
-                let mut context = vec![("Cluster".to_string(), cluster_str_for(row))];
-                push_feasible_row(&mut context, feas, row);
-                context
-            },
+            |row| vec![("Cluster".to_string(), cluster_str_for(row))],
         );
 
         // Draws the detail modal.

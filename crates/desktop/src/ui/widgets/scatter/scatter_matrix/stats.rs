@@ -1,9 +1,9 @@
-//! Pure statistics helpers for the scatter matrix: column ranges, histograms,
+//! Pure statistics helpers for the scatter matrix: column ranges,
 //! correlation coefficients, feasibility splitting, and index downsampling.
 //! None of these touch egui — they operate purely on numeric slices/indices
 //! so they're cheap to unit test and to cache in `MatrixStatsCache`.
 
-use crate::ui::widgets::common::range_math::{finite_value_range, value_range};
+use crate::ui::widgets::common::range_math::value_range;
 
 /// Pure function that resolves the objective name used for coloring.
 /// - If `selected` is present in `obj_names`, returns that name.
@@ -55,37 +55,6 @@ pub fn downsample_indices_to_cap(indices: &[u32], cap: usize) -> Vec<u32> {
     // Round the stride up so the result never exceeds cap.
     let step = indices.len().div_ceil(cap);
     indices.iter().step_by(step).copied().collect()
-}
-
-/// Computes histogram bin counts and range from finite observations only.
-pub(super) fn compute_histogram(data: &[f64], n_bins: usize) -> Vec<usize> {
-    if data.is_empty() || n_bins == 0 {
-        return vec![0; n_bins];
-    }
-    let Some((v_min, v_max)) = finite_value_range(data.iter().copied()) else {
-        return vec![0; n_bins];
-    };
-    let span = v_max - v_min;
-    if span.abs() < f64::EPSILON {
-        let mut bins = vec![0usize; n_bins];
-        bins[n_bins / 2] = data.iter().filter(|v| v.is_finite()).count();
-        return bins;
-    }
-    let scale_down = !span.is_finite();
-    let (v_min, span) = if scale_down {
-        // Halve finite endpoints before subtraction to avoid span and numerator overflow.
-        (v_min * 0.5, v_max * 0.5 - v_min * 0.5)
-    } else {
-        (v_min, span)
-    };
-    let mut bins = vec![0usize; n_bins];
-    for &v in data.iter().filter(|v| v.is_finite()) {
-        let v = if scale_down { v * 0.5 } else { v };
-        let idx = ((v - v_min) / span * n_bins as f64) as usize;
-        let idx = idx.min(n_bins - 1);
-        bins[idx] += 1;
-    }
-    bins
 }
 
 /// Computes the Pearson correlation coefficient.

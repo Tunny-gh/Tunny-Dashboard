@@ -4,24 +4,31 @@ use crate::state::app_state::AppState;
 use crate::state::filter::includes_trial;
 use crate::state::messages::SurrogateMultiOptUiResult;
 use crate::theme::chart_colors::{
-    COLOR_HIGHLIGHT_PT, COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO, COLOR_SURROGATE_FRONT,
-    COLOR_UNSELECTED_POINT,
+    COLOR_HIGHLIGHT_PT, COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO, COLOR_REPRESENTATIVE,
+    COLOR_SURROGATE_FRONT, COLOR_UNSELECTED_POINT,
 };
+use crate::ui::widgets::common::log_scale::LogAxes;
 use crate::ui::widgets::common::plot_legend::AutoLegend;
-use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
 use crate::ui::widgets::common::plot_rendering::PlotRendering;
 use crate::ui::widgets::region_selection::RegionSelection;
 use crate::ui::widgets::trial_detail_modal::{
-    axis_row, hit_test_nearest, push_feasible_row, TrialDetailModal, TrialDetailTarget,
-    HIT_THRESHOLD,
+    axis_row, hit_test_nearest, push_feasible_row, resolve_trial_click, TrialDetailModal,
+    TrialDetailTarget, HIT_THRESHOLD,
 };
 
 use super::comparison::comparison_fronts;
+
+pub(crate) enum Overlay<'a> {
+    Analysis(Option<&'a SurrogateMultiOptUiResult>),
+    Representatives(&'a [usize]),
+}
 
 /// 2D Pareto scatter widget (egui_plot based)
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ParetoScatter2D {
+    pub(crate) log_axes: LogAxes,
     pub x_axis: String,
     pub y_axis: String,
     /// Trial detail modal opened by clicking a point.
@@ -47,8 +54,8 @@ pub struct ParetoScatter2D {
 /// HashSet).
 struct PointCache {
     key: (usize, usize, usize),
-    /// Feasible points: `(trial_id, pareto_rank, [x, y])`.
-    feasible: Vec<(u32, u32, [f64; 2])>,
+    /// Feasible points: `(trial_id, row, [x, y])`. Ranks can arrive after the projection.
+    feasible: Vec<(u32, usize, [f64; 2])>,
     /// Coordinates of infeasible points (always drawn gray, at the back).
     infeasible_pts: Vec<(u32, [f64; 2])>,
     unverified_pts: Vec<(u32, [f64; 2])>,
@@ -59,6 +66,7 @@ struct PointCache {
 impl Default for ParetoScatter2D {
     fn default() -> Self {
         Self {
+            log_axes: LogAxes::default(),
             x_axis: "obj0".to_string(),
             y_axis: "obj1".to_string(),
             detail_modal: TrialDetailModal::new(),
@@ -110,11 +118,14 @@ fn build_point_cache(
 ) -> PointCache {
     let n = view.row_count();
     let coord = |i: usize| {
-        let x = x_col.and_then(|c| c.get(i)).copied().unwrap_or(0.0);
+        let x = x_col.map_or_else(
+            || view.df.get_trial_number(i).unwrap_or(i as u32) as f64,
+            |col| col[i],
+        );
         let y = y_col.and_then(|c| c.get(i)).copied().unwrap_or(0.0);
         [x, y]
     };
-    let mut feasible: Vec<(u32, u32, [f64; 2])> = Vec::new();
+    let mut feasible: Vec<(u32, usize, [f64; 2])> = Vec::new();
     let mut infeasible_pts: Vec<(u32, [f64; 2])> = Vec::new();
     let mut unverified_pts = Vec::new();
     let mut displayed_points: Vec<(u32, usize, [f64; 2])> = Vec::with_capacity(n);
@@ -130,7 +141,7 @@ fn build_point_cache(
             infeasible_pts.push((r.trial_id, pt));
             continue;
         }
-        feasible.push((r.trial_id, r.rank, pt));
+        feasible.push((r.trial_id, r.row, pt));
     }
     PointCache {
         key,
@@ -165,13 +176,37 @@ pub fn surrogate_front_points(
     }
 }
 
+fn axis_picker(
+    ui: &mut egui::Ui,
+    label: &str,
+    axis: &mut String,
+    other: &mut String,
+    names: &[String],
+    distinct: bool,
+) {
+    ui.label(label);
+    egui::ComboBox::from_id_salt(label)
+        .selected_text(axis.as_str())
+        .show_ui(ui, |ui| {
+            for name in names {
+                if ui.selectable_label(axis == name, name).clicked() {
+                    if distinct && name == other {
+                        std::mem::swap(axis, other);
+                    } else {
+                        axis.clone_from(name);
+                    }
+                }
+            }
+        });
+}
+
 impl ParetoScatter2D {
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
-        app_state: &mut AppState,
-        selection: &crate::state::filter::TrialSelection,
-        surrogate_front: Option<&SurrogateMultiOptUiResult>,
+        app_state: &AppState,
+        selection: &mut crate::state::filter::TrialSelection,
+        overlay: Overlay<'_>,
         region: &mut RegionSelection,
     ) {
         let Some(ctx) = &app_state.current_study else {
@@ -181,8 +216,12 @@ impl ParetoScatter2D {
             return;
         };
 
-        let obj_names = ctx.meta.objective_names.clone();
-        let param_names = ctx.meta.param_names.clone();
+        let obj_names = &ctx.meta.objective_names;
+        let single = obj_names.len() == 1;
+        let (surrogate_front, representatives) = match overlay {
+            Overlay::Analysis(front) => (front, None),
+            Overlay::Representatives(rows) => (None, Some(rows)),
+        };
         let selected = selection.selected.clone();
         let highlighted = selection.highlighted_trial;
 
@@ -194,32 +233,55 @@ impl ParetoScatter2D {
                 self.x_axis = first.clone();
             }
         }
-        if !obj_names.iter().any(|n| n == &self.y_axis) {
-            if obj_names.len() > 1 {
-                self.y_axis = obj_names[1].clone();
-            } else if let Some(first) = obj_names.first() {
-                self.y_axis = first.clone();
+        if !obj_names.contains(&self.y_axis)
+            || (representatives.is_some() && self.y_axis == self.x_axis)
+        {
+            if let Some(name) = obj_names
+                .iter()
+                .find(|name| **name != self.x_axis)
+                .or_else(|| obj_names.first())
+            {
+                self.y_axis = name.clone();
             }
         }
 
-        let comparison = ui
+        let view = &ctx.view;
+        let column_index = |name: &String| obj_names.iter().position(|n| n == name);
+        let mut inline_axes = None;
+        let mut comparison = ui
             .horizontal_wrapped(|ui| {
-                ui.label("X Axis:");
-                egui::ComboBox::from_id_salt("x_axis_combo")
-                    .selected_text(&self.x_axis)
-                    .show_ui(ui, |ui| {
-                        for name in &obj_names {
-                            ui.selectable_value(&mut self.x_axis, name.clone(), name);
-                        }
-                    });
-                ui.label("Y Axis:");
-                egui::ComboBox::from_id_salt("y_axis_combo")
-                    .selected_text(&self.y_axis)
-                    .show_ui(ui, |ui| {
-                        for name in &obj_names {
-                            ui.selectable_value(&mut self.y_axis, name.clone(), name);
-                        }
-                    });
+                if single {
+                    return None;
+                }
+                axis_picker(
+                    ui,
+                    "X Axis:",
+                    &mut self.x_axis,
+                    &mut self.y_axis,
+                    obj_names,
+                    representatives.is_some(),
+                );
+                axis_picker(
+                    ui,
+                    "Y Axis:",
+                    &mut self.y_axis,
+                    &mut self.x_axis,
+                    obj_names,
+                    representatives.is_some(),
+                );
+                if representatives.is_some() {
+                    let column = |name| {
+                        column_index(name)
+                            .and_then(|i| view.df.objective_column_at(i))
+                            .unwrap_or_default()
+                    };
+                    let points = column(&self.x_axis)
+                        .iter()
+                        .zip(column(&self.y_axis))
+                        .map(|(&x, &y)| [x, y]);
+                    inline_axes = Some(self.log_axes.controls_inline(ui, points));
+                    return None;
+                }
                 let comparison =
                     comparison_fronts(ui, app_state, ctx, [&self.x_axis, &self.y_axis]);
                 if comparison.is_none() && surrogate_front.is_some() {
@@ -229,24 +291,24 @@ impl ParetoScatter2D {
             })
             .inner;
 
-        let x_idx = obj_names
-            .iter()
-            .position(|n| n == &self.x_axis)
-            .unwrap_or(0);
-        let y_idx = obj_names
-            .iter()
-            .position(|n| n == &self.y_axis)
-            .unwrap_or(1);
-
-        // Build the point set directly from the view's column slices (no row-clone cache - MEM-002)
-        let view = &ctx.view;
-        let x_col = obj_names
-            .get(x_idx)
-            .and_then(|name| view.numeric_column(name));
-        let y_col = obj_names
-            .get(y_idx)
-            .and_then(|name| view.numeric_column(name));
+        let front_only = representatives.is_none() && selection.pareto_only();
+        let visible = |id| !front_only || includes_trial(selected.as_deref(), id);
+        if let Some(series) = &mut comparison {
+            series
+                .base
+                .points
+                .retain(|&(row, _)| visible(view.trial_ids[row]));
+        }
+        let x_idx = column_index(&self.x_axis).unwrap_or(0);
+        let y_idx = column_index(&self.y_axis).unwrap_or(1);
+        let x_col = if single {
+            None
+        } else {
+            view.df.objective_column_at(x_idx)
+        };
+        let y_col = view.df.objective_column_at(y_idx);
         let feas = view.feasibility();
+        let show_ranks = !single && (representatives.is_none() || view.front.is_some());
 
         // Column extraction and feasibility determination are decided solely by the
         // identity of df and the axes, so we cache them to avoid rebuilding every frame
@@ -266,7 +328,18 @@ impl ParetoScatter2D {
                 self.point_cache = Some(build_point_cache(view, x_col, y_col, cache_key));
             }
             let cache = self.point_cache.as_ref().expect("point cache built above");
-            (Some(cache), cache.displayed_points.as_slice())
+            let points = if front_only {
+                comparison_points = cache
+                    .displayed_points
+                    .iter()
+                    .copied()
+                    .filter(|p| visible(p.0))
+                    .collect();
+                comparison_points.as_slice()
+            } else {
+                cache.displayed_points.as_slice()
+            };
+            (Some(cache), points)
         };
 
         // Classify into Pareto front (rank==0) and non-Pareto.
@@ -286,6 +359,9 @@ impl ParetoScatter2D {
                 (&cache.infeasible_pts, &mut infeasible),
             ] {
                 for &(trial_id, point) in source {
+                    if !visible(trial_id) {
+                        continue;
+                    }
                     if includes_trial(selected.as_deref(), trial_id) {
                         dest.push(point);
                     } else {
@@ -293,12 +369,15 @@ impl ParetoScatter2D {
                     }
                 }
             }
-            for &(trial_id, rank, pt) in &cache.feasible {
+            for &(trial_id, row, pt) in &cache.feasible {
+                if !visible(trial_id) {
+                    continue;
+                }
                 if highlighted == Some(trial_id) {
                     highlight_pt = Some(pt);
                 } else if !includes_trial(selected.as_deref(), trial_id) {
                     unselected_pts.push(pt);
-                } else if rank == 0 {
+                } else if show_ranks && view.pareto_rank.get(row) == Some(&0) {
                     pareto_pts.push(pt);
                 } else {
                     non_pareto_pts.push(pt);
@@ -312,33 +391,82 @@ impl ParetoScatter2D {
         }
 
         // Precompute the surrogate front points (to avoid a borrow conflict inside the closure).
-        let surrogate_pts: Vec<[f64; 2]> = if comparison.is_none() && self.show_surrogate_front {
-            surrogate_front
-                .map(|r| surrogate_front_points(r, &self.x_axis, &self.y_axis))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let mut surrogate_pts: Vec<[f64; 2]> =
+            if !front_only && comparison.is_none() && self.show_surrogate_front {
+                surrogate_front
+                    .map(|r| surrogate_front_points(r, &self.x_axis, &self.y_axis))
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
 
+        let axes = inline_axes.unwrap_or_else(|| {
+            self.log_axes.controls(
+                ui,
+                displayed_points
+                    .iter()
+                    .map(|p| p.2)
+                    .chain(
+                        comparison
+                            .iter()
+                            .flat_map(|c| c.others.iter())
+                            .flat_map(|s| s.points.iter().map(|p| p.1)),
+                    )
+                    .chain(surrogate_pts.iter().copied()),
+            )
+        });
+        let displayed_points = axes.candidates(displayed_points);
+        for points in [
+            &mut unverified,
+            &mut infeasible,
+            &mut unselected_pts,
+            &mut non_pareto_pts,
+            &mut pareto_pts,
+            &mut surrogate_pts,
+        ] {
+            for point in points {
+                *point = axes.point(*point);
+            }
+        }
+        let highlight_pt = highlight_pt.map(|point| axes.point(point));
+        let mut additions = Vec::new();
+        let mut pins = Vec::new();
+        if let Some(rows) = representatives {
+            additions.extend(
+                rows.iter()
+                    .filter_map(|&row| displayed_points.get(row).map(|p| p.2)),
+            );
+            pins.extend(
+                displayed_points
+                    .iter()
+                    .filter(|p| app_state.pinned_trials.contains(&p.0))
+                    .map(|p| p.2),
+            );
+        }
+        let role = |id, row| {
+            let rows = representatives?;
+            if app_state.pinned_trials.contains(&id) {
+                Some("Pinned")
+            } else if rows.contains(&row) {
+                Some("New representatives")
+            } else {
+                None
+            }
+        };
         let mut clicked_detail = None;
         let mut hovered_detail = None;
         let plot_name = "pareto_2d_plot";
         let plot_response = egui_plot::Plot::new(plot_name)
-            .unified_nav()
-            .allow_boxed_zoom(false)
-            .x_axis_label(&self.x_axis)
+            .trial_nav(ui, axes)
+            .x_axis_label(if single { "Trial Number" } else { &self.x_axis })
             .y_axis_label(&self.y_axis)
             .show_with_auto_legend(ui, |plot_ui| {
-                apply_wheel_zoom(plot_ui);
+                apply_trial_navigation(plot_ui, axes);
                 let resp = plot_ui.response();
-                if resp.clicked_by(egui::PointerButton::Primary) {
-                    clicked_detail = resp.interact_pointer_pos().and_then(|pos| {
-                        hit_test_nearest(plot_ui, displayed_points, pos, HIT_THRESHOLD)
-                    });
-                }
+                clicked_detail = resolve_trial_click(plot_ui, &displayed_points);
                 if !resp.dragged() {
                     hovered_detail = resp.hover_pos().and_then(|pos| {
-                        hit_test_nearest(plot_ui, displayed_points, pos, HIT_THRESHOLD)
+                        hit_test_nearest(plot_ui, &displayed_points, pos, HIT_THRESHOLD)
                     });
                 }
 
@@ -373,12 +501,14 @@ impl ParetoScatter2D {
                 if !non_pareto_pts.is_empty() {
                     plot_ui.points_with_preview(
                         self.software_resize_preview,
-                        egui_plot::Points::new("Others", non_pareto_pts)
-                            .color(COLOR_NON_PARETO())
-                            .radius(2.5),
+                        egui_plot::Points::new(
+                            if show_ranks { "Others" } else { "Feasible" },
+                            non_pareto_pts,
+                        )
+                        .color(COLOR_NON_PARETO())
+                        .radius(2.5),
                     );
                 }
-                // Pareto front (red circles + red line)
                 if !pareto_pts.is_empty() {
                     plot_ui.points(
                         egui_plot::Points::new("Pareto Front", pareto_pts)
@@ -391,7 +521,11 @@ impl ParetoScatter2D {
                         .series()
                         .filter(|series| !series.points.is_empty())
                     {
-                        let points = series.points.iter().map(|&(_, pt)| pt).collect::<Vec<_>>();
+                        let points = series
+                            .points
+                            .iter()
+                            .map(|&(_, pt)| axes.point(pt))
+                            .collect::<Vec<_>>();
                         plot_ui.points(
                             egui_plot::Points::new(series.name, points)
                                 .color(series.color)
@@ -408,12 +542,30 @@ impl ParetoScatter2D {
                             .color(COLOR_SURROGATE_FRONT()),
                     );
                 }
+                if !additions.is_empty() {
+                    plot_ui.points(
+                        egui_plot::Points::new("New representatives", additions)
+                            .shape(egui_plot::MarkerShape::Diamond)
+                            .color(COLOR_REPRESENTATIVE())
+                            .radius(7.0),
+                    );
+                }
+                if !pins.is_empty() {
+                    plot_ui.points(
+                        egui_plot::Points::new("Pinned", pins)
+                            .shape(egui_plot::MarkerShape::Square)
+                            .color(COLOR_SURROGATE_FRONT())
+                            .radius(7.5)
+                            .filled(false),
+                    );
+                }
                 // Highlighted point
                 if let Some(pt) = highlight_pt {
                     plot_ui.points(
                         egui_plot::Points::new("Highlighted", vec![pt])
                             .color(COLOR_HIGHLIGHT_PT())
-                            .radius(8.0),
+                            .radius(if representatives.is_some() { 10.0 } else { 8.0 })
+                            .filled(representatives.is_none()),
                     );
                 }
             });
@@ -430,6 +582,9 @@ impl ParetoScatter2D {
                     return visible(comparison.base.name)
                         || (highlighted == Some(trial) && visible("Highlighted"));
                 }
+                if role(trial, row).is_some_and(visible) {
+                    return true;
+                }
                 let state = feas.state(row);
                 let name = if state == FeasibilityState::Feasible && highlighted == Some(trial) {
                     "Highlighted"
@@ -440,10 +595,11 @@ impl ParetoScatter2D {
                         FeasibilityState::Infeasible => "Infeasible",
                         FeasibilityState::Unverified => "Feasibility unverified",
                         FeasibilityState::Feasible
-                            if view.pareto_rank.get(row).copied().unwrap_or(0) == 0 =>
+                            if show_ranks && view.pareto_rank.get(row) == Some(&0) =>
                         {
                             "Pareto Front"
                         }
+                        FeasibilityState::Feasible if !show_ranks => "Feasible",
                         FeasibilityState::Feasible => "Others",
                     }
                 };
@@ -451,17 +607,27 @@ impl ParetoScatter2D {
             },
         );
 
-        // If there's a hovered point, show a summary tooltip at the pointer position.
-        // This is done using only immutable borrows of view / feas, before the mutable
-        // borrow of app_state.
-        if let Some((_, row)) = hovered_detail {
+        let context = |id, row: usize| {
+            let mut info = Vec::new();
+            if let Some(name) = role(id, row) {
+                info.push(("Selection".to_owned(), name.to_owned()));
+            }
+            if let Some(rank) = view
+                .pareto_rank
+                .get(row)
+                .filter(|_| show_ranks && feas.is_feasible(row))
+            {
+                info.push(("Pareto Rank".to_owned(), rank.to_string()));
+            }
+            info
+        };
+        if let Some((id, row)) = hovered_detail {
             let trial_number = view.df.get_trial_number(row).unwrap_or(row as u32);
-            let rank = view.pareto_rank.get(row).copied().unwrap_or(0);
-            let mut rows = vec![
-                axis_row(&self.x_axis, x_col, row),
-                axis_row(&self.y_axis, y_col, row),
-                ("Pareto Rank".to_string(), rank.to_string()),
-            ];
+            let mut rows = context(id, row);
+            if !single {
+                rows.push(axis_row(&self.x_axis, x_col, row));
+            }
+            rows.push(axis_row(&self.y_axis, y_col, row));
             push_feasible_row(&mut rows, feas, row);
             crate::ui::widgets::trial_detail_modal::show_hover_tooltip(
                 ui,
@@ -471,30 +637,25 @@ impl ParetoScatter2D {
             );
         }
 
-        // A point click opens the trial detail modal (scatter plot info = Pareto rank).
-        // Exhausts the immutable borrows of view / feas before mutably borrowing app_state.
         if let Some((trial_id, row)) = clicked_detail {
-            let rank = view.pareto_rank.get(row).copied().unwrap_or(0);
-            let mut context = vec![("Pareto Rank".to_string(), rank.to_string())];
-            push_feasible_row(&mut context, feas, row);
+            if representatives.is_some() {
+                selection.highlight(ui, trial_id);
+            }
             self.detail_modal.open(TrialDetailTarget {
                 trial_id,
                 row_index: row,
-                context,
+                context: context(trial_id, row),
             });
         }
 
-        // Draw the detail modal (re-borrows current_study / artifact_map).
         if self.detail_modal.is_open() {
-            if let Some(ctx) = app_state.current_study.as_ref() {
-                self.detail_modal.show(
-                    ui,
-                    &ctx.view,
-                    &param_names,
-                    &obj_names,
-                    &app_state.artifact_map,
-                );
-            }
+            self.detail_modal.show(
+                ui,
+                view,
+                &ctx.meta.param_names,
+                obj_names,
+                &app_state.artifact_map,
+            );
         }
     }
 }

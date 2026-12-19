@@ -1,7 +1,10 @@
 pub mod entropy;
 pub mod promethee;
+mod ranking;
 pub mod topsis;
 pub mod vikor;
+
+pub use ranking::rank_trials;
 
 /// Normalize weights so they sum to 1.
 ///

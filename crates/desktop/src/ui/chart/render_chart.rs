@@ -1,6 +1,6 @@
 use crate::state::app_state::{AppState, Direction};
 use crate::state::{
-    filter::{FilterMarks, TrialSelection, TrialSelectionChange},
+    filter::{FilterMarks, TrialSelection},
     layout_state::ChartId,
     types::StudyContext,
 };
@@ -52,12 +52,8 @@ pub(crate) fn render_chart(
         member,
         &mut region,
     );
-    if let Some(ids) = region.selected {
-        if selection.update(
-            member,
-            TrialSelectionChange::Select(ids),
-            FilterMarks::Region,
-        ) {
+    if let Some(change) = region.change {
+        if selection.update(member, change, FilterMarks::Region) {
             ui.ctx().request_repaint();
         }
     }
@@ -80,6 +76,27 @@ fn render_chart_inner(
         return;
     }
 
+    if matches!(
+        chart_id,
+        ChartId::ParallelCoordinates | ChartId::ParetoScatter2D | ChartId::ParetoScatter3D
+    ) {
+        let study = app_state.current_study.as_ref().unwrap();
+        if study.meta.objective_names.len() >= 2 {
+            ui.horizontal(|ui| {
+                let mut enabled = selection.pareto_only();
+                if ui.add_enabled(enabled || study.view.front.is_some(), egui::Checkbox::new(&mut enabled, "Pareto Only"))
+                    .on_hover_text("Intersect this selection with the current study's feasible Pareto front across all objectives")
+                    .changed() {
+                    selection.toggle_pareto(&study.view);
+                    ui.ctx().request_repaint();
+                }
+                if let Some(ids) = selection.filter() {
+                    ui.label(format!("{} selected", ids.len()));
+                }
+            });
+        }
+    }
+
     // pareto_2d/3d require &mut AppState, so handle them first
     if matches!(chart_id, ChartId::ParetoScatter2D) {
         // Split borrow with surrogate_opt: mutably borrow pareto_2d and surrogate_opt at
@@ -93,13 +110,13 @@ fn render_chart_inner(
             ui,
             app_state,
             selection,
-            surrogate_opt.multi_result.as_ref(),
+            crate::ui::widgets::pareto_2d::Overlay::Analysis(surrogate_opt.multi_result.as_ref()),
             region,
         );
         return;
     }
     if matches!(chart_id, ChartId::ParetoScatter3D) {
-        widgets.pareto_3d.show(ui, app_state, selection);
+        widgets.pareto_3d.show(ui, app_state, selection, None);
         return;
     }
     if matches!(chart_id, ChartId::ClusterScatter3D) {
@@ -198,7 +215,14 @@ fn render_chart_inner(
                                 .objective_names()
                                 .iter()
                                 .position(|n| n == sel_name)?;
-                            let values = study.view.numeric_column(sel_name)?.to_vec();
+                            let (trial_numbers, values) =
+                                crate::ui::widgets::optimization_history::history_trials(
+                                    &study.view,
+                                    study.view.numeric_column(sel_name)?,
+                                    None,
+                                )
+                                .into_iter()
+                                .unzip();
                             let is_minimize = study
                                 .meta
                                 .directions
@@ -209,11 +233,7 @@ fn render_chart_inner(
                             Some(OptHistoryComparison {
                                 name: study.meta.name.clone(),
                                 color: rgba_to_color32(color),
-                                trial_numbers: (0..values.len())
-                                    .map(|row| {
-                                        study.view.df.get_trial_number(row).unwrap_or(row as u32)
-                                    })
-                                    .collect(),
+                                trial_numbers,
                                 values,
                                 is_minimize,
                             })
@@ -302,9 +322,9 @@ fn render_chart_inner(
             // recomputation.
             if let Some(new_ind) = widgets.convergence.pending_indicator.take() {
                 if new_ind != app_state.convergence_indicator {
-                    crate::state::analysis_job::supersede(
+                    crate::app::analysis_job::supersede(
                         app_state,
-                        crate::state::analysis_job::DeliverySlot::Convergence,
+                        crate::state::messages::DeliverySlot::Convergence,
                     );
                     widgets.convergence.computing = false;
                     app_state.convergence_indicator = new_ind;
@@ -321,9 +341,9 @@ fn render_chart_inner(
                     RefPointChange::Manual(v) => Some(v),
                 };
                 if app_state.hv_ref_point_override != new_override {
-                    crate::state::analysis_job::supersede(
+                    crate::app::analysis_job::supersede(
                         app_state,
-                        crate::state::analysis_job::DeliverySlot::Convergence,
+                        crate::state::messages::DeliverySlot::Convergence,
                     );
                     widgets.convergence.computing = false;
                     app_state.hv_ref_point_override = new_override;
@@ -364,7 +384,11 @@ fn render_chart_inner(
             );
         }
         ChartId::ParallelCoordinates => {
-            let marks = selection.filters.get(&member).map(|filter| &filter.marks);
+            let marks = selection
+                .filters
+                .members
+                .get(&member)
+                .map(|filter| &filter.marks);
             widgets.parallel_coords.sync_brush(marks);
             widgets
                 .parallel_coords
@@ -404,16 +428,6 @@ fn render_chart_inner(
                 &app_state.artifact_map,
                 selection.filter(),
                 region,
-            );
-        }
-        ChartId::McdmRankChart => {
-            let key = widgets.mcdm_chart.controls.cache_key();
-            widgets.mcdm_chart.show(
-                ui,
-                &ctx.view,
-                obj_names,
-                key.ok().and_then(|key| app_state.mcdm_cache.get(&key)),
-                selection.filter(),
             );
         }
         ChartId::McdmScatterChart => {
@@ -469,7 +483,7 @@ fn render_chart_inner(
             let trial_count = ctx.trial_count();
             // Exclude categorical columns (ones that can't be numericized) from the
             // optimization target.
-            let numeric_params = crate::ui::chart::poll_chart::numeric_param_names(ctx);
+            let numeric_params = numeric_param_names(ctx);
             // Cloning the objective column's to_vec and rebuilding observed_feasible only
             // happens when Study identity or the objective name the result references
             // changes (avoids a full clone every frame. M-11).
@@ -581,6 +595,24 @@ fn render_chart_inner(
                 &app_state.pinned_trials,
             );
         }
+        ChartId::RepresentativeSelection2D | ChartId::RepresentativeSelection3D => {
+            let additions = widgets
+                .representatives
+                .show_controls(ui, app_state, selection, member);
+            if *chart_id == ChartId::RepresentativeSelection3D {
+                widgets
+                    .pareto_3d
+                    .show(ui, app_state, selection, Some(additions));
+            } else {
+                widgets.pareto_2d.show(
+                    ui,
+                    app_state,
+                    selection,
+                    crate::ui::widgets::pareto_2d::Overlay::Representatives(additions),
+                    region,
+                );
+            }
+        }
         ChartId::ComparisonTable => {
             widgets.comparison_table.show(
                 ui,
@@ -604,7 +636,11 @@ fn render_chart_inner(
                 obj_names,
                 &cmap,
                 selection.filter(),
-                selection.filters.get(&member).map(|filter| &filter.marks),
+                selection
+                    .filters
+                    .members
+                    .get(&member)
+                    .map(|filter| &filter.marks),
             );
             if let Some(sel) = widgets.som_map.pending_selection.take() {
                 let marks = widgets.som_map.filter_marks();
@@ -621,7 +657,7 @@ fn render_chart_inner(
         ChartId::ResponseSurface3D => {
             // Exclude categorical columns (ones that can't be numericized) from the
             // response surface target (the same filtering as Robustness / SurrogateOpt).
-            let numeric_params = crate::ui::chart::poll_chart::numeric_param_names(ctx);
+            let numeric_params = numeric_param_names(ctx);
             widgets.response_surface.show(
                 ui,
                 &ctx.view,
@@ -638,7 +674,7 @@ fn render_chart_inner(
             // Exclude categorical columns (ones that can't be numericized) from the
             // comparison target (the same filtering as Robustness / SurrogateOpt /
             // ResponseSurface3D).
-            let numeric_params = crate::ui::chart::poll_chart::numeric_param_names(ctx);
+            let numeric_params = numeric_param_names(ctx);
             crate::ui::widgets::compare::show(
                 ui,
                 &mut widgets.surrogate_compare,
@@ -721,4 +757,8 @@ fn render_chart_inner(
             );
         }
     }
+}
+
+fn numeric_param_names(ctx: &StudyContext) -> Vec<String> {
+    tdashboard_analysis::training::numeric_param_names(&ctx.view.df, &ctx.meta.param_names)
 }

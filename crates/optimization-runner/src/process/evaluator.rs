@@ -665,7 +665,7 @@ mod tests {
     fn process_optimization_runs_standalone_and_writes_journal() {
         use crate::runner::{prepare_run, run_prepared, RunConfig, Sampler};
         use crate::test_support::parse_single_study;
-        use tdashboard_io::journal::parser::OptimizationDirection;
+        use tdashboard_study::Direction;
 
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("study_optuna.log");
@@ -719,7 +719,7 @@ mod tests {
         let evaluator = ProcessEvaluator::new(def).unwrap();
         let cfg = RunConfig {
             study_name: "process-standalone".to_string(),
-            directions: vec![OptimizationDirection::Minimize],
+            directions: vec![Direction::Minimize],
             sampler: Sampler::Random,
             n_trials: 12,
             seed: 5,

@@ -21,7 +21,7 @@ pub struct TrialRow {
     /// user_attr string type (REQ-012)
     pub user_attrs_string: HashMap<String, String>,
 }
-pub(crate) fn metadata(meta: &crate::journal::parser::StudyMeta) -> StudyMetadata {
+pub(crate) fn metadata(meta: &StudySummary) -> StudyMetadata {
     StudyMetadata {
         name: meta.name.clone(),
         objectives: meta

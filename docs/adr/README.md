@@ -78,7 +78,7 @@ order:
 | 0004 | [Display mixed-type trial user attributes separately](0004-display-mixed-type-user-attributes-separately.md) | Superseded by ADR-0005 | 2026-09-29 |
 | 0005 | [Present trial user attributes by key](0005-present-user-attributes-by-key.md) | Accepted | 2026-09-29 |
 | 0006 | [Represent missing numeric parameters as NaN](0006-represent-missing-numeric-parameters-as-nan.md) | Accepted | 2026-09-30 |
-| 0007 | [Distinguish three constraint feasibility states](0007-distinguish-three-constraint-feasibility-states.md) | Accepted | 2026-09-30 |
+| 0007 | [Distinguish three constraint feasibility states](0007-distinguish-three-constraint-feasibility-states.md) | Superseded by ADR-0044 | 2026-09-30 |
 | 0008 | [Auto surrogate selection preference](0008-auto-surrogate-selection-preference.md) | Accepted | 2026-10-01 |
 | 0009 | [Exclude nominal categorical parameters from Spearman and Ridge](0009-exclude-nominal-categorical-parameters-from-spearman-and-ridge.md) | Accepted | 2026-10-01 |
 | 0010 | [Reject negative MCDM weights](0010-reject-negative-mcdm-weights.md) | Accepted | 2026-10-01 |
@@ -105,9 +105,15 @@ order:
 | 0031 | [Store canvas groups as flat sets of widget IDs](0031-store-canvas-groups-as-flat-sets.md) | Accepted | 2026-11-30 |
 | 0032 | [Scope trial selection to canvas groups](0032-scope-trial-selection-to-canvas-groups.md) | Accepted | 2026-11-30 |
 | 0033 | [Apply group selection to chart inputs](0033-apply-group-selection-to-chart-inputs.md) | Accepted | 2026-12-01 |
-| 0038 | [Use primary drag for trial selection in 2D plots](0038-use-primary-drag-for-trial-selection-in-2d-plots.md) | Accepted | 2026-12-01 |
+| 0038 | [Use primary drag for trial selection in 2D plots](0038-use-primary-drag-for-trial-selection-in-2d-plots.md) | Superseded by ADR-0045 | 2026-12-01 |
 | 0039 | [Refine trial selection across plots](0039-refine-trial-selection-across-plots.md) | Accepted | 2026-12-01 |
 | 0040 | [Decouple canvas group layout from filter sharing](0040-decouple-canvas-group-layout-from-filter-sharing.md) | Accepted | 2026-12-01 |
-| 0041 | [Read positional and named constraints](0041-read-positional-and-named-constraints.md) | Accepted | 2026-12-04 |
+| 0041 | [Read positional and named constraints](0041-read-positional-and-named-constraints.md) | Superseded by ADR-0044 | 2026-12-04 |
 | 0042 | [Sum recorded constraint violations](0042-sum-recorded-constraint-violations.md) | Accepted | 2026-12-04 |
 | 0043 | [Default to automatic constraint intervals](0043-default-to-automatic-constraint-intervals.md) | Accepted | 2026-12-05 |
+| 0044 | [Use Optuna 5.1 per-trial feasibility](0044-use-optuna-per-trial-feasibility.md) | Accepted | 2026-12-13 |
+| 0045 | [Separate trial selection and zoom in 2D plots](0045-separate-trial-selection-and-zoom.md) | Accepted | 2026-12-17 |
+| 0046 | [Rank trials by constraint domination](0046-rank-trials-by-constraint-domination.md) | Accepted | 2026-12-17 |
+| 0047 | [Select representative trials around fixed pins](0047-select-representative-trials.md) | Accepted | 2026-12-18 |
+| 0048 | [Filter by the Study Pareto front](0048-filter-by-study-pareto-front.md) | Accepted | 2026-12-19 |
+| 0049 | [Local artifact previews](0049-local-artifact-previews.md) | Accepted | 2026-12-19 |

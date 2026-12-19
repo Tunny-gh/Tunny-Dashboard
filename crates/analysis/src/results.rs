@@ -1,6 +1,31 @@
 //! Shared analysis payloads. Row positions refer to the retained result's input map.
 
+pub use crate::mcdm::promethee::PrometheeResult;
 pub use crate::sensitivity::{RidgeResult, SensitivityResult, SobolResult, TreeImportanceResult};
+
+/// Restore subset values to projection rows. Excluded rows have a method-specific sentinel.
+pub(crate) fn expand_rows<T: Copy>(
+    rows: &[usize],
+    total: usize,
+    values: impl ExactSizeIterator<Item = T>,
+    missing: T,
+) -> Result<Vec<T>, String> {
+    if rows.len() != values.len() {
+        return Err(format!(
+            "Result length {} differs from selected row count {}",
+            values.len(),
+            rows.len()
+        ));
+    }
+    let mut full = vec![missing; total];
+    for (&row, value) in rows.iter().zip(values) {
+        *full
+            .get_mut(row)
+            .ok_or_else(|| format!("Selected row {row} outside projection of length {total}"))? =
+            value;
+    }
+    Ok(full)
+}
 
 /// Sensitivity matrix for the Sensitivity Heatmap, for one method. `values[param][objective]`.
 /// Selected per method and acquired input by the caller's analysis session.
@@ -50,17 +75,6 @@ pub struct VikorResult {
     /// Compromise solution set (C1/C2, Opricovic & Tzeng 2004). Original trial
     /// indices, sorted ascending by Q.
     pub compromise_indices: Vec<usize>,
-    pub duration_ms: f64,
-}
-
-#[derive(Debug, Clone)]
-pub struct PrometheeResult {
-    pub phi_plus: Vec<f64>,
-    pub phi_minus: Vec<f64>,
-    pub phi_net: Vec<f64>,
-    pub ranked_indices_i: Vec<u32>,
-    pub ranked_indices_ii: Vec<u32>,
-    pub incomparable_counts: Vec<u32>,
     pub duration_ms: f64,
 }
 

@@ -1,4 +1,5 @@
 use crate::theme::chart_colors::{COLOR_GRID_STROKE, COLOR_INFEASIBLE};
+use tdashboard_analysis::statistics::fixed_bin_counts;
 
 mod draw;
 mod stats;
@@ -9,10 +10,7 @@ use draw::{
     compute_feasible_point_colors, draw_correlation_cell, draw_histogram_bars, draw_scatter_cell,
 };
 pub use stats::downsample_indices_to_cap;
-use stats::{
-    col_min_max, compute_correlation, compute_histogram, resolve_color_objective,
-    split_feasibility_indices,
-};
+use stats::{col_min_max, compute_correlation, resolve_color_objective, split_feasibility_indices};
 
 /// Maximum number of points drawn per scatter cell. Trials beyond this limit are
 /// downsampled evenly. Since drawing cost scales with cell count (lower triangle)
@@ -218,7 +216,7 @@ impl ScatterMatrix {
             // Histograms for diagonal cells.
             let histograms: Vec<Vec<usize>> = cols
                 .iter()
-                .map(|c| compute_histogram(c, HIST_BINS))
+                .map(|c| fixed_bin_counts(c, HIST_BINS))
                 .collect();
             // Correlation coefficients for upper-triangle cells (only computed for row < col).
             let mut correlations = vec![0.0f64; n * n];

@@ -9,6 +9,7 @@
 //! together under a separate key.
 //! See `theory/{en,ja}/clustering/pca-biplot.md` for details.
 
+use crate::ui::widgets::common::log_scale::LogAxes;
 use crate::ui::widgets::region_selection::RegionSelection;
 use std::collections::BTreeMap;
 
@@ -17,8 +18,9 @@ use crate::theme::chart_colors::{COLOR_EMPTY_STATE, COLOR_SCATTER_DOT};
 use crate::theme::color_compute::{key_to_color32, rgba_key};
 use crate::theme::colormap::ColorMap;
 use crate::ui::widgets::common::plot_legend::AutoLegend;
-use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::plot_nav::{apply_trial_navigation, UnifiedNav};
 use crate::ui::widgets::common::range_math::finite_value_range;
+use crate::ui::widgets::common::trial_marker::{marker_legend, TrialMarker};
 use tdashboard_analysis::clustering::PcaResult;
 
 /// The target space for PCA. Since `tdashboard_analysis::clustering::PcaSpace` doesn't
@@ -63,6 +65,7 @@ impl PcaSpaceOption {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct PcaBiplotChart {
+    pub(crate) log_axes: LogAxes,
     pub space: PcaSpaceOption,
     pub show_loadings: bool,
     /// The objective function name used for continuous coloring. `None` means a
@@ -97,7 +100,7 @@ struct PcaBiplotCache {
 /// Draw artifacts for the PCA biplot (cached to avoid rebuilding every frame, M-17).
 struct PcaDraw {
     /// Colored point groups (color -> list of projected coordinates).
-    color_groups: BTreeMap<[u8; 4], Vec<[f64; 2]>>,
+    color_groups: BTreeMap<(TrialMarker, [u8; 4]), Vec<[f64; 2]>>,
     /// Start points (always the origin) and end points of the loadings arrows.
     loading_origins: Vec<[f64; 2]>,
     loading_tips: Vec<[f64; 2]>,
@@ -109,6 +112,7 @@ struct PcaDraw {
 impl Default for PcaBiplotChart {
     fn default() -> Self {
         Self {
+            log_axes: LogAxes::default(),
             space: PcaSpaceOption::default(),
             show_loadings: true,
             color_objective: None,
@@ -232,21 +236,37 @@ impl PcaBiplotChart {
 
         let draw = &cache.draw;
         let show_loadings = self.show_loadings;
+        let axes = self
+            .log_axes
+            .controls(ui, draw.color_groups.values().flatten().copied());
+        // Loading arrows originate at zero, which has no logarithmic coordinate.
+        let show_loadings = show_loadings && !axes.x && !axes.y;
+        if self.show_loadings && !show_loadings {
+            ui.weak("Loadings require linear axes.");
+        }
+        if view.feasibility().has_constraints() {
+            marker_legend(ui);
+        }
         let plot_name = "pca_biplot";
         let response = egui_plot::Plot::new(plot_name)
-            .unified_nav()
-            .allow_boxed_zoom(false)
+            .trial_nav(ui, axes)
             .x_axis_label(&draw.x_label)
             .y_axis_label(&draw.y_label)
             .data_aspect(1.0)
             .show_with_auto_legend(ui, |plot_ui| {
-                apply_wheel_zoom(plot_ui);
-                for (&key, pts) in &draw.color_groups {
+                apply_trial_navigation(plot_ui, axes);
+                for (&(marker, key), pts) in &draw.color_groups {
                     let color = key_to_color32(key);
                     plot_ui.points(
-                        egui_plot::Points::new("Trials", pts.clone())
-                            .color(color)
-                            .radius(3.0),
+                        egui_plot::Points::new(
+                            "Trials",
+                            pts.iter()
+                                .map(|&p| axes.point(p))
+                                .collect::<egui_plot::PlotPoints>(),
+                        )
+                        .color(color)
+                        .shape(marker.shape())
+                        .radius(marker.radius(3.0)),
                     );
                 }
 
@@ -276,7 +296,11 @@ impl PcaBiplotChart {
             .zip(&result.row_indices)
             .filter_map(|(projection, &row)| {
                 let trial = *view.trial_ids.get(row)?;
-                Some((trial, row, [*projection.first()?, *projection.get(1)?]))
+                Some((
+                    trial,
+                    row,
+                    axes.point([*projection.first()?, *projection.get(1)?]),
+                ))
             });
         region.interact_visible(ui, &response, Some(plot_name), points, |_, _, hidden| {
             !hidden.hidden_items.contains(&egui::Id::new("Trials"))
@@ -300,18 +324,14 @@ fn compute_pca_draw(
         .and_then(|name| view.numeric_column(name));
     let (color_min, color_max) = color_range(color_col);
 
-    let mut color_groups: BTreeMap<[u8; 4], Vec<[f64; 2]>> = BTreeMap::new();
-    for (i, row) in result.projections.iter().enumerate() {
+    let mut color_groups = BTreeMap::new();
+    let feas = view.feasibility();
+    for (row, &source) in result.projections.iter().zip(&result.row_indices) {
         let x = row.first().copied().unwrap_or(0.0);
         let y = row.get(1).copied().unwrap_or(0.0);
         let color = match color_col {
             Some(col) => {
-                let v = result
-                    .row_indices
-                    .get(i)
-                    .and_then(|&source| col.get(source))
-                    .copied()
-                    .unwrap_or(f64::NAN);
+                let v = col.get(source).copied().unwrap_or(f64::NAN);
                 if v.is_finite() && color_max > color_min {
                     let t = ((v - color_min) / (color_max - color_min)) as f32;
                     cmap.interpolate(t)
@@ -321,16 +341,15 @@ fn compute_pca_draw(
             }
             None => COLOR_SCATTER_DOT(),
         };
-        let trial_id = result
-            .row_indices
-            .get(i)
-            .and_then(|&row| view.trial_ids.get(row))
-            .copied()
-            .unwrap_or(i as u32);
+        let trial_id = view.trial_ids.get(source).copied().unwrap_or(source as u32);
         let key = rgba_key(crate::theme::color_compute::trial_point_color(
             filter, trial_id, color,
         ));
-        color_groups.entry(key).or_default().push([x, y]);
+        let marker = TrialMarker::from(feas.state(source));
+        color_groups
+            .entry((marker, key))
+            .or_insert_with(Vec::new)
+            .push([x, y]);
     }
 
     let max_abs_score = result
@@ -411,7 +430,11 @@ mod tests {
                 user_attrs_numeric: Default::default(),
                 user_attrs_string: Default::default(),
                 user_attrs_json: Default::default(),
-                constraint_values: vec![],
+                constraint_values: vec![match i {
+                    1 => 1.0,
+                    3 => f64::NAN,
+                    _ => -1.0,
+                }],
             })
             .collect();
         let df = DataFrame::from_trials(
@@ -434,10 +457,13 @@ mod tests {
         assert_eq!(result.row_indices, vec![1, 3]);
         let cmap = ColorMap::turbo();
         let draw = compute_pca_draw(&result, &Some("obj".to_string()), &view, &cmap, None);
-        for (projection, fraction) in [(0, 1.0 / 3.0), (1, 1.0)] {
+        for (projection, fraction, marker) in [
+            (0, 1.0 / 3.0, TrialMarker::Cross),
+            (1, 1.0, TrialMarker::Diamond),
+        ] {
             let key = rgba_key(cmap.interpolate(fraction));
             assert_eq!(
-                draw.color_groups[&key],
+                draw.color_groups[&(marker, key)],
                 vec![[
                     result.projections[projection][0],
                     result.projections[projection][1]

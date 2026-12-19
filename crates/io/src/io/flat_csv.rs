@@ -15,12 +15,12 @@
 use std::collections::HashMap;
 
 use crate::decoded::TrialRow;
-use crate::io::journal::parser::{OptimizationDirection, StudyMeta};
+use tdashboard_study::{Direction, StudySummary};
 
 /// Result of parsing a flat CSV.
 pub struct FlatCsvParseResult {
     /// Metadata for the single study (`study_id` is fixed at 0).
-    pub meta: StudyMeta,
+    pub meta: StudySummary,
     /// Format-decoded rows, consumed by `into_batch` before Study publication.
     pub rows: Vec<TrialRow>,
     /// trial_id → image filename (from the `img` column). Rows with an empty cell are excluded.
@@ -135,14 +135,36 @@ fn classify_header(header: &str) -> ColumnRole {
     }
 }
 
-/// A minimal RFC 4180-compliant CSV line parser. Handles double-quote wrapping,
-/// `""` escaping, and commas inside quotes. Assumes newlines never appear inside
-/// quotes (1 line = 1 record).
 fn parse_csv_line(line: &str) -> Vec<String> {
+    parse_record(&mut line.chars().peekable(), usize::MAX).0
+}
+
+pub fn csv_records(
+    text: &str,
+    max_columns: usize,
+) -> impl Iterator<Item = Result<Vec<String>, String>> + '_ {
+    let mut chars = text.chars().peekable();
+    std::iter::from_fn(move || {
+        while chars.next_if(|ch| matches!(ch, '\r' | '\n')).is_some() {}
+        chars.peek()?;
+        let (fields, quoted) = parse_record(&mut chars, max_columns);
+        Some(if quoted {
+            Err("Unclosed CSV quote.".into())
+        } else if fields.len() > max_columns {
+            Err(format!("Preview supports up to {max_columns} columns."))
+        } else {
+            Ok(fields)
+        })
+    })
+}
+
+fn parse_record(
+    chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    max_columns: usize,
+) -> (Vec<String>, bool) {
     let mut fields = Vec::new();
     let mut field = String::new();
     let mut in_quotes = false;
-    let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '"' => {
@@ -153,14 +175,15 @@ fn parse_csv_line(line: &str) -> Vec<String> {
                     in_quotes = !in_quotes;
                 }
             }
-            ',' if !in_quotes => {
+            '\r' | '\n' if !in_quotes => break,
+            ',' if !in_quotes && fields.len() < max_columns => {
                 fields.push(std::mem::take(&mut field));
             }
             _ => field.push(c),
         }
     }
     fields.push(field);
-    fields
+    (fields, in_quotes)
 }
 
 /// Parses a flat CSV byte slice and builds a single study.
@@ -338,12 +361,12 @@ pub fn parse_flat_csv(data: &[u8], study_name: &str) -> Result<FlatCsvParseResul
     let mut all_user_attr_names = user_attr_names.clone();
     all_user_attr_names.sort();
 
-    let meta = StudyMeta {
+    let meta = StudySummary {
         study_id: 0,
         name: study_name.to_string(),
         directions: objective_names
             .iter()
-            .map(|_| OptimizationDirection::Minimize)
+            .map(|_| Direction::Minimize)
             .collect(),
         completed_trials: row_count,
         total_trials: row_count,

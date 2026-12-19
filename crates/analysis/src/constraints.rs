@@ -103,7 +103,7 @@ pub fn history(
                 let recorded = trial
                     .constraints
                     .value(id)
-                    .filter(|value| value.is_finite())?;
+                    .filter(|value| !value.is_nan())?;
                 let contribution = if constraint.is_some() {
                     recorded
                 } else {
@@ -225,11 +225,7 @@ pub fn intervals(
         let counts = intervals.counts.entry(range.start).or_default();
         if trial.state == TrialState::Complete {
             let state = match constraint {
-                Some(id) => match trial
-                    .constraints
-                    .value(id)
-                    .filter(|value| value.is_finite())
-                {
+                Some(id) => match trial.constraints.value(id).filter(|value| !value.is_nan()) {
                     Some(value) if value > 0.0 => FeasibilityState::Infeasible,
                     Some(_) => FeasibilityState::Feasible,
                     None => FeasibilityState::Unverified,

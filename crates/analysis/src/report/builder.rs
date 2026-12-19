@@ -4,22 +4,16 @@
 //! existing public functions from `multi_objective` / `mcdm` / `statistics` /
 //! `math` / `convergence`. All series needed for charts are computed here so
 //! the renderer only has to draw them.
-//!
-//! ## Handling of direction
-//!
-//! [`OptimizationDirection`] is respected per objective. `is_minimize[j]` is
-//! `matches!(directions[j], Minimize)`, matching the calling convention of
-//! the existing MCDM / pareto / convergence functions.
 
 use crate::data::dataframe::DataFrame;
 use crate::data::extras::StudyExtras;
 use crate::multi_objective::pareto::nd_sort;
-use crate::projection::{OptimizationDirection, StudyMeta};
+use crate::projection::StudyMeta;
 
 use convergence::{build_convergence_multi, build_convergence_single};
 use correlations::build_correlations;
 use execution::build_execution;
-use facts::{best_single_fact, feasibility_fact, pruning_fact, trade_off_fact};
+use facts::{best_single_fact, pruning_fact, trade_off_fact};
 use importance::build_importance;
 use outcome::{build_outcome_multi, build_outcome_single};
 use stats::build_objective_stats;
@@ -61,15 +55,7 @@ pub fn build_study_report(
     source: &ReportSource,
     opts: &ReportOptions,
 ) -> StudyReport {
-    let directions: Vec<Direction> = meta
-        .directions
-        .iter()
-        .map(|d| match d {
-            OptimizationDirection::Minimize => Direction::Minimize,
-            OptimizationDirection::Maximize => Direction::Maximize,
-        })
-        .collect();
-    let is_minimize: Vec<bool> = directions.iter().map(|d| d.is_minimize()).collect();
+    let is_minimize: Vec<bool> = meta.directions.iter().map(|d| d.is_minimize()).collect();
     let m = meta.objective_names.len();
     let is_multi = m >= 2;
     let n = df.row_count();
@@ -103,20 +89,22 @@ pub fn build_study_report(
     // State breakdown, FAIL count, and measured wall-clock time.
     let (state_counts, fail_count, wall_clock) = state_summary(extras, n);
 
+    let feas = df.feasibility();
+    let eligible: Vec<bool> = (0..n)
+        .map(|r| valid_row[r] && feas.is_feasible(r))
+        .collect();
+
     // Pareto front (only meaningful for multi-objective). For constrained
     // studies, prefer finite verified feasible rows. If none exist, use finite
     // rows as objective-only candidates, never as a verified feasible front.
     // Filter before sorting: excluded infinities must not dominate candidates.
-    let feas = df.feasibility();
     let front_rows: Vec<usize> = if is_multi && n > 0 {
-        let feasible_rows: Vec<usize> = (0..n)
-            .filter(|&r| valid_row[r] && feas.is_feasible(r))
-            .collect();
-        let candidate_rows = if feas.has_constraints() && !feasible_rows.is_empty() {
-            feasible_rows
+        let candidates = if eligible.contains(&true) {
+            &eligible
         } else {
-            (0..n).filter(|&r| valid_row[r]).collect()
+            &valid_row
         };
+        let candidate_rows: Vec<usize> = (0..n).filter(|&r| candidates[r]).collect();
         let sub: Vec<Vec<f64>> = candidate_rows
             .iter()
             .map(|&r| objectives[r].clone())
@@ -145,7 +133,7 @@ pub fn build_study_report(
 
     let overview = Overview {
         name: meta.name.clone(),
-        directions: directions.clone(),
+        directions: meta.directions.clone(),
         objective_names: meta.objective_names.clone(),
         param_names: meta.param_names.clone(),
         user_attr_names: meta.user_attr_names.clone(),
@@ -159,9 +147,7 @@ pub fn build_study_report(
 
     // ---- Convergence ----
     let convergence = if is_multi && feas.has_constraints() {
-        let feasible_rows: Vec<usize> = (0..n)
-            .filter(|&r| valid_row[r] && feas.is_feasible(r))
-            .collect();
+        let feasible_rows: Vec<usize> = (0..n).filter(|&r| eligible[r]).collect();
         let feasible_objectives: Vec<Vec<f64>> = feasible_rows
             .iter()
             .map(|&r| objectives[r].clone())
@@ -176,7 +162,7 @@ pub fn build_study_report(
     } else if is_multi {
         build_convergence_multi(&objectives, &trial_numbers, &is_minimize, valid_count)
     } else {
-        build_convergence_single(&objectives, &trial_numbers, &valid_row, &is_minimize, m)
+        build_convergence_single(&objectives, &trial_numbers, &eligible, &is_minimize, m)
     };
 
     // ---- Outcome ----
@@ -189,7 +175,7 @@ pub fn build_study_report(
             &valid_row,
             &on_front,
             &front_rows,
-            &directions,
+            &meta.directions,
             &is_minimize,
             valid_count,
             m,
@@ -202,7 +188,7 @@ pub fn build_study_report(
                 meta,
                 &objectives,
                 &trial_numbers,
-                &valid_row,
+                &eligible,
                 &is_minimize,
                 opts,
             ),
@@ -214,7 +200,7 @@ pub fn build_study_report(
     let importance = build_importance(df, meta, &objectives, n);
 
     // ---- Objective stats ----
-    let objective_stats = build_objective_stats(&objectives, meta, &directions, m);
+    let objective_stats = build_objective_stats(&objectives, meta, &meta.directions, m);
 
     // ---- Correlations ----
     // If `skip_decision_sections`, skip the computationally expensive
@@ -230,7 +216,7 @@ pub fn build_study_report(
 
     // ---- Findings ----
     let best_single = if !is_multi {
-        best_single_fact(&objectives, &trial_numbers, &valid_row, &is_minimize)
+        best_single_fact(&objectives, &trial_numbers, &eligible, &is_minimize)
     } else {
         None
     };
@@ -239,19 +225,11 @@ pub fn build_study_report(
     } else {
         None
     };
-    let feasibility = if feas.has_constraints() {
-        feasibility_fact(
-            df,
-            &objectives,
-            &trial_numbers,
-            &valid_row,
-            &is_minimize,
-            is_multi,
-            n,
-        )
-    } else {
-        None
-    };
+    let feasibility = feas.has_constraints().then(|| {
+        let count = (0..n).filter(|&r| feas.is_feasible(r)).count();
+        let rate = if n > 0 { count as f64 / n as f64 } else { 0.0 };
+        (rate, count, n, best_single.map(|(_, trial, _)| trial))
+    });
     let pruning = extras.map(pruning_fact);
     let top_importance: Vec<(String, f64)> = importance
         .as_ref()

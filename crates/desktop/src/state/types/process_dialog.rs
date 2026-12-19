@@ -14,8 +14,7 @@ pub struct ParamRangeEdit {
 /// Setup state for a generic process-integration optimization: a loaded
 /// `ProcessDefinition` (the external command + how its I/O maps to parameters
 /// and objectives) plus the search ranges, objective directions, sampler
-/// settings, and journal output the user configures before running. Shown
-/// while `AppState::process_opt_dialog` is `Some`.
+/// settings, and journal output the user configures before running.
 #[derive(Debug, Clone)]
 pub struct ProcessOptDialogState {
     /// The loaded definition (command / input / objectives / constraints).
@@ -349,10 +348,9 @@ impl OutputSpecEdit {
     }
 }
 
-/// Editable model for authoring a `ProcessDefinition` in the GUI builder. Shown
-/// while `AppState::process_def_builder` is `Some`. The whole definition maps to
-/// flat editable fields here; `to_definition` rebuilds the core type on save, and
-/// `from_definition` populates the form when an existing JSON is loaded.
+/// Editable model for authoring a `ProcessDefinition` in the GUI builder.
+/// `to_definition` rebuilds the core type on save and `from_definition` populates the
+/// form when an existing JSON is loaded.
 #[derive(Debug, Clone)]
 pub struct ProcessDefBuilderState {
     /// Ordered parameter names (referenced as `{name}` in templates/args).

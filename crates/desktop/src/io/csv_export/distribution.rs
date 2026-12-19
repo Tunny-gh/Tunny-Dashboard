@@ -261,12 +261,9 @@ pub(super) fn build_rank_plot_csv(
         study.meta.directions.get(obj_idx),
         Some(Direction::Maximize)
     );
-    let obj_values: Vec<f64> = study
-        .view
-        .numeric_column(obj_name)
-        .map(|c| c.to_vec())
-        .unwrap_or_default();
-    let ranks = crate::ui::widgets::rank_plot::compute_rank_percentiles(&obj_values, minimize);
+    let obj_values = study.view.numeric_column(obj_name).unwrap_or_default();
+    let ranks =
+        tdashboard_analysis::pareto::trial_rank_percentiles(&study.view.df, obj_values, minimize);
     let mut w = CsvWriter::new();
     let mut header = vec!["trial_id"];
     header.extend(names.iter().map(|n| n.as_str()));

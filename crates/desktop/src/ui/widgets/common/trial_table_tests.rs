@@ -150,13 +150,7 @@ fn all_rows_follow_identity_after_equal_sized_reorder_and_replacement() {
     for invalidate in [false, true] {
         for (before, after, pins, expected, target) in [
             (vec![10, 20], vec![20, 10], vec![], vec![110], 10),
-            (
-                vec![10, 20, 30],
-                vec![30, 10, 20],
-                vec![30],
-                vec![130, 110],
-                30,
-            ),
+            (vec![10, 20, 30], vec![30, 10, 20], vec![30], vec![110], 10),
             (vec![10, 20], vec![40, 10], vec![], vec![110], 10),
             (vec![10, 20], vec![40, 20], vec![], vec![], 0),
         ] {
@@ -204,7 +198,7 @@ fn all_rows_follow_identity_after_equal_sized_reorder_and_replacement() {
 }
 
 #[test]
-fn empty_selection_keeps_input_order_and_instances_keep_local_controls() {
+fn selected_rows_keep_input_order_and_instances_keep_local_controls() {
     let ctx = egui::Context::default();
     let mut first = WidgetStates::default();
     let mut second = WidgetStates::default();
@@ -217,7 +211,7 @@ fn empty_selection_keeps_input_order_and_instances_keep_local_controls() {
         ..Default::default()
     };
     let mut selection = TrialSelection {
-        selected: Some(Arc::new(std::collections::HashSet::from([10]))),
+        selected: Some(Arc::new(std::collections::HashSet::from([10, 20]))),
         ..Default::default()
     };
     render(
@@ -253,6 +247,8 @@ fn empty_selection_keeps_input_order_and_instances_keep_local_controls() {
         &[120, 110],
     );
     assert!(labels.iter().any(|(s, _)| s == "User attr: list[0]"));
+    selection.selected = Some(Arc::default());
+    render(&ctx, &mut first.trial_table, &mut app, &mut selection, &[]);
     selection.selected = None;
     app.current_study = Some(study(&[40, 30]));
     render(

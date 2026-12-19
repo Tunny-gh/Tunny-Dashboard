@@ -38,13 +38,14 @@ pub(super) fn build_optimization_history_csv(
                 study.view.df.get_trial_number(i).unwrap_or(i as u32),
                 study.view.trial_ids[i],
                 val,
+                study.view.feasibility().is_feasible(i),
             )
         })
         .collect();
     rows.sort_unstable_by_key(|&(number, ..)| number);
-    for (number, trial_id, val) in rows {
+    for (number, trial_id, val, feasible) in rows {
         let selected = crate::state::filter::includes_trial(filter, trial_id);
-        if selected && val.is_finite() {
+        if selected && feasible && val.is_finite() {
             best = if is_minimize {
                 best.min(val)
             } else {
@@ -54,7 +55,7 @@ pub(super) fn build_optimization_history_csv(
         let mut fields = vec![
             CsvField::UInt(number as u64),
             CsvField::Num(val),
-            if selected {
+            if selected && best.is_finite() {
                 CsvField::Num(best)
             } else {
                 CsvField::Empty

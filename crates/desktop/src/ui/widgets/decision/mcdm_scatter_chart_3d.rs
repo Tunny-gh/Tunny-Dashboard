@@ -5,15 +5,12 @@ use crate::state::results::McdmResult;
 use crate::state::types::{ColormapName, StudyView};
 use crate::theme::chart_colors::{COLOR_EMPTY_STATE, COLOR_INFEASIBLE, COLOR_MCDM_NONE};
 use crate::theme::colormap::ColorMap;
-use crate::theme::ERROR_COLOR;
 use crate::ui::widgets::common::heatmap::draw_gradient_bar;
 use crate::ui::widgets::mcdm_chart::McdmControls;
-use crate::ui::widgets::mcdm_scatter_chart::{
-    build_rank_map, extract_axis_values, fallback_axis_id, get_axis_options, mcdm_rank_color,
-};
+use crate::ui::widgets::mcdm_scatter_chart::{build_rank_map, mcdm_rank_color};
 use crate::ui::widgets::scatter_3d::{
     draw_3d_axes, draw_3d_grid, draw_depth_sorted_points, normalize_to_clip, setup_3d_canvas,
-    show_hover_and_click_detail, val_range, ArcballCamera, DepthPoint,
+    show_hover_and_click_detail, show_objective_combo, val_range, ArcballCamera, DepthPoint,
 };
 use crate::ui::widgets::trial_detail_modal::{fmt_opt, TrialDetailModal};
 use egui::Color32;
@@ -24,9 +21,7 @@ use tdashboard_analysis::{session::ResultKey, shared::SharedResult};
 #[derive(Clone, PartialEq, Eq)]
 struct CacheKey {
     trial_count: usize,
-    x_axis: String,
-    y_axis: String,
-    z_axis: String,
+    objectives: [usize; 3],
     colormap_name: ColormapName,
     top_n: usize,
     result_key: ResultKey,
@@ -51,9 +46,7 @@ struct PointsCache {
 pub struct McdmScatterChart3D {
     /// MCDM settings and execution state (method / weights / Run, etc.)
     pub controls: McdmControls,
-    pub x_axis: String,
-    pub y_axis: String,
-    pub z_axis: String,
+    objectives: [usize; 3],
     pub camera: ArcballCamera,
     /// Whether to show infeasible solutions (only relevant for constrained studies)
     pub show_infeasible: bool,
@@ -70,9 +63,7 @@ impl Default for McdmScatterChart3D {
     fn default() -> Self {
         Self {
             controls: McdmControls::default(),
-            x_axis: "Objective0".to_string(),
-            y_axis: "Objective1".to_string(),
-            z_axis: "Objective2".to_string(),
+            objectives: [0, 1, 2],
             camera: ArcballCamera::isometric_default(),
             show_infeasible: true,
             cache: None,
@@ -99,9 +90,7 @@ impl McdmScatterChart3D {
             None => true,
             Some(k) => {
                 k.trial_count != trial_count
-                    || k.x_axis != self.x_axis
-                    || k.y_axis != self.y_axis
-                    || k.z_axis != self.z_axis
+                    || k.objectives != self.objectives
                     || k.colormap_name != *colormap_name
                     || k.top_n != top_n
                     || k.result_key != *result.key()
@@ -113,19 +102,15 @@ impl McdmScatterChart3D {
         &mut self,
         result: &SharedResult<McdmResult>,
         view: &StudyView,
-        obj_names: &[String],
         colormap: &ColorMap,
         colormap_name: &ColormapName,
         top_n: usize,
-    ) -> Result<(), String> {
+    ) {
         let n_trials = view.row_count();
-        let x_vals = extract_axis_values(&self.x_axis, result, view, obj_names)?;
-        let y_vals = extract_axis_values(&self.y_axis, result, view, obj_names)?;
-        let z_vals = extract_axis_values(&self.z_axis, result, view, obj_names)?;
-
-        let x_range = val_range(&x_vals);
-        let y_range = val_range(&y_vals);
-        let z_range = val_range(&z_vals);
+        let [x_vals, y_vals, z_vals] = self
+            .objectives
+            .map(|axis| view.df.objective_column_at(axis).unwrap_or_default());
+        let [x_range, y_range, z_range] = [x_vals, y_vals, z_vals].map(val_range);
 
         // ranked_indices → rank_map (shared with 2D, D-6)
         let rank_map = build_rank_map(result.ranked_indices(), n_trials);
@@ -179,14 +164,11 @@ impl McdmScatterChart3D {
         });
         self.cache_key = Some(CacheKey {
             trial_count: n_trials,
-            x_axis: self.x_axis.clone(),
-            y_axis: self.y_axis.clone(),
-            z_axis: self.z_axis.clone(),
+            objectives: self.objectives,
             colormap_name: colormap_name.clone(),
             top_n,
             result_key: result.key().clone(),
         });
-        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -202,6 +184,12 @@ impl McdmScatterChart3D {
         artifact_map: &HashMap<u32, Vec<ArtifactEntry>>,
         filter: crate::state::filter::TrialFilter<'_>,
     ) {
+        if obj_names.len() < 3 {
+            ui.centered_and_justified(|ui| {
+                ui.label("Need at least 3 objectives for 3D view");
+            });
+            return;
+        }
         if !self.controls.show_controls(ui, obj_names, "mcdm_scatter3d") {
             return;
         }
@@ -217,71 +205,29 @@ impl McdmScatterChart3D {
             return;
         };
 
-        let options = get_axis_options(result, obj_names);
-
-        // Reset to default axis (when an invalid ID is currently selected)
-        if !options.iter().any(|o| o.id == self.x_axis) {
-            self.x_axis = fallback_axis_id(&options, 0);
-            self.cache_key = None;
-        }
-        if !options.iter().any(|o| o.id == self.y_axis) {
-            self.y_axis = fallback_axis_id(&options, 1);
-            self.cache_key = None;
-        }
-        if !options.iter().any(|o| o.id == self.z_axis) {
-            self.z_axis = fallback_axis_id(&options, 2);
-            self.cache_key = None;
-        }
-
-        // Axis selectors
-        ui.horizontal(|ui| {
-            ui.label("X:");
-            egui::ComboBox::from_id_salt("mcdm3d_x")
-                .selected_text(&self.x_axis)
-                .show_ui(ui, |ui| {
-                    for opt in &options {
-                        ui.selectable_value(&mut self.x_axis, opt.id.clone(), &opt.label);
-                    }
-                });
-            ui.label("Y:");
-            egui::ComboBox::from_id_salt("mcdm3d_y")
-                .selected_text(&self.y_axis)
-                .show_ui(ui, |ui| {
-                    for opt in &options {
-                        ui.selectable_value(&mut self.y_axis, opt.id.clone(), &opt.label);
-                    }
-                });
-            ui.label("Z:");
-            egui::ComboBox::from_id_salt("mcdm3d_z")
-                .selected_text(&self.z_axis)
-                .show_ui(ui, |ui| {
-                    for opt in &options {
-                        ui.selectable_value(&mut self.z_axis, opt.id.clone(), &opt.label);
-                    }
-                });
-        });
-
-        let n_trials = view.row_count();
         let has_constraints = view.feasibility().has_constraints();
-
-        // Rebuild cache
-        if self.is_cache_stale(n_trials, result, colormap_name, top_n) {
-            if let Err(e) =
-                self.rebuild_cache(result, view, obj_names, colormap, colormap_name, top_n)
+        ui.horizontal_wrapped(|ui| {
+            for (i, (label, id)) in [("X:", "mcdm3d_x"), ("Y:", "mcdm3d_y"), ("Z:", "mcdm3d_z")]
+                .into_iter()
+                .enumerate()
             {
-                ui.colored_label(ERROR_COLOR(), e);
-                return;
+                let axis = &mut self.objectives[i];
+                if *axis >= obj_names.len() {
+                    *axis = i;
+                }
+                show_objective_combo(ui, label, id, axis, obj_names);
             }
-        }
-
-        if has_constraints {
-            ui.horizontal(|ui| {
+            if has_constraints {
                 ui.checkbox(&mut self.show_infeasible, "Show Infeasible");
                 ui.colored_label(
                     crate::theme::chart_colors::COLOR_UNVERIFIED(),
                     "Feasibility unverified",
                 );
-            });
+            }
+        });
+
+        if self.is_cache_stale(view.row_count(), result, colormap_name, top_n) {
+            self.rebuild_cache(result, view, colormap, colormap_name, top_n);
         }
 
         // Finish camera manipulation before borrowing the cache
@@ -304,7 +250,7 @@ impl McdmScatterChart3D {
             draw_3d_axes(
                 &painter,
                 &project,
-                [&self.x_axis, &self.y_axis, &self.z_axis],
+                self.objectives.map(|axis| obj_names[axis].as_str()),
                 [(x_min, x_max), (y_min, y_max), (z_min, z_max)],
             );
 
@@ -477,143 +423,58 @@ fn draw_colorbar_legend(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
-    pub(crate) fn assert_accepted_score_refresh(
-        results: [&SharedResult<McdmResult>; 2],
-        view: &StudyView,
-        names: &[String],
-        axis: &str,
-        scores: [&[f64]; 2],
-    ) {
-        let mut chart = McdmScatterChart3D {
-            x_axis: axis.into(),
-            y_axis: "Objective0".into(),
-            z_axis: "Objective1".into(),
-            show_infeasible: false,
-            ..Default::default()
-        };
-        chart.camera.zoom = 1.7;
-        chart.controls.method = results[0].method();
-        chart.controls.weights = vec![0.6, 0.4];
-        chart.controls.v_param = 0.63;
-        chart.controls.top_n = serde_json::from_value(serde_json::json!("Top5")).unwrap();
-        let controls = serde_json::to_value(&chart.controls).unwrap();
-        let camera = serde_json::to_value(&chart.camera).unwrap();
+    use crate::app::analysis_job::fixture_result;
+    use crate::state::results::TopsisResult;
+    use crate::ui::widgets::mcdm_scatter_chart::tests::make_view_with_objectives;
+
+    #[test]
+    fn ranking_changes_color_but_only_objectives_set_3d_coordinates() {
+        let (view, names) = make_view_with_objectives(&[
+            vec![1., 20., 300., 6.],
+            vec![2., 10., 500., 8.],
+            vec![3., 15., 400., 4.],
+        ]);
+        let first = fixture_result(McdmResult::Topsis(TopsisResult {
+            scores: vec![0.2, 0.8, 0.1],
+            ranked_indices: vec![1, 0, 2],
+            duration_ms: 0.0,
+        }));
+        let second = fixture_result(McdmResult::Topsis(TopsisResult {
+            scores: vec![0.9, 0.1, 0.4],
+            ranked_indices: vec![0, 2, 1],
+            duration_ms: 0.0,
+        }));
         let ctx = egui::Context::default();
-        let cmap = ColorMap::viridis();
-        let mut colors = Vec::new();
-        let mut previous_clip = Vec::new();
-        for (step, result) in results.into_iter().enumerate() {
-            let _ = ctx.run_ui(Default::default(), |ui| {
-                chart.show(
-                    ui,
-                    Some(result),
-                    view,
-                    &[],
-                    names,
-                    &cmap,
-                    &ColormapName::Viridis,
-                    &HashMap::new(),
-                    None,
-                );
-            });
-            let cache = chart.cache.as_ref().unwrap();
-            assert_eq!(cache.clip_pts.len(), scores[step].len());
-            let min = scores[step].iter().copied().fold(f64::INFINITY, f64::min);
-            let max = scores[step]
-                .iter()
-                .copied()
-                .fold(f64::NEG_INFINITY, f64::max);
-            assert_eq!(cache.x_range, (min, max));
-            for (axis_name, range) in [(&names[0], cache.y_range), (&names[1], cache.z_range)] {
-                let values = view.numeric_column(axis_name).unwrap();
-                assert_eq!(
-                    range,
-                    (
-                        values.iter().copied().fold(f64::INFINITY, f64::min),
-                        values.iter().copied().fold(f64::NEG_INFINITY, f64::max)
-                    )
-                );
-            }
-            for &(clip, _, row) in &cache.clip_pts {
-                let expected = (2.0 * (scores[step][row] - min) / (max - min) - 1.0) as f32;
-                assert!((clip[0] - expected).abs() < 1e-6);
-            }
-            let current_colors: Vec<_> = cache.clip_pts.iter().map(|p| (p.2, p.1)).collect();
-            let clip: Vec<_> = cache.clip_pts.iter().map(|p| p.0).collect();
-            if step == 0 {
-                colors = current_colors;
-                previous_clip = clip;
-            } else {
-                assert_eq!(colors, current_colors);
-                assert_ne!(
-                    previous_clip, clip,
-                    "The fixture must change normalized geometry"
-                );
-            }
-            let pointer = cache.clip_pts.as_ptr();
-            let _ = ctx.run_ui(Default::default(), |ui| {
-                chart.show(
-                    ui,
-                    Some(result),
-                    view,
-                    &[],
-                    names,
-                    &cmap,
-                    &ColormapName::Viridis,
-                    &HashMap::new(),
-                    None,
-                );
-            });
-            assert_eq!(chart.cache.as_ref().unwrap().clip_pts.as_ptr(), pointer);
-            assert_eq!(serde_json::to_value(&chart.camera).unwrap(), camera);
-            assert_eq!(
-                (&*chart.x_axis, &*chart.y_axis, &*chart.z_axis),
-                (axis, "Objective0", "Objective1")
-            );
-            assert!(!chart.show_infeasible);
-            assert_eq!(serde_json::to_value(&chart.controls).unwrap(), controls);
-        }
-    }
-
-    #[test]
-    fn cache_stale_after_ranking_change() {
-        use crate::state::analysis_job::fixture_result;
-        use crate::state::results::TopsisResult;
-        let old = fixture_result(McdmResult::Topsis(TopsisResult {
-            scores: vec![0.2, 0.8],
-            ranked_indices: vec![1, 0],
-            duration_ms: 0.0,
-        }));
-        let new = fixture_result(McdmResult::Topsis(TopsisResult {
-            scores: vec![0.8, 0.2],
-            ranked_indices: vec![0, 1],
-            duration_ms: 0.0,
-        }));
         let mut chart = McdmScatterChart3D::default();
-        chart.cache_key = Some(CacheKey {
-            trial_count: 2,
-            x_axis: chart.x_axis.clone(),
-            y_axis: chart.y_axis.clone(),
-            z_axis: chart.z_axis.clone(),
-            colormap_name: ColormapName::Viridis,
-            top_n: 10,
-            result_key: old.key().clone(),
-        });
-        assert!(!chart.is_cache_stale(2, &old, &ColormapName::Viridis, 10));
-        assert!(chart.is_cache_stale(2, &new, &ColormapName::Viridis, 10));
-    }
-
-    #[test]
-    fn mcdm_scatter_3d_default_axes() {
-        let w = McdmScatterChart3D::default();
-        assert_eq!(w.x_axis, "Objective0");
-        assert_eq!(w.y_axis, "Objective1");
-        assert_eq!(w.z_axis, "Objective2");
-        assert!(w.show_infeasible);
-        assert!(w.cache.is_none());
-        assert!(w.cache_key.is_none());
+        let draw = |chart: &mut McdmScatterChart3D, result: &SharedResult<McdmResult>| {
+            let _ = ctx.run_ui(Default::default(), |ui| {
+                chart.show(
+                    ui,
+                    Some(result),
+                    &view,
+                    &[],
+                    &names,
+                    &ColorMap::viridis(),
+                    &ColormapName::Viridis,
+                    &HashMap::new(),
+                    None,
+                );
+            });
+            chart.cache.as_ref().unwrap().clip_pts.clone()
+        };
+        let original = draw(&mut chart, &first);
+        assert_eq!(original[0].0, [-1., 1., -1.]);
+        let changed = draw(&mut chart, &second);
+        assert_ne!(original[0].1, changed[0].1);
+        for (a, b) in original.iter().zip(&changed) {
+            assert_eq!(a.0, b.0);
+        }
+        chart.objectives[2] = 3;
+        let other_axis = draw(&mut chart, &second);
+        assert_eq!(other_axis[0].0, [-1., 1., 0.]);
+        assert_eq!(changed[0].1, other_axis[0].1);
     }
 
     #[test]

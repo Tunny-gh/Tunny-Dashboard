@@ -2,9 +2,9 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 use super::builders::{StudyBuilder, TrialBuilder};
-use super::distribution::declared_bounds;
-use super::types::OptimizationDirection;
-use crate::io::datetime::parse_naive_datetime;
+use super::OptimizationDirection;
+use crate::io::datetime::parse_journal_datetime;
+use crate::io::optuna_parameter::declared_bounds;
 
 /// Intermediate state of journal parsing (study builders, trial builders, trial_id counter).
 pub(super) struct ParserState {
@@ -190,67 +190,29 @@ impl ParserState {
             }
         }
 
-        // Start datetime (naive unix seconds). None if not a string or invalid.
-        let datetime_start = get_str(json, "datetime_start").and_then(parse_naive_datetime);
-
-        if json.get("distributions").is_some() {
-            let state = get_u64(json, "state").unwrap_or(0) as u8;
-            let values = json
-                .get("values")
-                .and_then(|value| value.as_array())
-                .map(|array| {
-                    array
-                        .iter()
-                        .map(|item| item.as_f64().unwrap_or(f64::NAN))
-                        .collect::<Vec<_>>()
-                })
-                .or_else(|| {
-                    json.get("value")
-                        .and_then(|value| value.as_f64())
-                        .map(|value| vec![value])
-                });
-
-            let dist_obj = json.get("distributions").and_then(Value::as_object);
-            // Record the declared range (low, high) for numeric parameters on the study (first occurrence only).
-            if let Some(distributions) = dist_obj {
-                for (name, distribution_value) in distributions {
-                    if let Some(bounds) = declared_bounds(distribution_value) {
-                        study.param_bounds.entry(name.clone()).or_insert(bounds);
-                    }
+        if let Some(distributions) = json.get("distributions").and_then(Value::as_object) {
+            for (name, value) in distributions {
+                if let Some(bounds) = declared_bounds(value) {
+                    study.param_bounds.entry(name.clone()).or_insert(bounds);
                 }
             }
-
-            self.trial_builders.insert(
-                trial_id,
-                TrialBuilder {
-                    attributes: Default::default(),
-                    study_id,
-                    trial_number,
-                    state,
-                    values,
-                    constraints: Default::default(),
-                    datetime_start,
-                    datetime_complete: get_str(json, "datetime_complete")
-                        .and_then(parse_naive_datetime),
-                    intermediate_values: Vec::new(),
-                },
-            );
-        } else {
-            self.trial_builders.insert(
-                trial_id,
-                TrialBuilder {
-                    attributes: Default::default(),
-                    study_id,
-                    trial_number,
-                    state: 0,
-                    values: None,
-                    constraints: Default::default(),
-                    datetime_start,
-                    datetime_complete: None,
-                    intermediate_values: Vec::new(),
-                },
-            );
         }
+
+        self.trial_builders.insert(
+            trial_id,
+            TrialBuilder {
+                attributes: Default::default(),
+                study_id,
+                trial_number,
+                state: get_u64(json, "state").unwrap_or(0) as u8,
+                values: None,
+                constraints: Default::default(),
+                datetime_start: get_str(json, "datetime_start").and_then(parse_journal_datetime),
+                datetime_complete: get_str(json, "datetime_complete")
+                    .and_then(parse_journal_datetime),
+                intermediate_values: Vec::new(),
+            },
+        );
     }
 
     fn process_set_trial_param(&mut self, json: &Value) {
@@ -272,27 +234,18 @@ impl ParserState {
 
     fn process_set_trial_state_values(&mut self, json: &Value) {
         let trial_id = get_u64(json, "trial_id").unwrap_or(0) as u32;
-        let state = get_u64(json, "state").unwrap_or(0) as u8;
-        let values = json
-            .get("values")
-            .and_then(|value| value.as_array())
-            .map(|array| {
-                array
-                    .iter()
-                    .map(|item| item.as_f64().unwrap_or(f64::NAN))
-                    .collect::<Vec<_>>()
-            });
-
-        // Completion datetime (naive unix seconds). None if not a string or invalid.
-        let datetime_complete = get_str(json, "datetime_complete").and_then(parse_naive_datetime);
-
         if let Some(trial) = self.trial_builders.get_mut(&trial_id) {
-            trial.state = state;
-            if let Some(updated_values) = values {
-                trial.values = Some(updated_values);
-            }
-            if datetime_complete.is_some() {
-                trial.datetime_complete = datetime_complete;
+            trial.state = get_u64(json, "state").unwrap_or(0) as u8;
+            match trial.state {
+                0 => {
+                    trial.datetime_start =
+                        get_str(json, "datetime_start").and_then(parse_journal_datetime)
+                }
+                1..=3 => {
+                    trial.datetime_complete =
+                        get_str(json, "datetime_complete").and_then(parse_journal_datetime)
+                }
+                _ => {}
             }
         }
     }

@@ -1,116 +1,11 @@
 //! Owned Journal-to-domain replay with fallible batch delivery.
 //! Builders exist only during acquisition; only the caller's manager commits data.
 use super::{get_u64, ParserState};
+use crate::io::optuna_parameter::{parameter, parameter_number};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use tdashboard_study::*;
-
-pub(crate) fn distribution(value: &Value) -> Option<Distribution> {
-    let parsed;
-    let value = if let Some(text) = value.as_str() {
-        parsed = serde_json::from_str::<Value>(text).ok()?;
-        &parsed
-    } else {
-        value
-    };
-    let attrs = value.get("attributes").unwrap_or(value);
-    let number = |name| attrs.get(name).and_then(Value::as_f64).map(Number);
-    let log = attrs.get("log").and_then(Value::as_bool).unwrap_or(false);
-    match value.get("name")?.as_str()? {
-        "CategoricalDistribution" => Some(Distribution::Categorical {
-            choices: Arc::new(
-                attrs
-                    .get("choices")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default(),
-            ),
-        }),
-        name @ ("FloatDistribution" | "IntDistribution") => {
-            let int = name == "IntDistribution";
-            let step = number("step");
-            let kind = if int {
-                NumericKind::Int
-            } else {
-                NumericKind::Float
-            };
-            Some(Distribution::Numeric {
-                kind,
-                low: number("low"),
-                high: number("high"),
-                step,
-                log,
-            })
-        }
-        _ => None,
-    }
-}
-pub(crate) fn parameter(
-    encoded: Option<&Value>,
-    dist: Option<&Value>,
-    external: bool,
-) -> ParameterObservation {
-    let distribution = dist.and_then(distribution);
-    let value = match (&distribution, encoded) {
-        (_, None) => ParameterValue::Unavailable(UnavailableValue::MissingEncodedValue),
-        (Some(Distribution::Categorical { choices }), Some(value)) => {
-            let category = if external {
-                Some(value.clone())
-            } else {
-                value
-                    .as_f64()
-                    .filter(|n| n.is_finite() && *n >= 0.0 && n.fract() == 0.0)
-                    .and_then(|n| choices.get(n as usize))
-                    .cloned()
-            };
-            category
-                .map(|v| ParameterValue::Category(Arc::new(v)))
-                .unwrap_or(ParameterValue::Unavailable(
-                    UnavailableValue::InvalidEncodedValue,
-                ))
-        }
-        (_, Some(value)) => value
-            .as_f64()
-            .map(|n| ParameterValue::Numeric(Number(n)))
-            .unwrap_or(ParameterValue::Unavailable(
-                UnavailableValue::InvalidEncodedValue,
-            )),
-    };
-    ParameterObservation {
-        encoded_numeric: if matches!(distribution, Some(Distribution::Categorical { .. }))
-            || matches!(value, ParameterValue::Unavailable(_))
-        {
-            encoded.and_then(Value::as_f64).map(Number)
-        } else {
-            None
-        },
-        value,
-        distribution,
-        external_encoding: external,
-    }
-}
-
-/// Decode an observed number without losing nonfinite values in a JSON conversion.
-pub(crate) fn parameter_number(
-    value: f64,
-    dist: Option<&Value>,
-    external: bool,
-) -> ParameterObservation {
-    let mut observation = parameter(Some(&Value::from(value)), dist, external);
-    if matches!(
-        observation.distribution,
-        Some(Distribution::Categorical { .. })
-    ) {
-        if !value.is_finite() {
-            observation.value = ParameterValue::Unavailable(UnavailableValue::InvalidEncodedValue);
-            observation.encoded_numeric = Some(Number(value));
-        }
-    } else {
-        observation.value = ParameterValue::Numeric(Number(value));
-    }
-    observation
-}
 
 /// Ordered replay of acquired bytes, with fallible synchronous backpressure.
 /// Recorded user/constraint attributes correct prior trials at batch boundaries
@@ -186,6 +81,15 @@ pub(super) fn replay<'a>(
                         .any(|key| crate::io::constraint_attr::is_constraint(key))
                 });
         if was_terminal && op != 8 && !constraint_update {
+            continue;
+        }
+        // Another worker can lose the race to claim the same WAITING trial.
+        if op == 6
+            && get_u64(json, "state") == Some(0)
+            && tid
+                .and_then(|id| state.trial_builders.get(&id))
+                .is_some_and(|trial| trial.state == 0)
+        {
             continue;
         }
         if op == 4 && state.next_trial_id == u32::MAX {

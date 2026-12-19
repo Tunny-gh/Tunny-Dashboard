@@ -24,6 +24,8 @@ use crate::theme::chart_colors::{
 };
 use crate::ui::widgets::common::plot_legend::AutoLegend;
 use crate::ui::widgets::common::plot_nav::{apply_wheel_zoom, UnifiedNav};
+use crate::ui::widgets::common::trial_marker::TrialMarker;
+use tdashboard_analysis::dataframe::FeasibilityState;
 
 /// The base model kinds always compared (display / fit order). Since GP-MOE is
 /// computationally expensive, it's added only when `include_moe` is enabled.
@@ -192,13 +194,21 @@ pub fn show(
         .map(|v| format!("{v:.4}"))
         .collect::<Vec<_>>()
         .join(", ");
-    ui.label(
-        egui::RichText::new("Slice through the best observed trial (other parameters fixed)")
-            .weak(),
-    )
-    .on_hover_text(format!(
-        "Anchor (all parameters, original units): [{anchor_text}]"
-    ));
+    let caption = if result
+        .feasibility
+        .iter()
+        .all(|s| *s == FeasibilityState::Feasible)
+    {
+        "Slice through the best observed trial (other parameters fixed)"
+    } else if result.feasibility.contains(&FeasibilityState::Feasible) {
+        "Slice through the best feasible trial (other parameters fixed)"
+    } else {
+        "No feasible trial. Objective-only comparison through the best observed trial."
+    };
+    ui.label(egui::RichText::new(caption).weak())
+        .on_hover_text(format!(
+            "Anchor (all parameters, original units): [{anchor_text}]"
+        ));
 }
 
 /// Draws the CV metric comparison table (descending CV R², failed models at the end).
@@ -258,7 +268,13 @@ fn render_metrics_table(ui: &mut egui::Ui, result: &SurrogateCompareUiResult) {
 
 /// Draws an overlay plot of observed data plus the per-model 1D prediction slices.
 fn render_overlay_plot(ui: &mut egui::Ui, result: &SurrogateCompareUiResult) {
-    let observed_pts: Vec<[f64; 2]> = result.observed.iter().map(|&(x, y)| [x, y]).collect();
+    let mut groups = std::collections::BTreeMap::new();
+    for (&(x, y), &state) in result.observed.iter().zip(&result.feasibility) {
+        groups
+            .entry(TrialMarker::from(state))
+            .or_insert_with(Vec::new)
+            .push([x, y]);
+    }
 
     egui_plot::Plot::new("surrogate_compare_overlay")
         .unified_nav()
@@ -266,11 +282,25 @@ fn render_overlay_plot(ui: &mut egui::Ui, result: &SurrogateCompareUiResult) {
         .y_axis_label(&result.objective_name)
         .show_with_auto_legend(ui, |plot_ui| {
             apply_wheel_zoom(plot_ui);
-            plot_ui.points(
-                egui_plot::Points::new("Observed", observed_pts)
-                    .radius(2.5)
-                    .color(COLOR_SCATTER_DOT().gamma_multiply(0.5)),
-            );
+            for (marker, points) in groups {
+                let (name, color) = match marker {
+                    TrialMarker::Circle => ("Observed", COLOR_SCATTER_DOT().gamma_multiply(0.5)),
+                    TrialMarker::Cross => (
+                        FeasibilityState::Infeasible.label(),
+                        crate::theme::chart_colors::COLOR_INFEASIBLE(),
+                    ),
+                    TrialMarker::Diamond => (
+                        FeasibilityState::Unverified.label(),
+                        crate::theme::chart_colors::COLOR_UNVERIFIED(),
+                    ),
+                };
+                plot_ui.points(
+                    egui_plot::Points::new(name, points)
+                        .shape(marker.shape())
+                        .radius(marker.radius(2.5))
+                        .color(color),
+                );
+            }
             for (kind, slice) in &result.slices {
                 let pts: Vec<[f64; 2]> = slice
                     .x_values

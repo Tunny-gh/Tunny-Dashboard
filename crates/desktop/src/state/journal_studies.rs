@@ -22,7 +22,7 @@ pub struct JournalStudies {
     comparisons: VecDeque<ComparisonRequest>,
     pub analysis: std::cell::RefCell<tdashboard_analysis::session::AnalysisSession>,
     pub analysis_jobs: std::cell::RefCell<
-        HashMap<(u64, super::analysis_job::DeliverySlot), tdashboard_analysis::session::ResultKey>,
+        HashMap<(u64, super::messages::DeliverySlot), tdashboard_analysis::session::ResultKey>,
     >,
 }
 
@@ -172,16 +172,11 @@ impl JournalStudies {
                 if let (Some(meta), tdashboard_study::StudyBatch::Replace { metadata, .. }) =
                     (&csv_metadata, &mut batch)
                 {
-                    metadata
-                        .objectives
-                        .iter_mut()
-                        .zip(&meta.directions)
-                        .for_each(|(o, d)| {
-                            o.direction = match d {
-                                super::app_state::Direction::Minimize => Direction::Minimize,
-                                super::app_state::Direction::Maximize => Direction::Maximize,
-                            };
-                        });
+                    for (objective, &direction) in
+                        metadata.objectives.iter_mut().zip(&meta.directions)
+                    {
+                        objective.direction = direction;
+                    }
                     metadata.declared_bounds = meta
                         .param_bounds
                         .iter()

@@ -9,15 +9,15 @@ use crate::ui::widgets::{
     comparison_table::ComparisonTableChart, convergence::ConvergenceChart,
     correlation_matrix::CorrelationMatrixChart, dendrogram::DendrogramChart,
     edf_plot::EdfPlotChart, histogram::HistogramChart, importance_chart::ImportanceChart,
-    intermediate_values::IntermediateValuesChart, mcdm_chart::McdmRankChart,
-    mcdm_scatter_chart::McdmScatterChart, mcdm_scatter_chart_3d::McdmScatterChart3D,
-    optimization_history::OptimizationHistoryChart, parallel_coords::ParallelCoordsChart,
-    pareto_2d::ParetoScatter2D, pareto_3d::Pareto3dChart, pca_biplot::PcaBiplotChart,
-    pdp_2d::PdpChart2DState, pdp_chart::PdpChart, radar_comparison::RadarComparisonChart,
-    rank_plot::RankPlot2D, rank_plot_3d::RankPlot3D, response_surface::ResponseSurfaceChart,
-    robustness::RobustnessChart, scatter_matrix::ScatterMatrix,
-    sensitivity_heatmap::SensitivityHeatmap, slice_chart::SliceChart, som_map::SomMapChart,
-    timeline::TimelineChart, trial_table::TrialTable, violin_plot::ViolinPlotChart,
+    intermediate_values::IntermediateValuesChart, mcdm_scatter_chart::McdmScatterChart,
+    mcdm_scatter_chart_3d::McdmScatterChart3D, optimization_history::OptimizationHistoryChart,
+    parallel_coords::ParallelCoordsChart, pareto_2d::ParetoScatter2D, pareto_3d::Pareto3dChart,
+    pca_biplot::PcaBiplotChart, pdp_2d::PdpChart2DState, pdp_chart::PdpChart,
+    radar_comparison::RadarComparisonChart, rank_plot::RankPlot2D, rank_plot_3d::RankPlot3D,
+    response_surface::ResponseSurfaceChart, robustness::RobustnessChart,
+    scatter_matrix::ScatterMatrix, sensitivity_heatmap::SensitivityHeatmap,
+    slice_chart::SliceChart, som_map::SomMapChart, timeline::TimelineChart,
+    trial_table::TrialTable, violin_plot::ViolinPlotChart,
 };
 
 // ── Observed Contour (contours from interpolating observed points) ────
@@ -492,8 +492,6 @@ pub struct WidgetStates {
     pub sensitivity_heatmap: SensitivityHeatmap,
     pub cluster_scatter: ClusterScatter,
     pub cluster_scatter_3d: ClusterScatter3D,
-    pub mcdm_chart: McdmRankChart,
-    /// The table widget that unifies the trial list / cluster assignment / MCDM ranking.
     pub trial_table: TrialTable,
     pub artifact_gallery: ArtifactGallery,
     pub artifact_animation: crate::ui::widgets::artifact_animation::ArtifactAnimation,
@@ -519,6 +517,7 @@ pub struct WidgetStates {
     pub radar_comparison: RadarComparisonChart,
     /// UI state for the comparison table of pinned trials (decision-making phase)
     pub comparison_table: ComparisonTableChart,
+    pub(crate) representatives: crate::ui::widgets::representatives::RepresentativeSelection,
     /// UI state for the PCA biplot (scores + loadings)
     pub pca_biplot: PcaBiplotChart,
     /// UI state for SOM (self-organizing map)
@@ -565,6 +564,7 @@ impl WidgetStates {
     pub(crate) fn invalidate_analysis_input(&mut self) {
         // Jobs may finish on their retained old input, but are not busy work for
         // the newly displayed input. No cancellation request is introduced.
+        self.representatives.invalidate();
         self.convergence.computing = false;
         self.importance.invalidate_input();
         self.sensitivity_heatmap.computing = false;
@@ -573,12 +573,9 @@ impl WidgetStates {
         self.observed_contour.computing = false;
         self.cluster_scatter.computing = false;
         self.cluster_scatter_3d.computing = false;
-        self.trial_table.cluster.computing = false;
         self.artifact_gallery.cluster_computing = false;
-        self.mcdm_chart.controls.computing = false;
         self.scatter_chart.controls.computing = false;
         self.mcdm_scatter_3d.controls.computing = false;
-        self.trial_table.mcdm.controls.computing = false;
         self.artifact_gallery.mcdm.computing = false;
         self.surrogate_opt.fitting = false;
         self.surrogate_opt.fit_progress = None;

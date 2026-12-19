@@ -47,6 +47,10 @@ pub struct SurrogateValidationReport {
     /// Out-of-fold (actual, predicted) pairs (original units, for predicted
     /// vs. actual plots).
     pub oof_pairs: Vec<(f64, f64)>,
+    /// Shuffled validation order refers to the subsampled training matrix.
+    pub(crate) oof_rows: Vec<usize>,
+    /// Same order as the prediction pairs, empty for unconstrained or unbound fits.
+    pub oof_feasibility: Vec<tdashboard_study::FeasibilityState>,
     /// Same order as `oof_pairs`; whether each point belongs to the Pareto
     /// front (multi-objective rank 0) trial. Non-empty only for
     /// multi-objective fits (empty for single-objective fits or validation
@@ -80,6 +84,8 @@ impl SurrogateValidationReport {
             cv_rmse_mean: 0.0,
             cv_rmse_std: 0.0,
             oof_pairs: vec![],
+            oof_rows: vec![],
+            oof_feasibility: vec![],
             oof_is_front: vec![],
             front_r2: None,
             front_rmse: None,
@@ -356,6 +362,8 @@ pub(crate) fn validate_surrogate_tracked_front(
         cv_rmse_mean,
         cv_rmse_std,
         oof_pairs,
+        oof_rows: fold_indices.into_iter().flatten().collect(),
+        oof_feasibility: vec![],
         oof_is_front,
         front_r2,
         front_rmse,

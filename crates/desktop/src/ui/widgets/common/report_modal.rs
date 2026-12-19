@@ -43,7 +43,7 @@ impl ReportFormat {
     }
 }
 
-/// Editing state of the "Report…" modal. Displayed while `AppState.report_dialog` is `Some`.
+/// Editing state of the "Report…" modal. Displayed while `DialogStates.report_dialog` is `Some`.
 #[derive(Debug, Clone)]
 pub struct ReportDialogState {
     pub html: bool,

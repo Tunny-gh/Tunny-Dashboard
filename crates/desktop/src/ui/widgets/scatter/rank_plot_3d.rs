@@ -1,17 +1,19 @@
 use std::{collections::HashMap, sync::Arc};
 
-use super::rank_plot::{
-    cmap_fingerprint, compute_rank_percentiles, draw_rank_legend, rank_colormap_input,
-};
+use super::rank_plot::{cmap_fingerprint, draw_rank_legend, rank_colormap_input};
 use super::scatter_3d::{
-    draw_3d_axes, draw_3d_grid, draw_depth_sorted_points, project_value_3d, setup_3d_canvas,
-    show_hover_and_click_detail, show_objective_combo, val_range, ArcballCamera, DepthPoint,
+    draw_3d_axes, draw_3d_grid, project_value_3d, setup_3d_canvas, show_hover_and_click_detail,
+    show_objective_combo, val_range, ArcballCamera,
 };
 use crate::io::artifacts::ArtifactEntry;
 use crate::state::types::{Direction, StudyView};
 use crate::theme::colormap::ColorMap;
+use crate::ui::widgets::common::trial_marker::{marker_legend, TrialMarker};
 use crate::ui::widgets::scatter_matrix::{downsample_indices_to_cap, MAX_SCATTER_POINTS};
-use crate::ui::widgets::trial_detail_modal::{axis_row, fmt_opt, TrialDetailModal};
+use crate::ui::widgets::trial_detail_modal::{
+    axis_row, fmt_opt, push_feasible_row, TrialDetailModal,
+};
+use tdashboard_analysis::pareto::trial_rank_percentiles;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -127,7 +129,8 @@ impl RankPlot3D {
             .as_ref()
             .is_some_and(|c| Arc::ptr_eq(&c.source, &view.df) && c.objective == objective);
         if !ranks_valid {
-            let ranks = compute_rank_percentiles(
+            let ranks = trial_rank_percentiles(
+                &view.df,
                 view.numeric_column(&objectives[self.obj_idx])
                     .unwrap_or_default(),
                 minimize,
@@ -208,6 +211,10 @@ impl RankPlot3D {
             ui.label("No finite points to plot.");
             return;
         }
+        let feas = view.feasibility();
+        if feas.has_constraints() {
+            marker_legend(ui);
+        }
         let (painter, canvas_rect, project, click, hover) = setup_3d_canvas(ui, &mut self.camera);
         draw_3d_grid(&painter, &project);
         draw_3d_axes(&painter, &project, names, cache.ranges);
@@ -216,19 +223,21 @@ impl RankPlot3D {
         let mut candidates = Vec::with_capacity(cache.points.len());
         for point in &cache.points {
             let (pos, depth) = project_value_3d(&project, point.xyz, cache.ranges);
-            points.push(DepthPoint {
-                pos,
-                depth,
-                color: crate::theme::color_compute::trial_point_color(
-                    filter,
-                    point.trial_id,
-                    point.color,
-                ),
-                radius: 3.0,
-            });
+            points.push((depth, pos, point));
             candidates.push((point.trial_id, point.row, pos));
         }
-        draw_depth_sorted_points(&painter, &mut points, None);
+        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, pos, point) in points {
+            let color =
+                crate::theme::color_compute::trial_point_color(filter, point.trial_id, point.color);
+            TrialMarker::from(feas.state(point.row)).paint(
+                &painter,
+                pos,
+                color,
+                3.0,
+                egui::Stroke::NONE,
+            );
+        }
         let rank_row = |row| {
             (
                 "Rank Percentile".to_string(),
@@ -250,6 +259,7 @@ impl RankPlot3D {
                     .collect();
                 rows.push(axis_row(objective, view.numeric_column(objective), row));
                 rows.push(rank_row(row));
+                push_feasible_row(&mut rows, feas, row);
                 rows
             },
             |row| vec![rank_row(row)],
@@ -342,7 +352,11 @@ mod tests {
             assert_eq!(cache.ranks, expected);
             assert_eq!(
                 cache.ranks,
-                compute_rank_percentiles(study.view.numeric_column("f").unwrap(), minimize)
+                trial_rank_percentiles(
+                    &study.view.df,
+                    study.view.numeric_column("f").unwrap(),
+                    minimize
+                )
             );
             assert_eq!(
                 cache.points.iter().map(|p| p.row).collect::<Vec<_>>(),

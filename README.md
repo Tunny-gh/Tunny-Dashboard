@@ -45,10 +45,36 @@ directions and parameter ranges; it does not support Reload.
 - **Free layout** — drag-and-drop chart arrangement
 - **Multi-study comparison** — overlay Pareto fronts, optimization histories, EDF curves,
   and convergence indicators for studies with matching objectives and optimization directions
-- **Artifacts gallery** — browse Optuna artifacts (images) attached to trials
+- **Artifact Gallery** — inspect trial images, CSV and JSONL tables, and STL and OBJ models
 - **CSV export** — export selected trials with customizable columns
 - **Session persistence** — save and restore the full UI state as a JSON file from the **File** menu; **File ▸ New** closes the open storage and clears the layout to start over, so save a session first if you want to keep it
 - **Bilingual help** — every widget links straight to its page on the online documentation site (English / 日本語), where each algorithm is documented and cross-validated against Python reference implementations
+
+### Filter and export Pareto designs
+
+Enable **Pareto Only** in Parallel Coordinates or Pareto Scatter 2D/3D.
+The filter uses the feasible front across every objective of the current
+Study. It intersects with brushes and region selections. Group the charts
+and Trial Table with **Share Filters** enabled to inspect the same designs.
+Uncheck the box to recover the wider selection. Use **Clear Selection** to
+remove all filters in the active scope.
+
+Save or copy the chart CSV for the selected rows. An empty intersection
+produces a header only. The toolbar's **CSV: Pareto Only** exports the
+entire Study front independently of the current selection.
+
+### Preview trial artifacts
+
+Choose **Preview** in Artifact Gallery or Trial Details. CSV uses a header
+row and JSONL uses one object per line. Tables accept UTF-8 files up to
+8 MiB, display up to 1,000 rows and 100 columns, and return to the trial
+via **Back to details**.
+
+STL and OBJ files open in a dedicated offline window. The viewer accepts
+up to 64 MiB and 2 million triangles per file. It displays geometry only
+and ignores external materials. Right-drag to rotate, scroll to zoom,
+and middle-drag or Shift + right-drag to pan. **Reset view** fits the
+model back into the window.
 
 ### Technology Stack
 

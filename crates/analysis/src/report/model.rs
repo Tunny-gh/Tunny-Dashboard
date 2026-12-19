@@ -16,22 +16,7 @@ use std::collections::BTreeMap;
 /// Schema version. Bumped on every breaking change.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Optimization direction of an objective (language-independent
-/// representation for `serde` output).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub enum Direction {
-    /// Minimize.
-    Minimize,
-    /// Maximize.
-    Maximize,
-}
-
-impl Direction {
-    /// Whether this is the minimize direction.
-    pub fn is_minimize(self) -> bool {
-        matches!(self, Direction::Minimize)
-    }
-}
+pub use tdashboard_study::Direction;
 
 /// Root struct of the report.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -203,9 +188,9 @@ pub enum ParamValue {
 pub enum Outcome {
     /// Single-objective.
     SingleObj {
-        /// Best trial (`None` if there are no COMPLETE trials).
+        /// Best feasible COMPLETE trial with a finite objective, if any.
         best_trial: Option<TrialSummary>,
-        /// Top trials (best-first, `top_n` entries).
+        /// Feasible trials with finite objectives, best first, up to `top_n` entries.
         top_n: Vec<TrialSummary>,
     },
     /// Multi-objective.

@@ -28,6 +28,12 @@ themed_color!(
 );
 
 themed_color!(
+    COLOR_REPRESENTATIVE,
+    Color32::from_rgb(0, 104, 112),
+    Color32::from_rgb(55, 230, 212)
+);
+
+themed_color!(
     COLOR_NON_PARETO,
     Color32::from_rgb(66, 133, 244),
     Color32::from_rgb(66, 133, 244)

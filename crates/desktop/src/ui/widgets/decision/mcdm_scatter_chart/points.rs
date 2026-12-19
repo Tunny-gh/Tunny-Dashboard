@@ -173,17 +173,6 @@ pub(crate) fn mcdm_rank_color(rank: usize, colored_range: usize, colormap: &Colo
     }
 }
 
-/// Returns the default axis ID to use when axis selection becomes invalid (shared by the
-/// 2D/3D scatter plots · D-6). The `nth` option, or the first one if unavailable, or an
-/// empty string if there are none at all.
-pub(crate) fn fallback_axis_id(options: &[AxisOption], nth: usize) -> String {
-    options
-        .get(nth)
-        .or_else(|| options.first())
-        .map(|o| o.id.clone())
-        .unwrap_or_default()
-}
-
 // ──────────────────────────────────────────────────────────────
 // Scatter point computation
 // ──────────────────────────────────────────────────────────────

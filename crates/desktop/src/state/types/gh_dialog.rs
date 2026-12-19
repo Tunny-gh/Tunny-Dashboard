@@ -6,9 +6,7 @@ use std::path::PathBuf;
 
 /// State of the optimization setup dialog opened via .ghx D&D.
 ///
-/// While `AppState::gh_opt_dialog` is `Some`, `ghx_opt_modal` displays and edits this state.
-/// The side that receives [`GhxOptAction::Run`](crate::ui::widgets::common::ghx_opt_modal::GhxOptAction)
-/// (app.rs) assembles `GhRunConfig` / `ComputeConfig` from it.
+/// The application assembles `GhRunConfig` and `ComputeConfig` from these settings on Run.
 #[derive(Debug, Clone)]
 pub struct GhOptDialogState {
     /// Absolute path of the .ghx file selected via D&D / Open.

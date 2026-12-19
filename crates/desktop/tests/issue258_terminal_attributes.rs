@@ -176,10 +176,7 @@ fn supported_before_terminal_and_inline_controls_agree() {
         growth["retained_first"]["rows"][0]["feasibility"],
         "Feasible"
     );
-    assert_eq!(
-        growth["view"]["rows"][0]["feasibility"],
-        "Feasibility unverified"
-    );
+    assert_eq!(growth["view"]["rows"][0]["feasibility"], "Feasible");
     assert_eq!(
         growth["domain"][1]["constraints"],
         json!(["-1", "NaN", "NaN", "inf", "-inf"])
@@ -188,9 +185,9 @@ fn supported_before_terminal_and_inline_controls_agree() {
     assert_eq!(owned(FIXTURE, 7, None)["view"]["rows"][0]["id"], 10);
     for (sid, trial, width, feasibility) in [
         (1, 1, 1, "Infeasible"),
-        (3, 4, 3, "Feasibility unverified"),
-        (4, 6, 4, "Feasibility unverified"),
-        (5, 7, 0, "Feasibility unverified"),
+        (3, 4, 3, "Feasible"),
+        (4, 6, 4, "Feasible"),
+        (5, 7, 0, "Feasible"),
     ] {
         let bytes = before_finish(trial);
         let full = bulk(&bytes, sid);
