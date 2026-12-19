@@ -14,6 +14,7 @@ pub enum DeliverySlot {
     Pdp1d,
     Pdp2d,
     Contour,
+    Representatives,
     Cluster(super::messages::ClusterChartSource),
     Mcdm(super::messages::McdmChartSource),
     Entropy(super::messages::McdmChartSource),
@@ -36,6 +37,7 @@ impl DeliverySlot {
             Self::Pdp1d => AnalysisKind::Pdp1d,
             Self::Pdp2d => AnalysisKind::Pdp2d,
             Self::Contour => AnalysisKind::Contour,
+            Self::Representatives => AnalysisKind::Representatives,
             Self::Cluster(_) => AnalysisKind::Cluster,
             Self::Mcdm(_) => AnalysisKind::Mcdm,
             Self::Entropy(_) => AnalysisKind::Entropy,
@@ -55,18 +57,16 @@ impl DeliverySlot {
             Self::Pdp1d => w.pdp_chart.computing = false,
             Self::Pdp2d => w.pdp_2d.computing = false,
             Self::Contour => w.observed_contour.computing = false,
+            Self::Representatives => w.representatives.computing = false,
             Self::Cluster(source) => match source {
                 C::Scatter2D => w.cluster_scatter.computing = false,
                 C::Scatter3D => w.cluster_scatter_3d.computing = false,
-                C::Table => w.trial_table.cluster.computing = false,
                 C::ArtifactGallery => w.artifact_gallery.cluster_computing = false,
             },
             Self::Mcdm(source) | Self::Entropy(source) => {
                 let controls = match source {
-                    M::Rank => &mut w.mcdm_chart.controls,
                     M::Scatter2D => &mut w.scatter_chart.controls,
                     M::Scatter3D => &mut w.mcdm_scatter_3d.controls,
-                    M::Table => &mut w.trial_table.mcdm.controls,
                     M::ArtifactGallery => &mut w.artifact_gallery.mcdm,
                 };
                 controls.computing = false;
@@ -231,6 +231,7 @@ fn preparation_error(slot: DeliverySlot, _selection: &Preparation, error: Readin
         DeliverySlot::Surface => AppMessage::ResponseSurfaceFitFailed(message),
         DeliverySlot::Compare => AppMessage::SurrogateCompareFailed(message),
         DeliverySlot::Contour => AppMessage::ObservedContourFailed(message),
+        DeliverySlot::Representatives => AppMessage::RepresentativesDone(Err(message)),
         DeliverySlot::Importance => AppMessage::SensitivityError(message),
         DeliverySlot::Pdp2d => AppMessage::Error("PDP 2D computation failed".into()),
         _ => AppMessage::Error(message),
@@ -415,7 +416,7 @@ fn spawn_inner(
         {
             let mut session = AnalysisSession::default();
             let inputs = fixture_inputs(state, kind);
-            let front = if matches!(kind, AnalysisKind::Cluster | AnalysisKind::Mcdm) {
+            let front = if selection.requires_front() {
                 inputs
                     .first()
                     .and_then(|i| session.pareto(i.clone()).ok())
@@ -445,7 +446,7 @@ fn spawn_inner(
         }
     }
     let mut session = journal.analysis.borrow_mut();
-    let dependencies = if matches!(kind, AnalysisKind::Cluster | AnalysisKind::Mcdm) {
+    let dependencies = if selection.requires_front() {
         match session.pareto(inputs[0].clone()) {
             Ok(front) => vec![front],
             Err(_) => return,
@@ -487,7 +488,10 @@ fn spawn_inner(
     };
     let sharing = matches!(
         slot,
-        DeliverySlot::Cluster(_) | DeliverySlot::Mcdm(_) | DeliverySlot::Entropy(_)
+        DeliverySlot::Cluster(_)
+            | DeliverySlot::Mcdm(_)
+            | DeliverySlot::Entropy(_)
+            | DeliverySlot::Representatives
     ) && !journal
         .analysis_jobs
         .borrow()
@@ -847,6 +851,9 @@ fn share_delivery(message: &AppMessage, slot: DeliverySlot) -> AppMessage {
             base: base.clone(),
             comparisons: comparisons.clone(),
         },
+        (AppMessage::RepresentativesDone(result), _) => {
+            AppMessage::RepresentativesDone(result.clone())
+        }
         (AppMessage::ObservedContourDone(result), _) => {
             AppMessage::ObservedContourDone(result.clone())
         }
@@ -1141,9 +1148,9 @@ pub(crate) mod tests {
             };
             assert_eq!(text(shared), text(message));
         }
-        let slot = DeliverySlot::Entropy(McdmChartSource::Table);
+        let slot = DeliverySlot::Entropy(McdmChartSource::Scatter3D);
         assert!(
-            matches!(share_delivery(&AppMessage::AnalysisUnavailable(DeliverySlot::Entropy(McdmChartSource::Rank)), slot), AppMessage::AnalysisUnavailable(selected) if selected == slot)
+            matches!(share_delivery(&AppMessage::AnalysisUnavailable(DeliverySlot::Entropy(McdmChartSource::Scatter2D)), slot), AppMessage::AnalysisUnavailable(selected) if selected == slot)
         );
     }
 
@@ -1458,9 +1465,9 @@ pub(crate) mod tests {
         let mut session = journal.analysis.borrow_mut();
         let front = session.pareto(input.clone()).unwrap();
         let slot = if cluster {
-            DeliverySlot::Cluster(C::Table)
+            DeliverySlot::Cluster(C::Scatter3D)
         } else {
-            DeliverySlot::Mcdm(M::Table)
+            DeliverySlot::Mcdm(M::Scatter3D)
         };
         let selection = if cluster {
             Preparation::Cluster {
@@ -1544,9 +1551,9 @@ pub(crate) mod tests {
     ) -> Vec<ResultHandle> {
         use crate::state::messages::{ClusterChartSource as C, McdmChartSource as M};
         let slot = if cluster {
-            DeliverySlot::Cluster(C::Table)
+            DeliverySlot::Cluster(C::Scatter3D)
         } else {
-            DeliverySlot::Mcdm(M::Table)
+            DeliverySlot::Mcdm(M::Scatter3D)
         };
         let mut widgets = WidgetStates::default();
         let messages = adopt_all(slot, completion, state, &mut widgets);
@@ -1600,9 +1607,9 @@ pub(crate) mod tests {
                 panic!("Matching conditions must share pending work")
             };
             let slot = if cluster {
-                DeliverySlot::Cluster(crate::state::messages::ClusterChartSource::Table)
+                DeliverySlot::Cluster(crate::state::messages::ClusterChartSource::Scatter3D)
             } else {
-                DeliverySlot::Mcdm(crate::state::messages::McdmChartSource::Table)
+                DeliverySlot::Mcdm(crate::state::messages::McdmChartSource::Scatter3D)
             };
             select_job(journal, &mut session, slot, 22, Some(&key));
             drop(session);
@@ -1736,9 +1743,9 @@ pub(crate) mod tests {
                     }
                     assert_eq!(state.current_study.as_ref().unwrap().view.row_count(), 20);
                     let slot = if cluster {
-                        DeliverySlot::Cluster(crate::state::messages::ClusterChartSource::Table)
+                        DeliverySlot::Cluster(crate::state::messages::ClusterChartSource::Scatter3D)
                     } else {
-                        DeliverySlot::Mcdm(crate::state::messages::McdmChartSource::Table)
+                        DeliverySlot::Mcdm(crate::state::messages::McdmChartSource::Scatter3D)
                     };
                     assert!(
                         adopt_all(slot, completion, &state, &mut WidgetStates::default())
@@ -1753,7 +1760,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn d5_coloring_keeps_the_last_computation_not_the_table_selection() {
+    fn d5_coloring_keeps_the_last_computation_not_the_scatter_selection() {
         let mut state = d5_front_state();
         let a = d5_work(&state, false, 1, 0);
         let a = d5_deliver(&mut state, false, d5_success(a, false, 1.0))
@@ -1765,7 +1772,7 @@ pub(crate) mod tests {
             .unwrap();
         assert_ne!(a.key().analysis, b.key().analysis);
         assert!(state.mcdm_result.as_ref().unwrap().handle().same_result(&b));
-        let table = crate::ui::widgets::mcdm_chart::McdmCacheKey::from_settings(
+        let scatter_key = crate::ui::widgets::mcdm_chart::McdmCacheKey::from_settings(
             super::super::results::McdmMethod::Topsis,
             super::super::results::WeightMode::Manual,
             &[1.0],
@@ -1774,12 +1781,12 @@ pub(crate) mod tests {
         .unwrap();
         assert!(state
             .mcdm_cache
-            .selected(&table)
+            .selected(&scatter_key)
             .unwrap()
             .handle()
             .same_result(&a));
         assert_eq!(
-            state.mcdm_cache.get(&table).unwrap().primary_scores()[0],
+            state.mcdm_cache.get(&scatter_key).unwrap().primary_scores()[0],
             1.0
         );
         assert_eq!(state.mcdm_result.as_ref().unwrap().primary_scores()[0], 2.0);
@@ -1791,7 +1798,7 @@ pub(crate) mod tests {
             .unwrap()
             .unwrap(),
         );
-        state.mcdm_cache.retain(|key| key != &table);
+        state.mcdm_cache.retain(|key| key != &scatter_key);
         state
             .journal_studies
             .as_ref()
@@ -2192,7 +2199,7 @@ pub(crate) mod tests {
         spawn(
             &state,
             tx,
-            DeliverySlot::Mcdm(McdmChartSource::Table),
+            DeliverySlot::Mcdm(McdmChartSource::Scatter3D),
             ("objective", 2usize),
             Preparation::Mcdm,
             move |_| {
@@ -2208,19 +2215,19 @@ pub(crate) mod tests {
         };
         let mut widgets = WidgetStates::default();
         widgets.scatter_chart.controls.computing = true;
-        widgets.trial_table.mcdm.controls.computing = true;
+        widgets.mcdm_scatter_3d.controls.computing = true;
         let delivered = adopt_all(slot, completion, &state, &mut widgets);
         assert_eq!(count.load(Ordering::SeqCst), 1);
         assert_eq!(delivered.len(), 2);
         assert!(delivered.iter().any(|m| matches!(
             m,
             AppMessage::McdmFailed {
-                source: McdmChartSource::Table,
+                source: McdmChartSource::Scatter3D,
                 ..
             }
         )));
         assert!(!widgets.scatter_chart.controls.computing);
-        assert!(!widgets.trial_table.mcdm.controls.computing);
+        assert!(!widgets.mcdm_scatter_3d.controls.computing);
     }
 
     fn empty_front_state() -> AppState {
@@ -2292,7 +2299,7 @@ pub(crate) mod tests {
             for newest_first in [false, true] {
                 let mut state = empty_front_state();
                 let (tx, rx) = mpsc::sync_channel(2);
-                for source in [M::Rank, M::Table] {
+                for source in [M::Scatter2D, M::Scatter3D] {
                     if settings_rejection {
                         reject_settings(
                             &state,
@@ -2311,8 +2318,8 @@ pub(crate) mod tests {
                     completions.reverse();
                 }
                 let mut widgets = WidgetStates::default();
-                widgets.mcdm_chart.controls.computing = true;
-                widgets.trial_table.mcdm.controls.computing = true;
+                widgets.scatter_chart.controls.computing = true;
+                widgets.mcdm_scatter_3d.controls.computing = true;
                 let expected = if settings_rejection {
                     "invalid weights"
                 } else {
@@ -2341,11 +2348,11 @@ pub(crate) mod tests {
                     }
                 }
                 assert_eq!(targets.len(), 2, "Both current widgets need error delivery");
-                assert!(targets.contains(&M::Rank));
-                assert!(targets.contains(&M::Table));
+                assert!(targets.contains(&M::Scatter2D));
+                assert!(targets.contains(&M::Scatter3D));
                 assert_eq!(load_error.as_deref(), Some(expected));
-                assert!(!widgets.mcdm_chart.controls.computing);
-                assert!(!widgets.trial_table.mcdm.controls.computing);
+                assert!(!widgets.scatter_chart.controls.computing);
+                assert!(!widgets.mcdm_scatter_3d.controls.computing);
             }
         }
     }
@@ -2356,12 +2363,12 @@ pub(crate) mod tests {
         for same_settings in [false, true] {
             let state = empty_front_state();
             let (tx, rx) = mpsc::sync_channel(3);
-            request_empty_front(&state, &tx, M::Rank, "same settings");
-            request_empty_front(&state, &tx, M::Table, "same settings");
+            request_empty_front(&state, &tx, M::Scatter2D, "same settings");
+            request_empty_front(&state, &tx, M::Scatter3D, "same settings");
             request_empty_front(
                 &state,
                 &tx,
-                M::Rank,
+                M::Scatter2D,
                 if same_settings {
                     "same settings"
                 } else {
@@ -2372,43 +2379,43 @@ pub(crate) mod tests {
             completions.sort_by_key(|(_, c)| c.key().run);
             let mut completions = completions.into_iter();
             let mut widgets = WidgetStates::default();
-            widgets.mcdm_chart.controls.computing = true;
-            widgets.trial_table.mcdm.controls.computing = true;
+            widgets.scatter_chart.controls.computing = true;
+            widgets.mcdm_scatter_3d.controls.computing = true;
             let (slot, obsolete) = completions.next().unwrap();
             assert!(adopt_all(slot, obsolete, &state, &mut widgets).is_empty());
             assert!(
-                widgets.mcdm_chart.controls.computing,
+                widgets.scatter_chart.controls.computing,
                 "A stale error must not clear a newer request"
             );
-            assert!(widgets.trial_table.mcdm.controls.computing);
+            assert!(widgets.mcdm_scatter_3d.controls.computing);
             let (slot, previous) = completions.next().unwrap();
             let messages = adopt_all(slot, previous, &state, &mut widgets);
             if same_settings {
                 assert!(messages.is_empty());
-                assert!(widgets.trial_table.mcdm.controls.computing);
+                assert!(widgets.mcdm_scatter_3d.controls.computing);
             } else {
                 assert!(matches!(
                     messages.as_slice(),
                     [AppMessage::McdmFailed {
-                        source: M::Table,
+                        source: M::Scatter3D,
                         ..
                     }]
                 ));
-                assert!(!widgets.trial_table.mcdm.controls.computing);
+                assert!(!widgets.mcdm_scatter_3d.controls.computing);
             }
-            assert!(widgets.mcdm_chart.controls.computing);
+            assert!(widgets.scatter_chart.controls.computing);
             let (slot, current) = completions.next().unwrap();
             let messages = adopt_all(slot, current, &state, &mut widgets);
             assert_eq!(messages.len(), if same_settings { 2 } else { 1 });
             assert!(messages.iter().any(|m| matches!(
                 m,
                 AppMessage::McdmFailed {
-                    source: M::Rank,
+                    source: M::Scatter2D,
                     ..
                 }
             )));
-            assert!(!widgets.mcdm_chart.controls.computing);
-            assert!(!widgets.trial_table.mcdm.controls.computing);
+            assert!(!widgets.scatter_chart.controls.computing);
+            assert!(!widgets.mcdm_scatter_3d.controls.computing);
         }
     }
 
@@ -2639,46 +2646,46 @@ pub(crate) mod tests {
         spawn(
             &state,
             tx.clone(),
-            DeliverySlot::Mcdm(M::Rank),
+            DeliverySlot::Mcdm(M::Scatter2D),
             "shared A",
             Preparation::Mcdm,
             |_| AppMessage::McdmFailed {
-                source: M::Rank,
-                message: "still current for the table".into(),
+                source: M::Scatter2D,
+                message: "still current for the 3D plot".into(),
             },
         );
         spawn(
             &state,
             tx,
-            DeliverySlot::Mcdm(M::Table),
+            DeliverySlot::Mcdm(M::Scatter3D),
             "shared A",
             Preparation::Mcdm,
             |_| panic!("The second consumer must share the existing job"),
         );
         let (origin, queued) = receive_rejection(&rx);
         let key = queued.key().clone();
-        supersede(&state, DeliverySlot::Mcdm(M::Rank));
+        supersede(&state, DeliverySlot::Mcdm(M::Scatter2D));
         let journal = state.journal_studies.as_ref().unwrap();
         assert!(!journal
             .analysis_jobs
             .borrow()
-            .contains_key(&(0, DeliverySlot::Mcdm(M::Rank))));
+            .contains_key(&(0, DeliverySlot::Mcdm(M::Scatter2D))));
         assert_eq!(
             journal
                 .analysis_jobs
                 .borrow()
-                .get(&(0, DeliverySlot::Mcdm(M::Table))),
+                .get(&(0, DeliverySlot::Mcdm(M::Scatter3D))),
             Some(&key)
         );
         assert!(journal.analysis.borrow().lookup(&key.analysis).is_some());
         let mut widgets = WidgetStates::default();
-        widgets.trial_table.mcdm.controls.computing = true;
+        widgets.mcdm_scatter_3d.controls.computing = true;
         let messages = adopt_all(origin, queued, &state, &mut widgets);
         assert!(
-            matches!(messages.as_slice(), [AppMessage::McdmFailed { source: M::Table, message }] if message == "still current for the table")
+            matches!(messages.as_slice(), [AppMessage::McdmFailed { source: M::Scatter3D, message }] if message == "still current for the 3D plot")
         );
-        assert!(!widgets.mcdm_chart.controls.computing);
-        assert!(!widgets.trial_table.mcdm.controls.computing);
+        assert!(!widgets.scatter_chart.controls.computing);
+        assert!(!widgets.mcdm_scatter_3d.controls.computing);
     }
 
     #[test]

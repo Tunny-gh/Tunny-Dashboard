@@ -8,7 +8,7 @@ pub struct McdmComputeRequest {
 }
 
 /// Cache key for MCDM results.
-/// Each chart (Ranking / Scatter2D / Scatter3D / Table) references
+/// Each chart (Scatter2D / Scatter3D / Gallery) references
 /// `app_state.mcdm_cache` with this key so that results computed for the same
 /// settings (method, weight mode, weights, v value) can be shared and reused.
 ///

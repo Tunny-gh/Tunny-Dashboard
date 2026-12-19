@@ -3,7 +3,6 @@ use crate::state::filter::{TrialFilter, TrialSelection};
 use crate::state::layout_state::ChartId;
 use crate::state::results::ClusterResult;
 use crate::ui::widget_states::WidgetStates;
-use crate::ui::widgets::trial_table::TrialTableMode;
 
 mod clustering;
 mod distribution;
@@ -25,7 +24,7 @@ use surrogate::*;
 use trial::*;
 
 /// Resolves the cluster result from the cache using the chart-specific clustering
-/// settings key. 2D / 3D / Table each have independent settings, so the export target
+/// settings key. 2D and 3D each have independent settings, so the export target
 /// is also looked up with each one's own key.
 pub(super) fn cluster_result_for_chart<'a>(
     chart_id: &ChartId,
@@ -47,7 +46,6 @@ pub(super) fn mcdm_result_for_chart<'a>(
     widgets: &WidgetStates,
 ) -> Option<&'a McdmResult> {
     let key = match chart_id {
-        ChartId::McdmRankChart => widgets.mcdm_chart.controls.cache_key(),
         ChartId::McdmScatterChart => widgets.scatter_chart.controls.cache_key(),
         ChartId::McdmScatterChart3D => widgets.mcdm_scatter_3d.controls.cache_key(),
         _ => return None,
@@ -98,16 +96,6 @@ pub fn build_chart_csv(
         ChartId::SensitivityHeatmap => build_sensitivity_csv(app_state, widgets),
         ChartId::ParetoScatter2D => build_pareto_csv(app_state),
         ChartId::ParetoScatter3D => build_pareto_csv(app_state),
-        ChartId::McdmRankChart => {
-            mcdm_result_for_chart(chart_id, app_state, widgets).and_then(|r| {
-                build_mcdm_rank_csv(
-                    r,
-                    app_state,
-                    filter,
-                    widgets.mcdm_chart.controls.top_n.value(),
-                )
-            })
-        }
         ChartId::McdmScatterChart => mcdm_result_for_chart(chart_id, app_state, widgets)
             .and_then(|r| build_mcdm_scatter_csv(r, app_state)),
         ChartId::SliceChart => build_slice_csv(app_state, widgets),
@@ -138,79 +126,28 @@ pub fn build_chart_csv(
             build_rank_plot_csv(chart_id, app_state, widgets)
         }
         ChartId::SurrogateCompare => build_surrogate_compare_csv(widgets),
-        ChartId::ConstraintHistory | ChartId::BrokenConstraints => None,
+        ChartId::ConstraintHistory
+        | ChartId::BrokenConstraints
+        | ChartId::RepresentativeSelection2D
+        | ChartId::RepresentativeSelection3D => None,
     }
 }
 
-/// Builds the CSV for the unified trial table (`PanelItem::TrialTable`) according to the
-/// current mode. All outputs the trial list, Cluster outputs cluster assignments, and
-/// MCDM outputs the ranking.
 pub fn build_trial_table_csv(
     app_state: &AppState,
     widgets: &WidgetStates,
     filter: TrialFilter<'_>,
 ) -> Option<String> {
-    match widgets.trial_table.mode {
-        TrialTableMode::All => build_all_trials_csv(
-            app_state,
-            widgets.trial_table.show_user_attrs,
-            widgets.trial_table.expand_user_attr_lists,
-            filter,
-        ),
-        TrialTableMode::Cluster => {
-            let key = widgets.trial_table.cluster.cache_key();
-            let cr = app_state.cluster_cache.get(&key)?;
-            build_cluster_csv_from_result(
-                cr,
-                app_state,
-                filter,
-                filter.is_none() || widgets.trial_table.cluster.show_unclustered,
-            )
-        }
-        TrialTableMode::Mcdm => {
-            let key = widgets.trial_table.mcdm.controls.cache_key().ok()?;
-            let result = app_state.mcdm_cache.get(&key)?;
-            build_mcdm_table_csv(
-                result,
-                app_state,
-                filter,
-                widgets.trial_table.mcdm.controls.top_n.value(),
-            )
-        }
-    }
+    build_all_trials_csv(
+        app_state,
+        widgets.trial_table.show_user_attrs,
+        widgets.trial_table.expand_user_attr_lists,
+        filter,
+    )
 }
 
-/// Determines whether the unified trial table has exportable data in the current mode.
-pub fn has_trial_table_csv(app_state: &AppState, widgets: &WidgetStates) -> bool {
-    match widgets.trial_table.mode {
-        TrialTableMode::All => app_state
-            .current_study
-            .as_ref()
-            .is_some_and(|s| s.trial_count() > 0),
-        TrialTableMode::Cluster => {
-            let key = widgets.trial_table.cluster.cache_key();
-            app_state
-                .current_study
-                .as_ref()
-                .zip(app_state.cluster_cache.get(&key))
-                .is_some_and(|(s, cr)| cr.labels.len() == s.trial_count())
-        }
-        TrialTableMode::Mcdm => {
-            let key = widgets.trial_table.mcdm.controls.cache_key();
-            app_state.current_study.is_some()
-                && key.is_ok_and(|key| app_state.mcdm_cache.contains_key(&key))
-        }
-    }
-}
-
-/// Returns the CSV file name for the unified trial table according to the current mode.
-pub fn trial_table_csv_filename(widgets: &WidgetStates) -> String {
-    let name = match widgets.trial_table.mode {
-        TrialTableMode::All => "trial_table",
-        TrialTableMode::Cluster => "cluster_table",
-        TrialTableMode::Mcdm => "mcdm_table",
-    };
-    format!("{}.csv", name)
+pub fn has_trial_table_csv(app_state: &AppState) -> bool {
+    require_study(app_state).is_some()
 }
 
 pub fn has_csv_data(chart_id: &ChartId, app_state: &AppState, widgets: &WidgetStates) -> bool {
@@ -253,7 +190,7 @@ pub fn has_csv_data(chart_id: &ChartId, app_state: &AppState, widgets: &WidgetSt
             .current_study
             .as_ref()
             .is_some_and(|s| !s.pareto_indices().is_empty()),
-        ChartId::McdmRankChart | ChartId::McdmScatterChart => {
+        ChartId::McdmScatterChart => {
             app_state.current_study.is_some()
                 && mcdm_result_for_chart(chart_id, app_state, widgets).is_some()
         }
@@ -387,7 +324,10 @@ pub fn has_csv_data(chart_id: &ChartId, app_state: &AppState, widgets: &WidgetSt
                 && w.y_param_idx != w.z_param_idx
                 && w.obj_idx < s.meta.objective_names.len()
         }),
-        ChartId::ConstraintHistory | ChartId::BrokenConstraints => false,
+        ChartId::ConstraintHistory
+        | ChartId::BrokenConstraints
+        | ChartId::RepresentativeSelection2D
+        | ChartId::RepresentativeSelection3D => false,
         ChartId::SurrogateCompare => widgets
             .surrogate_compare
             .result
@@ -411,7 +351,6 @@ pub fn csv_export_filename(chart_id: &ChartId) -> String {
         ChartId::SensitivityHeatmap => "sensitivity_heatmap",
         ChartId::ParetoScatter2D => "pareto_scatter_2d",
         ChartId::ParetoScatter3D => "pareto_scatter_3d",
-        ChartId::McdmRankChart => "mcdm_rank_chart",
         ChartId::McdmScatterChart => "mcdm_scatter_chart",
         ChartId::SliceChart => "slice_chart",
         ChartId::ObservedContour => "observed_contour",
@@ -427,6 +366,8 @@ pub fn csv_export_filename(chart_id: &ChartId) -> String {
         ChartId::ArtifactAnimation => "artifact_animation",
         ChartId::RadarComparison => "radar_comparison",
         ChartId::ComparisonTable => "comparison_table",
+        ChartId::RepresentativeSelection2D => "representative_selection_2d",
+        ChartId::RepresentativeSelection3D => "representative_selection_3d",
         ChartId::PcaBiplot => "pca_biplot",
         ChartId::SomMap => "som_map",
         ChartId::Dendrogram => "dendrogram",

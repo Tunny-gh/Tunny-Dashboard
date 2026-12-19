@@ -78,9 +78,6 @@ fn chart_icon(id: &ChartId) -> egui::ImageSource<'static> {
         ChartId::ClusterScatter3D => {
             egui::include_image!("../../../assets/widget_icons/cluster_scatter_3d.svg")
         }
-        ChartId::McdmRankChart => {
-            egui::include_image!("../../../assets/widget_icons/mcdm_rank_chart.svg")
-        }
         ChartId::McdmScatterChart => {
             egui::include_image!("../../../assets/widget_icons/mcdm_scatter_chart.svg")
         }
@@ -107,6 +104,12 @@ fn chart_icon(id: &ChartId) -> egui::ImageSource<'static> {
         }
         ChartId::RadarComparison => {
             egui::include_image!("../../../assets/widget_icons/radar_comparison.svg")
+        }
+        ChartId::RepresentativeSelection3D => {
+            egui::include_image!("../../../assets/widget_icons/representative_selection_3d.svg")
+        }
+        ChartId::RepresentativeSelection2D => {
+            egui::include_image!("../../../assets/widget_icons/representative_selection.svg")
         }
         ChartId::ComparisonTable => {
             egui::include_image!("../../../assets/widget_icons/comparison_table.svg")
@@ -329,10 +332,11 @@ pub fn show_right_panel(ui: &mut egui::Ui, app_state: &AppState) {
                 ],
             ),
             (
-                "MCDM",
-                crate::theme::GROUP_MCDM,
+                "Selection & Comparison",
+                crate::theme::GROUP_SELECTION_COMPARISON,
                 &[
-                    PanelItem::Chart(ChartId::McdmRankChart),
+                    PanelItem::Chart(ChartId::RepresentativeSelection2D),
+                    PanelItem::Chart(ChartId::RepresentativeSelection3D),
                     PanelItem::Chart(ChartId::McdmScatterChart),
                     PanelItem::Chart(ChartId::McdmScatterChart3D),
                     PanelItem::Chart(ChartId::RadarComparison),
@@ -482,6 +486,15 @@ mod tests {
                     ..Default::default()
                 }],
             ));
+            for chart in [
+                ChartId::McdmScatterChart3D,
+                ChartId::RepresentativeSelection3D,
+            ] {
+                assert_eq!(
+                    unavailable_reason(&ctx, &state, &PanelItem::Chart(chart)).is_none(),
+                    n >= 3
+                );
+            }
             let output = render(
                 &state,
                 vec![press(false), egui::Event::PointerMoved(origin)],

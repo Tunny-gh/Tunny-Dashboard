@@ -45,7 +45,7 @@ pub fn build_trial_csv_from_view(
     )
 }
 
-/// Trial Table's All Trials CSV, including user attributes only when visible.
+/// Trial Table CSV, including user attributes only when visible.
 pub fn build_trial_table_csv_from_view(
     view: &StudyView,
     row_indices: &[usize],
@@ -61,7 +61,7 @@ pub fn build_trial_table_csv_from_view(
         objective_names,
         TrialCsvColumns {
             pareto_rank: true,
-            cluster_id: true,
+            cluster_id: false,
         },
         show_user_attrs,
         expand_user_attr_lists,

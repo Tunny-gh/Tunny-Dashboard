@@ -13,6 +13,13 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Added
 
+- **Representative Selection 2D and 3D** preview diverse trials using MaxMin, DPP,
+  Facility Location, ProtoDash or k-Medoids. Choose additional feasible
+  designs around pinned trials. Multi-objective studies start on the Pareto
+  front. Teal diamonds mark new representatives. Review separation and
+  coverage and apply the result in one undoable step.
+- Select a canvas group and press **Delete** to dissolve the group while
+  keeping its widgets in place.
 - **Slice Chart** distinguishes infeasible trials and trials with unverified
   feasibility in the plot, legend and hover details. Only feasible trials can
   be highlighted as Best or Pareto.
@@ -64,6 +71,14 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Changed
 
+- **MCDM Scatter Chart 3D** uses only objective axes and requires at least
+  three objectives. Rank determines color. Score axes remain available in 2D.
+- **Selection & Comparison** groups Representative Selection, MCDM Scatter
+  2D and 3D, Radar Comparison and Comparison Table in the widget picker.
+- **Trial Table** and its CSV now follow the shared selection in Study order.
+  A cleared filter shows all trials. A filter with no matches shows none.
+  Pinning a trial no longer adds it to a filtered table. The table CSV
+  omits `cluster_id`. Export the cluster scatter plot for assignments.
 - **Rank Plot 2D/3D** and their CSV exports rank feasible trials by objective
   first, followed by infeasible trials in order of increasing total violation.
   Unverified trials receive the worst percentile.
@@ -101,8 +116,8 @@ and `Security` as needed — omit headings that have nothing under them.
   The **Actions** menu lists save, copy, and help commands.
 - Optimization History, Timeline, and Intermediate Values dim trials outside the
   group selection. History computes Best Value and Moving Average from selected
-  trials and shows their original trial numbers. Trial Table and Artifact
-  Gallery follow the selection in every mode. Distribution and correlation
+  trials and shows their original trial numbers. Artifact Gallery follows
+  the selection in every mode. Distribution and correlation
   charts, Scatter Matrix, EDF, and Observed Contour use selected observations.
   More scatter plots highlight the selection, and Artifact Animation filters its
   playback and GIF frames to selected trials.
@@ -121,6 +136,8 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Removed
 
+- Removed **MCDM Ranking** and the **Trial Table** mode selector. Click a
+  point in an MCDM or cluster scatter plot to see its rank or cluster.
 - Removed the left panel, including its parameter sliders, Study Info, and
   single-objective Convergence card.
 
@@ -132,7 +149,7 @@ and `Security` as needed — omit headings that have nothing under them.
 - Pareto Scatter 2D, Slice Chart, Optimization History, 1D PDP, and Observed
   Contour 2D label their axes with the plotted objectives or parameters. Box
   and violin plots show the grouping variable below their category labels.
-  Importance Charts, MCDM Ranking, and Dendrogram label their axes.
+  Importance Charts and Dendrogram label their axes.
 - Windows source builds using Cargo 1.100 place the LightGBM DLL beside the
   executable so the app starts from `cargo run` and editor tasks.
 - Opening an Optuna Journal now restores Study IDs and trials correctly after a

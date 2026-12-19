@@ -1,7 +1,6 @@
 use super::{cluster_result_for_chart, require_study};
 use crate::state::app_state::AppState;
 use crate::state::layout_state::ChartId;
-use crate::state::results::ClusterResult;
 use crate::ui::widget_states::WidgetStates;
 use tdashboard_analysis::clustering::PcaResult;
 use tdashboard_io::csv::{CsvField, CsvWriter};
@@ -12,17 +11,6 @@ pub(super) fn build_cluster_csv(
     widgets: &WidgetStates,
 ) -> Option<String> {
     let cr = cluster_result_for_chart(chart_id, app_state, widgets)?;
-    build_cluster_csv_from_result(cr, app_state, None, true)
-}
-
-/// Builds CSV by taking a cluster result directly (chart-ID-independent). Used by
-/// callers that don't have a ChartId, such as the unified trial table.
-pub(super) fn build_cluster_csv_from_result(
-    cr: &ClusterResult,
-    app_state: &AppState,
-    filter: crate::state::filter::TrialFilter<'_>,
-    show_unclustered: bool,
-) -> Option<String> {
     let study = app_state.current_study.as_ref()?;
     let n = study.trial_count();
     if cr.labels.len() != n {
@@ -40,11 +28,6 @@ pub(super) fn build_cluster_csv_from_result(
     w.header(header);
     for (i, &label) in cr.labels.iter().enumerate() {
         let trial_id = study.view.trial_ids.get(i).copied().unwrap_or(i as u32);
-        if !crate::state::filter::includes_trial(filter, trial_id)
-            || (!show_unclustered && label < 0)
-        {
-            continue;
-        }
         let trial_number = study.view.df.get_trial_number(i).unwrap_or(i as u32);
         let mut fields = vec![
             CsvField::UInt(trial_id as u64),

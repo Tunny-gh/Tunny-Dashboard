@@ -614,33 +614,24 @@ fn negative_mcdm_settings_cannot_export_a_cached_uniform_ranking() {
         ..Default::default()
     };
     let mut widgets = WidgetStates::default();
-    widgets.trial_table.mode = TrialTableMode::Mcdm;
-    widgets.mcdm_chart.controls.weights = vec![0.0, 0.0];
-    let key = widgets.mcdm_chart.controls.cache_key().unwrap();
+    widgets.scatter_chart.controls.weights = vec![0.0, 0.0];
+    let key = widgets.scatter_chart.controls.cache_key().unwrap();
     state.mcdm_cache.select(
         key,
         crate::state::analysis_job::fixture_result(make_topsis_mcdm(0)),
     );
-    assert!(mcdm_result_for_chart(&ChartId::McdmRankChart, &state, &widgets).is_some());
+    assert!(mcdm_result_for_chart(&ChartId::McdmScatterChart, &state, &widgets).is_some());
     for weights in [vec![-1.0, -1.0], vec![f64::NAN, -1.0]] {
-        widgets.mcdm_chart.controls.weights = weights.clone();
         widgets.scatter_chart.controls.weights = weights.clone();
         widgets.mcdm_scatter_3d.controls.weights = weights.clone();
-        widgets.trial_table.mcdm.controls.weights = weights;
-        for chart in [
-            ChartId::McdmRankChart,
-            ChartId::McdmScatterChart,
-            ChartId::McdmScatterChart3D,
-        ] {
+        for chart in [ChartId::McdmScatterChart, ChartId::McdmScatterChart3D] {
             assert!(mcdm_result_for_chart(&chart, &state, &widgets).is_none());
         }
-        assert!(!has_trial_table_csv(&state, &widgets));
-        assert!(build_trial_table_csv(&state, &widgets, None).is_none());
     }
 }
 
 #[test]
-fn mcdm_rank_csv_has_correct_header_and_method_topsis() {
+fn mcdm_scatter_csv_has_topsis_header() {
     let mut state = AppState::default();
     let mut study = make_study(vec![], vec!["f".into()], vec![Direction::Minimize]);
     study.set_rows_for_test(vec![
@@ -649,11 +640,6 @@ fn mcdm_rank_csv_has_correct_header_and_method_topsis() {
     ]);
     state.current_study = Some(study);
     let result = make_topsis_mcdm(2);
-    let csv = build_mcdm_rank_csv(&result, &state, None, usize::MAX).unwrap();
-    let lines: Vec<&str> = csv.lines().collect();
-    assert_eq!(lines[0], "trial_id,rank,score,method");
-    assert!(lines[1].ends_with(",TOPSIS"), "method column: {}", lines[1]);
-    assert_eq!(lines.len(), 3); // header + 2 rows
     assert_eq!(
         build_mcdm_scatter_csv(&result, &state)
             .unwrap()
@@ -662,46 +648,31 @@ fn mcdm_rank_csv_has_correct_header_and_method_topsis() {
             .unwrap(),
         "trial_id,rank,primary_score"
     );
-    assert_eq!(
-        build_mcdm_table_csv(&result, &state, None, usize::MAX)
-            .unwrap()
-            .lines()
-            .next()
-            .unwrap(),
-        "trial_id,rank,topsis_score"
-    );
 }
 
 #[test]
-fn mcdm_rank_csv_returns_none_when_no_study() {
-    let state = AppState::default();
-    let result = make_topsis_mcdm(1);
-    // None when there's no current_study
-    assert!(build_mcdm_rank_csv(&result, &state, None, usize::MAX).is_none());
-    assert!(build_mcdm_table_csv(&result, &state, None, usize::MAX).is_none());
-}
-
-#[test]
-fn mcdm_table_csv_vikor_header() {
-    use crate::state::results::VikorResult;
-    let mut state = AppState::default();
+fn trial_table_csv_contains_only_group_matches_even_with_pins() {
     let mut study = make_study(vec![], vec!["f".into()], vec![Direction::Minimize]);
-    study.set_rows_for_test(vec![make_trial(0, HashMap::new(), vec![1.0])]);
-    state.current_study = Some(study);
-    let result = McdmResult::Vikor(VikorResult {
-        s_values: vec![0.3],
-        r_values: vec![0.2],
-        q_values: vec![0.1],
-        display_scores: vec![0.4],
-        ranked_indices: vec![0],
-        compromise_indices: vec![0],
-        duration_ms: 1.0,
-    });
-    let csv = build_mcdm_table_csv(&result, &state, None, usize::MAX).unwrap();
+    study.set_rows_for_test(vec![
+        make_trial(10, HashMap::new(), vec![1.0]),
+        make_trial(11, HashMap::new(), vec![2.0]),
+    ]);
+    let state = AppState {
+        current_study: Some(study),
+        pinned_trials: vec![10],
+        ..Default::default()
+    };
+    let widgets = WidgetStates::default();
+    let csv = |filter| build_trial_table_csv(&state, &widgets, filter).unwrap();
+    let selected = std::collections::HashSet::from([11]);
+    let empty = std::collections::HashSet::new();
+    let all = csv(None);
+    assert_eq!(all.lines().count(), 3);
     assert_eq!(
-        csv.lines().next().unwrap(),
-        "trial_id,rank,s_value,r_value,q_value"
+        csv(Some(&selected)).lines().collect::<Vec<_>>(),
+        [all.lines().next().unwrap(), all.lines().last().unwrap()]
     );
+    assert_eq!(csv(Some(&empty)).lines().count(), 1);
 }
 
 #[test]
@@ -862,7 +833,7 @@ fn make_category_study() -> StudyContext {
 }
 
 #[test]
-fn all_trials_csv_follows_user_attribute_toggle_without_changing_chart_csv() {
+fn trial_table_csv_follows_user_attribute_toggle_without_changing_chart_csv() {
     use std::sync::Arc;
     use tdashboard_analysis::dataframe::{DataFrame, TrialRow as CoreRow};
 
@@ -926,14 +897,17 @@ fn all_trials_csv_follows_user_attribute_toggle_without_changing_chart_csv() {
     let mut widgets = WidgetStates::default();
 
     let csv = build_trial_table_csv(&state, &widgets, None).unwrap();
-    assert!(csv.starts_with("trial_id,trial_number,shared,objective,User attr: mixed,User attr: note,User attr: shared,pareto_rank,cluster_id\n"));
-    assert!(csv.contains("1,0,10,20,1.5,\"a,b\n\"\"quoted\"\"\",30,0,"));
-    assert!(csv.contains("2,1,11,21,text,,,0,"));
+    assert!(csv.starts_with("trial_id,trial_number,shared,objective,User attr: mixed,User attr: note,User attr: shared,pareto_rank\n"));
+    assert!(csv.contains("1,0,10,20,1.5,\"a,b\n\"\"quoted\"\"\",30,0\n"));
+    assert!(csv.contains("2,1,11,21,text,,,0\n"));
 
     widgets.trial_table.show_user_attrs = false;
     widgets.trial_table.expand_user_attr_lists = true;
     let hidden = build_trial_table_csv(&state, &widgets, None).unwrap();
-    assert_eq!(hidden, build_trial_based_csv(&state, None).unwrap());
+    assert_eq!(
+        hidden,
+        "trial_id,trial_number,shared,objective,pareto_rank\n1,0,10,20,0\n2,1,11,21,0\n"
+    );
     assert!(!hidden.contains("User attr:"));
     widgets.trial_table.show_user_attrs = true;
     let chart_csv = build_chart_csv(
@@ -943,11 +917,11 @@ fn all_trials_csv_follows_user_attribute_toggle_without_changing_chart_csv() {
         &Default::default(),
     )
     .unwrap();
-    assert_eq!(chart_csv, hidden);
+    assert_eq!(chart_csv, build_trial_based_csv(&state, None).unwrap());
 }
 
 #[test]
-fn all_trials_csv_distinguishes_json_null_missing_and_literal_text() {
+fn trial_table_csv_distinguishes_json_null_missing_and_literal_text() {
     use serde_json::json;
     use std::sync::Arc;
     use tdashboard_analysis::dataframe::{DataFrame, TrialRow as CoreRow};
@@ -981,9 +955,9 @@ fn all_trials_csv_distinguishes_json_null_missing_and_literal_text() {
     let csv =
         crate::io::export::build_trial_table_csv_from_view(&view, &[0, 1], &[], &[], true, false);
     assert_eq!(csv, concat!(
-        "trial_id,trial_number,User attr: array,User attr: flag,User attr: literal,User attr: nullish,User attr: object,pareto_rank,cluster_id\n",
-        "0,0,\"[1,\"\"a,b\"\"]\",true,\"{\"\"a\"\":1}\",null,\"{\"\"a\"\":1,\"\"b\"\":2}\",0,\n",
-        "1,1,plain,,,,,0,\n",
+        "trial_id,trial_number,User attr: array,User attr: flag,User attr: literal,User attr: nullish,User attr: object,pareto_rank\n",
+        "0,0,\"[1,\"\"a,b\"\"]\",true,\"{\"\"a\"\":1}\",null,\"{\"\"a\"\":1,\"\"b\"\":2}\",0\n",
+        "1,1,plain,,,,,0\n",
     ));
     let state = AppState {
         current_study: Some(StudyContext {
@@ -1007,10 +981,10 @@ fn all_trials_csv_distinguishes_json_null_missing_and_literal_text() {
     let expanded = build_trial_table_csv(&state, &widgets, None).unwrap();
     assert!(expanded.starts_with(concat!(
         "trial_id,trial_number,User attr: array,User attr: array[0],User attr: array[1],",
-        "User attr: flag,User attr: literal,User attr: nullish,User attr: object,pareto_rank,cluster_id\n"
+        "User attr: flag,User attr: literal,User attr: nullish,User attr: object,pareto_rank\n"
     )));
     assert!(expanded.contains("0,0,\"[1,\"\"a,b\"\"]\",1,\"a,b\",true,"));
-    assert!(expanded.contains("1,1,plain,,,,,,,0,"));
+    assert!(expanded.contains("1,1,plain,,,,,,,0\n"));
 }
 
 #[test]

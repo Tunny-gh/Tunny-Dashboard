@@ -19,6 +19,15 @@ impl LogAxes {
         ui: &mut egui::Ui,
         points: impl IntoIterator<Item = [f64; 2]>,
     ) -> Self {
+        ui.horizontal_wrapped(|ui| self.controls_inline(ui, points))
+            .inner
+    }
+
+    pub(crate) fn controls_inline(
+        &mut self,
+        ui: &mut egui::Ui,
+        points: impl IntoIterator<Item = [f64; 2]>,
+    ) -> Self {
         let mut positive = [true; 2];
         let mut any = false;
         for [x, y] in points {
@@ -29,24 +38,22 @@ impl LogAxes {
                 break;
             }
         }
-        ui.horizontal_wrapped(|ui| {
-            for (axis, label, valid) in [
-                (&mut self.x, "Log X", positive[0]),
-                (&mut self.y, "Log Y", positive[1]),
-            ] {
-                let enabled = any && valid;
-                *axis &= enabled;
-                if ui
-                    .add_enabled(enabled, egui::Button::selectable(*axis, label))
-                    .on_disabled_hover_text(
-                        "Log scale requires all values on this axis to be positive.",
-                    )
-                    .clicked()
-                {
-                    *axis = !*axis;
-                }
+        for (axis, label, valid) in [
+            (&mut self.x, "Log X", positive[0]),
+            (&mut self.y, "Log Y", positive[1]),
+        ] {
+            let enabled = any && valid;
+            *axis &= enabled;
+            if ui
+                .add_enabled(enabled, egui::Button::selectable(*axis, label))
+                .on_disabled_hover_text(
+                    "Log scale requires all values on this axis to be positive.",
+                )
+                .clicked()
+            {
+                *axis = !*axis;
             }
-        });
+        }
         *self
     }
 

@@ -41,8 +41,8 @@ impl McdmTopN {
 
 /// Shared configuration and execution state for MCDM charts.
 /// Holds method / weight mode / weights / v value / Top N, plus compute execution
-/// state (computing / pending). Each of the Ranking / Scatter2D / Scatter3D / Table
-/// charts keeps its own instance and displays independent results by referencing
+/// state (computing / pending). Each scatter plot and gallery
+/// keeps its own instance and displays independent results by referencing
 /// `app_state.mcdm_cache` via `cache_key()`.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]

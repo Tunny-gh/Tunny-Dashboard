@@ -38,8 +38,11 @@ pub(crate) fn poll_chart_work(
         ChartId::PdpChart2D => poll_pdp_chart_2d(app_state, widgets, tx),
         ChartId::ClusterScatter => poll_cluster_scatter(app_state, widgets, tx),
         ChartId::ClusterScatter3D => poll_cluster_scatter_3d(app_state, widgets, tx),
-        ChartId::McdmRankChart | ChartId::McdmScatterChart | ChartId::McdmScatterChart3D => {
+        ChartId::McdmScatterChart | ChartId::McdmScatterChart3D => {
             poll_mcdm_charts(app_state, widgets, chart_id, tx)
+        }
+        ChartId::RepresentativeSelection2D | ChartId::RepresentativeSelection3D => {
+            widgets.representatives.poll(app_state, tx)
         }
         ChartId::ArtifactGallery => poll_artifact_gallery(app_state, widgets, tx),
         ChartId::ObservedContour => poll_observed_contour(app_state, widgets, tx),
@@ -422,7 +425,6 @@ fn poll_mcdm_charts(
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
     let (controls, source) = match chart_id {
-        ChartId::McdmRankChart => (&mut widgets.mcdm_chart.controls, McdmChartSource::Rank),
         ChartId::McdmScatterChart => (
             &mut widgets.scatter_chart.controls,
             McdmChartSource::Scatter2D,
@@ -510,29 +512,4 @@ fn poll_observed_contour(
             })
         },
     );
-}
-pub(crate) fn poll_trial_table_work(
-    app_state: &mut AppState,
-    widgets: &mut WidgetStates,
-    tx: &mpsc::SyncSender<AppMessage>,
-) {
-    app_state.analysis_consumer.set(widgets.analysis_consumer);
-    use crate::ui::widgets::trial_table::TrialTableMode;
-    if app_state.current_study.is_none() {
-        return;
-    }
-    match widgets.trial_table.mode {
-        TrialTableMode::Cluster if !app_state.study_streaming => {
-            if let Some(req) = widgets.trial_table.cluster.pending_compute.take() {
-                dispatch_cluster(app_state, req, ClusterChartSource::Table, tx);
-            }
-        }
-        TrialTableMode::Mcdm => dispatch_mcdm(
-            app_state,
-            &mut widgets.trial_table.mcdm.controls,
-            McdmChartSource::Table,
-            tx,
-        ),
-        _ => {}
-    }
 }

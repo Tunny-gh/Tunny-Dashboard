@@ -63,7 +63,7 @@ fn mcdm_dispatch_propagates_negative_weight_failure_before_empty_front() {
             mcdm::dispatch_mcdm(
                 &AppState::default(),
                 &mut controls,
-                McdmChartSource::Rank,
+                McdmChartSource::Scatter2D,
                 &tx,
             );
             assert!(controls.pending_compute.is_none());

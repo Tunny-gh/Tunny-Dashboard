@@ -105,6 +105,19 @@ impl TrialSelection {
         true
     }
 
+    pub(crate) fn replace(&mut self, member: u64, ids: HashSet<u32>) {
+        let filters = WidgetFilters::from([(
+            member,
+            WidgetFilter {
+                ids: Arc::new(ids),
+                marks: FilterMarks::Region,
+            },
+        )]);
+        if self.filters != filters {
+            self.commit(filters);
+        }
+    }
+
     pub(crate) fn clear(&mut self) -> bool {
         if self.filters.is_empty() {
             return false;

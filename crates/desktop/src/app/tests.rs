@@ -826,12 +826,11 @@ fn d5_trained_model_reuse_does_not_finish_another_instances_fit() {
 }
 
 #[test]
-fn d5_mcdm_rank_table_and_gallery_share_the_retained_result() {
+fn d5_mcdm_scatter_plots_and_gallery_share_the_retained_result() {
     use crate::state::layout_state::ChartId;
     use crate::state::results::McdmMethod;
     use crate::ui::widgets::artifact_gallery::ArtifactViewMode;
     use crate::ui::widgets::mcdm_chart::McdmComputeRequest;
-    use crate::ui::widgets::trial_table::TrialTableMode;
     let mut app = artifact_test_app(None);
     app.app_state = crate::state::analysis_job::tests::d5_front_state();
     let key = crate::ui::widgets::mcdm_chart::McdmCacheKey::from_settings(
@@ -846,11 +845,10 @@ fn d5_mcdm_rank_table_and_gallery_share_the_retained_result() {
             analysis_consumer: owner + 1,
             ..Default::default()
         };
-        widgets.trial_table.mode = TrialTableMode::Mcdm;
         widgets.artifact_gallery.mode = ArtifactViewMode::Mcdm;
         let controls = match owner {
-            1 => &mut widgets.mcdm_chart.controls,
-            2 => &mut widgets.trial_table.mcdm.controls,
+            1 => &mut widgets.scatter_chart.controls,
+            2 => &mut widgets.mcdm_scatter_3d.controls,
             _ => &mut widgets.artifact_gallery.mcdm,
         };
         controls.weights = vec![1.0];
@@ -861,20 +859,12 @@ fn d5_mcdm_rank_table_and_gallery_share_the_retained_result() {
         });
         controls.computing = true;
         let tx = app.sender();
-        if owner == 2 {
-            crate::ui::poll_chart::poll_trial_table_work(&mut app.app_state, &mut widgets, &tx);
-        } else {
-            crate::ui::poll_chart::poll_chart_work(
-                &mut app.app_state,
-                &mut widgets,
-                if owner == 1 {
-                    &ChartId::McdmRankChart
-                } else {
-                    &ChartId::ArtifactGallery
-                },
-                &tx,
-            );
-        }
+        let chart = match owner {
+            1 => ChartId::McdmScatterChart,
+            2 => ChartId::McdmScatterChart3D,
+            _ => ChartId::ArtifactGallery,
+        };
+        crate::ui::poll_chart::poll_chart_work(&mut app.app_state, &mut widgets, &chart, &tx);
         app.canvas_widgets.insert(owner, widgets);
     }
     let jobs: Vec<_> = app
@@ -890,8 +880,8 @@ fn d5_mcdm_rank_table_and_gallery_share_the_retained_result() {
     assert_eq!(jobs.len(), 3);
     assert!(jobs.iter().all(|key| key == &jobs[0]));
     poll_until(&mut app, |app| app.app_state.mcdm_cache.contains_key(&key));
-    assert!(!app.canvas_widgets[&1].mcdm_chart.controls.computing);
-    assert!(!app.canvas_widgets[&2].trial_table.mcdm.controls.computing);
+    assert!(!app.canvas_widgets[&1].scatter_chart.controls.computing);
+    assert!(!app.canvas_widgets[&2].mcdm_scatter_3d.controls.computing);
     assert!(!app.canvas_widgets[&3].artifact_gallery.mcdm.computing);
     assert!(app
         .app_state
@@ -904,24 +894,19 @@ fn d5_mcdm_rank_table_and_gallery_share_the_retained_result() {
     for owner in 1..=3 {
         let widgets = app.canvas_widgets.get_mut(&owner).unwrap();
         let _ = ctx.run_ui(Default::default(), |ui| {
-            if owner == 2 {
-                widgets
-                    .trial_table
-                    .show(ui, &mut app.app_state, &mut Default::default());
-            } else {
-                crate::ui::render_chart::render_chart(
-                    ui,
-                    &mut app.app_state,
-                    widgets,
-                    if owner == 1 {
-                        &ChartId::McdmRankChart
-                    } else {
-                        &ChartId::ArtifactGallery
-                    },
-                    &mut Default::default(),
-                    owner,
-                );
-            }
+            let chart = match owner {
+                1 => ChartId::McdmScatterChart,
+                2 => ChartId::McdmScatterChart3D,
+                _ => ChartId::ArtifactGallery,
+            };
+            crate::ui::render_chart::render_chart(
+                ui,
+                &mut app.app_state,
+                widgets,
+                &chart,
+                &mut Default::default(),
+                owner,
+            );
         });
     }
 }
@@ -1008,13 +993,6 @@ fn mcdm_changed_weights_refresh_accepted_scatter_coordinates_without_reordering(
     let names = vec!["y".into(), "z".into()];
     let scores = [results[0].primary_scores(), results[1].primary_scores()];
     crate::ui::widgets::mcdm_scatter_chart::tests::assert_accepted_score_refresh(
-        [&results[0], &results[1]],
-        view,
-        &names,
-        "TOPSIS_Score",
-        scores,
-    );
-    crate::ui::widgets::mcdm_scatter_chart_3d::tests::assert_accepted_score_refresh(
         [&results[0], &results[1]],
         view,
         &names,

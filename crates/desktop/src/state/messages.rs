@@ -14,7 +14,6 @@ use tdashboard_analysis::pdp::{PdpResult1d, PdpResult2d};
 pub enum ClusterChartSource {
     Scatter2D,
     Scatter3D,
-    Table,
     ArtifactGallery,
 }
 
@@ -22,10 +21,8 @@ pub enum ClusterChartSource {
 /// carried so execution state can be reflected on the originating widget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum McdmChartSource {
-    Rank,
     Scatter2D,
     Scatter3D,
-    Table,
     ArtifactGallery,
 }
 
@@ -302,6 +299,7 @@ pub enum AppMessage {
     /// Observed Contour grid generation has completed (interpolation of observed points).
     ObservedContourDone(ObservedContourResult),
     ObservedContourFailed(String),
+    RepresentativesDone(Result<tdashboard_analysis::representatives::Representatives, String>),
     /// Surrogate fitting + validation has completed (the optimization stage is a separate message).
     SurrogateFitDone(std::sync::Arc<tdashboard_analysis::surrogate_opt::TrainedSurrogate>),
     SurrogateFitFailed(String),

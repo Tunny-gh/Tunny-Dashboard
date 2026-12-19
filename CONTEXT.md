@@ -79,6 +79,10 @@ minimize or maximize, not the weight's sign.
 **Pareto front**: The set of nondominated trials within the target population,
 evaluated using its objective directions and applicable feasibility policy.
 
+**Representative set**: The Study pins together with the additional feasible
+completed trials chosen for inspection by Representative Selection. The
+requested count refers only to the additional trials.
+
 **Filter sharing**: The canvas group setting that determines whether member
 widgets use the group's trial selection or their own individual trial selections.
 

@@ -208,8 +208,7 @@ pub(crate) fn handle_toolbar_action(
         CellToolbarAction::SaveAsCsv(PanelItem::TrialTable) => {
             // Same as the chart version: run the save dialog on the UI thread
             // first, then delegate the file write to the background.
-            let filename = crate::io::csv_export::trial_table_csv_filename(widgets);
-            if let Some(path) = crate::io::export::pick_csv_save_path(&filename) {
+            if let Some(path) = crate::io::export::pick_csv_save_path("trial_table.csv") {
                 if let Some(csv_str) = crate::io::csv_export::build_trial_table_csv(
                     app_state,
                     widgets,
@@ -255,7 +254,6 @@ pub(crate) fn render_panel_item_body(
                 }
                 PanelItem::TrialTable => {
                     widgets.trial_table.show(ui, app_state, selection);
-                    crate::ui::poll_chart::poll_trial_table_work(app_state, widgets, tx);
                 }
             });
         });
