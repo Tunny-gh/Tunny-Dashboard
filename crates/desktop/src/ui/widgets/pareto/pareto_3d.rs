@@ -1,7 +1,8 @@
 use crate::state::app_state::AppState;
 use crate::state::filter::includes_trial;
 use crate::theme::chart_colors::{
-    COLOR_HIGHLIGHT_PT, COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO,
+    COLOR_HIGHLIGHT_PT, COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO, COLOR_REPRESENTATIVE,
+    COLOR_SURROGATE_FRONT,
 };
 use crate::theme::TOOLBAR_BTN_FG;
 use crate::ui::widgets::pareto_2d::classify_rows;
@@ -72,8 +73,9 @@ impl Pareto3dChart {
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
-        app_state: &mut AppState,
-        selection: &crate::state::filter::TrialSelection,
+        app_state: &AppState,
+        selection: &mut crate::state::filter::TrialSelection,
+        representatives: Option<&[usize]>,
     ) {
         let Some(ctx) = &app_state.current_study else {
             ui.centered_and_justified(|ui| {
@@ -101,6 +103,15 @@ impl Pareto3dChart {
                 show_objective_combo(ui, "Z:", "pareto3d_z", &mut self.z_objective, obj_names);
                 let axes = [self.x_objective, self.y_objective, self.z_objective]
                     .map(|index| obj_names.get(index).map(String::as_str).unwrap_or_default());
+                if let Some(rows) = representatives {
+                    if !rows.is_empty() {
+                        ui.colored_label(COLOR_REPRESENTATIVE(), "New representatives");
+                    }
+                    if !app_state.pinned_trials.is_empty() {
+                        ui.colored_label(COLOR_SURROGATE_FRONT(), "Pinned");
+                    }
+                    return (axes, None);
+                }
                 let comparison = comparison_fronts(ui, app_state, ctx, axes);
                 if comparison.is_none() && has_constraints {
                     ui.separator();
@@ -211,7 +222,8 @@ impl Pareto3dChart {
                 let trial_id = r.trial_id;
 
                 if r.feasible != tdashboard_analysis::dataframe::FeasibilityState::Feasible {
-                    if self.show_infeasible
+                    if representatives.is_some()
+                        || self.show_infeasible
                         || r.feasible
                             == tdashboard_analysis::dataframe::FeasibilityState::Unverified
                     {
@@ -248,7 +260,12 @@ impl Pareto3dChart {
                 } else {
                     50
                 };
-                let (color, radius) = determine_point_color_3d(r.rank, alpha);
+                let rank = if representatives.is_some() && view.front.is_none() {
+                    1
+                } else {
+                    r.rank
+                };
+                let (color, radius) = determine_point_color_3d(rank, alpha);
                 draw_calls.push(DepthPoint {
                     pos: screen_pos,
                     depth,
@@ -261,11 +278,52 @@ impl Pareto3dChart {
 
         draw_depth_sorted_points(&painter, &mut draw_calls, None);
 
+        let mut markers = std::collections::HashMap::new();
+        if let Some(rows) = representatives {
+            for &row in rows {
+                markers.insert(row, "New representatives");
+            }
+            for &(id, row, pos) in &candidates {
+                if app_state.pinned_trials.contains(&id) {
+                    markers.insert(row, "Pinned");
+                    painter.rect_stroke(
+                        egui::Rect::from_center_size(pos, egui::vec2(16., 16.)),
+                        0.,
+                        egui::Stroke::new(2., COLOR_SURROGATE_FRONT()),
+                        egui::StrokeKind::Middle,
+                    );
+                } else if markers.contains_key(&row) {
+                    let dx = egui::vec2(8., 0.);
+                    let dy = egui::vec2(0., 8.);
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![pos - dy, pos + dx, pos + dy, pos - dx],
+                        COLOR_REPRESENTATIVE(),
+                        egui::Stroke::NONE,
+                    ));
+                }
+            }
+        }
+
         if let Some(pos) = highlight_call {
-            painter.circle_filled(pos, 8.0, COLOR_HIGHLIGHT_PT());
+            if representatives.is_none() {
+                painter.circle_filled(pos, 8.0, COLOR_HIGHLIGHT_PT());
+            }
             painter.circle_stroke(pos, 9.5, egui::Stroke::new(1.5, TOOLBAR_BTN_FG()));
         }
 
+        let details = |row: usize| {
+            let mut rows = Vec::new();
+            if let Some(role) = markers.get(&row) {
+                rows.push(("Selection".to_owned(), (*role).to_owned()));
+            }
+            if representatives.is_none() || (view.front.is_some() && feas.is_feasible(row)) {
+                if let Some(rank) = view.pareto_rank.get(row) {
+                    rows.push(("Pareto Rank".to_owned(), rank.to_string()));
+                }
+            }
+            rows
+        };
+        let mut clicked = None;
         show_hover_and_click_detail(
             ui,
             view,
@@ -275,21 +333,25 @@ impl Pareto3dChart {
             "pareto3d_hover_tooltip",
             &mut self.detail_modal,
             |row| {
-                let rank = view.pareto_rank.get(row).copied().unwrap_or(0);
                 let mut rows = vec![
                     axis_row(x_name, x_col, row),
                     axis_row(y_name, y_col, row),
                     axis_row(z_name, z_col, row),
-                    ("Pareto Rank".to_string(), rank.to_string()),
                 ];
+                rows.extend(details(row));
                 push_feasible_row(&mut rows, feas, row);
                 rows
             },
             |row| {
-                let rank = view.pareto_rank.get(row).copied().unwrap_or(0);
-                vec![("Pareto Rank".to_string(), rank.to_string())]
+                if representatives.is_some() {
+                    clicked = view.trial_ids.get(row).copied();
+                }
+                details(row)
             },
         );
+        if let Some(id) = clicked {
+            selection.highlight(ui, id);
+        }
 
         // Draws the detail modal.
         if self.detail_modal.is_open() {
@@ -312,7 +374,9 @@ mod tests {
     #[test]
     fn displayed_input_ranges_follow_provenance() {
         crate::ui::widgets::scatter_3d::range_input_tests::check(|widgets, ui, app| {
-            widgets.pareto_3d.show(ui, app, &Default::default());
+            widgets
+                .pareto_3d
+                .show(ui, app, &mut Default::default(), None);
             widgets.pareto_3d.range_computations
         });
     }

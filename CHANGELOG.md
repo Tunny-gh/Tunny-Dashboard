@@ -13,10 +13,13 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Added
 
-- **Representative Selection** previews diverse trials using MaxMin, DPP,
+- **Representative Selection 2D and 3D** preview diverse trials using MaxMin, DPP,
   Facility Location, ProtoDash or k-Medoids. Choose additional feasible
-  designs around pinned trials. Compare them on a Pareto plot, check
-  separation and coverage, and apply the result in one undoable step.
+  designs around pinned trials. Multi-objective studies start on the Pareto
+  front. Teal diamonds mark new representatives. Review separation and
+  coverage and apply the result in one undoable step.
+- Select a canvas group and press **Delete** to dissolve the group while
+  keeping its widgets in place.
 - **Slice Chart** distinguishes infeasible trials and trials with unverified
   feasibility in the plot, legend and hover details. Only feasible trials can
   be highlighted as Best or Pareto.

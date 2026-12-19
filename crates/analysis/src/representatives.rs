@@ -35,7 +35,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             method: Method::MaxMin,
-            population: Population::All,
+            population: Population::Pareto,
             additional: 10,
             objective_percent: 100,
         }

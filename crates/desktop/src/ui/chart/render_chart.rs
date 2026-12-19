@@ -95,7 +95,7 @@ fn render_chart_inner(
         return;
     }
     if matches!(chart_id, ChartId::ParetoScatter3D) {
-        widgets.pareto_3d.show(ui, app_state, selection);
+        widgets.pareto_3d.show(ui, app_state, selection, None);
         return;
     }
     if matches!(chart_id, ChartId::ClusterScatter3D) {
@@ -570,10 +570,23 @@ fn render_chart_inner(
                 &app_state.pinned_trials,
             );
         }
-        ChartId::RepresentativeSelection => {
-            widgets
+        ChartId::RepresentativeSelection2D | ChartId::RepresentativeSelection3D => {
+            let additions = widgets
                 .representatives
-                .show(ui, app_state, selection, member, region);
+                .show_controls(ui, app_state, selection, member);
+            if *chart_id == ChartId::RepresentativeSelection3D {
+                widgets
+                    .pareto_3d
+                    .show(ui, app_state, selection, Some(additions));
+            } else {
+                widgets.pareto_2d.show(
+                    ui,
+                    app_state,
+                    selection,
+                    crate::ui::widgets::pareto_2d::Overlay::Representatives(additions),
+                    region,
+                );
+            }
         }
         ChartId::ComparisonTable => {
             widgets.comparison_table.show(

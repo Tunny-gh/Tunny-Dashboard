@@ -32,7 +32,8 @@ pub enum ChartId {
     ArtifactAnimation,
     RadarComparison,
     ComparisonTable,
-    RepresentativeSelection,
+    RepresentativeSelection2D,
+    RepresentativeSelection3D,
     PcaBiplot,
     SomMap,
     Dendrogram,
@@ -78,7 +79,8 @@ impl ChartId {
             ChartId::ArtifactAnimation,
             ChartId::RadarComparison,
             ChartId::ComparisonTable,
-            ChartId::RepresentativeSelection,
+            ChartId::RepresentativeSelection2D,
+            ChartId::RepresentativeSelection3D,
             ChartId::PcaBiplot,
             ChartId::SomMap,
             ChartId::Dendrogram,
@@ -122,7 +124,8 @@ impl ChartId {
             ChartId::ArtifactAnimation => "Artifact Animation",
             ChartId::RadarComparison => "Radar Comparison",
             ChartId::ComparisonTable => "Comparison Table",
-            ChartId::RepresentativeSelection => "Representative Selection",
+            ChartId::RepresentativeSelection2D => "Representative Selection 2D",
+            ChartId::RepresentativeSelection3D => "Representative Selection 3D",
             ChartId::PcaBiplot => "PCA Biplot",
             ChartId::SomMap => "SOM Map",
             ChartId::Dendrogram => "Dendrogram",
@@ -310,7 +313,7 @@ impl ChartId {
         matches!(
             self,
             Self::ParetoScatter2D
-                | Self::RepresentativeSelection
+                | Self::RepresentativeSelection2D
                 | Self::OptimizationHistory
                 | Self::ConstraintHistory
                 | Self::ClusterScatter
@@ -322,7 +325,11 @@ impl ChartId {
     }
 
     pub(crate) fn supports_trial_filter(&self) -> bool {
-        self.supports_region_selection() || matches!(self, Self::ParallelCoordinates | Self::SomMap)
+        self.supports_region_selection()
+            || matches!(
+                self,
+                Self::ParallelCoordinates | Self::SomMap | Self::RepresentativeSelection3D
+            )
     }
 }
 
@@ -687,10 +694,22 @@ impl CanvasLayout {
         }
     }
 
+    pub(crate) fn has_selected_groups(&self) -> bool {
+        !self.selected_group_members.is_empty()
+    }
+
     pub(crate) fn ungroup_selection(&mut self) {
+        self.ungroup(true);
+    }
+
+    pub(crate) fn delete_selected_groups(&mut self) {
+        self.ungroup(false);
+    }
+
+    fn ungroup(&mut self, include_selected_widgets: bool) {
         self.groups.retain(|group| {
             if group.members.is_disjoint(&self.selected_group_members)
-                && group.members.is_disjoint(&self.selected_widgets)
+                && (!include_selected_widgets || group.members.is_disjoint(&self.selected_widgets))
             {
                 true
             } else {

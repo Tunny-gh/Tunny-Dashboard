@@ -356,7 +356,7 @@ pub fn show_hover_and_click_detail(
     tooltip_id: &str,
     detail_modal: &mut TrialDetailModal,
     hover_rows: impl Fn(usize) -> Vec<(String, String)>,
-    click_context: impl Fn(usize) -> Vec<(String, String)>,
+    click_context: impl FnOnce(usize) -> Vec<(String, String)>,
 ) {
     if !detail_modal.is_open() {
         if let Some(hover) = hover_pos {

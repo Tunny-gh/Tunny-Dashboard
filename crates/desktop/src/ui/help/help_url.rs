@@ -70,7 +70,9 @@ fn chart_slug(id: &ChartId) -> &'static str {
         ChartId::McdmScatterChart3D => "mcdm-scatter",
         ChartId::RadarComparison => "radar-comparison",
         ChartId::ComparisonTable => "comparison-table",
-        ChartId::RepresentativeSelection => "representative-selection",
+        ChartId::RepresentativeSelection2D | ChartId::RepresentativeSelection3D => {
+            "representative-selection"
+        }
         ChartId::ArtifactGallery => "artifact-gallery",
         ChartId::ArtifactAnimation => "artifact-animation",
     }

@@ -41,7 +41,9 @@ pub(crate) fn poll_chart_work(
         ChartId::McdmScatterChart | ChartId::McdmScatterChart3D => {
             poll_mcdm_charts(app_state, widgets, chart_id, tx)
         }
-        ChartId::RepresentativeSelection => widgets.representatives.poll(app_state, tx),
+        ChartId::RepresentativeSelection2D | ChartId::RepresentativeSelection3D => {
+            widgets.representatives.poll(app_state, tx)
+        }
         ChartId::ArtifactGallery => poll_artifact_gallery(app_state, widgets, tx),
         ChartId::ObservedContour => poll_observed_contour(app_state, widgets, tx),
         ChartId::SurrogateOpt => poll_surrogate_opt(app_state, widgets, tx),

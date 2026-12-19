@@ -9,10 +9,6 @@ use crate::state::{
     filter::TrialSelection,
     messages::AppMessage,
 };
-use crate::ui::widgets::{
-    pareto_2d::{Overlay, ParetoScatter2D},
-    region_selection::RegionSelection,
-};
 use tdashboard_analysis::{
     pareto::ParetoResult,
     preparation::Preparation,
@@ -26,7 +22,6 @@ mod tests;
 #[serde(default)]
 pub(crate) struct RepresentativeSelection {
     settings: Settings,
-    plot: ParetoScatter2D,
     #[serde(skip)]
     snapshot: Option<Snapshot>,
     #[serde(skip)]
@@ -97,40 +92,44 @@ impl RepresentativeSelection {
         );
     }
 
-    pub(crate) fn show(
+    pub(crate) fn show_controls(
         &mut self,
         ui: &mut egui::Ui,
         state: &AppState,
         selection: &mut TrialSelection,
         member: u64,
-        region: &mut RegionSelection,
-    ) {
+    ) -> &[usize] {
         let Some(study) = &state.current_study else {
-            return;
+            return &[];
         };
         let df = &study.view.df;
         let multi = df.objective_col_names().len() > 1;
         let stamp = df.provenance();
-        if !multi && self.settings.population == Population::Pareto {
-            self.settings.population = Population::All;
-        }
-        ui.add_enabled_ui(!self.computing, |ui| {
-            controls(ui, &mut self.settings, multi)
-        });
-        let settings = self.settings;
         let pins = &state.pinned_trials;
-        if self
-            .snapshot
-            .as_ref()
-            .is_some_and(|s| s.settings != settings || s.pins != *pins || s.stamp != stamp)
-        {
-            self.invalidate();
-        }
-        let waiting = state.study_streaming
-            || (settings.population == Population::Pareto && study.view.front.is_none());
         ui.horizontal_wrapped(|ui| {
+            if self.computing {
+                ui.disable();
+            }
+            controls(ui, &mut self.settings, multi);
+            let mut settings = self.settings;
+            if !multi && settings.population == Population::Pareto {
+                settings.population = Population::All;
+            }
+            if self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.settings != settings || s.pins != *pins || s.stamp != stamp)
+            {
+                self.invalidate();
+            }
+            let waiting = state.study_streaming
+                || (settings.population == Population::Pareto && study.view.front.is_none());
             if ui
-                .add_enabled(!waiting && !self.computing, egui::Button::new("Preview"))
+                .add_enabled(!waiting, egui::Button::new("Preview"))
+                .on_hover_text(format!(
+                    "Select feasible completed trials and keep all {} pinned trials.",
+                    pins.len()
+                ))
                 .clicked()
             {
                 self.snapshot = Some(Snapshot {
@@ -151,31 +150,14 @@ impl RepresentativeSelection {
                 ui.spinner();
             } else if waiting {
                 ui.label("Waiting for study results…");
-            } else {
-                ui.weak(format!(
-                    "Feasible completed trials + {} fixed pins",
-                    pins.len()
-                ));
             }
         });
         self.preview_summary(ui, selection, member, &study.view.trial_ids);
-        let additions = self
-            .result
+        self.result
             .as_ref()
             .and_then(|r| r.as_ref().ok())
             .and_then(|result| result.rows.get(pins.len()..))
-            .unwrap_or_default();
-        if df.objective_col_names().is_empty() {
-            ui.weak("No objective values to plot.");
-            return;
-        }
-        self.plot.show(
-            ui,
-            state,
-            selection,
-            Overlay::Representatives(additions),
-            region,
-        );
+            .unwrap_or_default()
     }
 
     fn preview_summary(
@@ -211,7 +193,6 @@ impl RepresentativeSelection {
                 _ => true,
             };
         let added = result.rows.len() - pins.len();
-        ui.separator();
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("{} representatives", result.rows.len()));
             ui.label(format!(
@@ -222,17 +203,14 @@ impl RepresentativeSelection {
             if added < settings.additional {
                 ui.weak("All available candidates included.");
             }
-        });
-        ui.horizontal_wrapped(|ui| {
             let metric = |x: Option<f64>| x.map_or_else(|| "n/a".to_owned(), |x| format!("{x:.3}"));
             ui.label(format!("Diversity {}", metric(result.separation)))
                 .on_hover_text("Minimum distance between any two representatives, including pins. Higher means better separation.");
             ui.label(format!("Coverage {}", metric(result.coverage)))
                 .on_hover_text("One minus the mean distance from each eligible candidate to its closest representative. Higher is better.");
-        });
-        ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(!stale && !applied, egui::Button::new("Apply"))
+                .add_enabled(!stale && !applied, egui::Button::new(if applied { "Applied" } else { "Apply" }))
+                .on_hover_text("Replace filters in this scope. Undo Selection restores the previous filters.")
                 .clicked()
             {
                 selection.replace(
@@ -241,13 +219,7 @@ impl RepresentativeSelection {
                 );
                 ui.ctx().request_repaint();
             }
-            ui.weak(if applied {
-                "Applied. Undo Selection restores the previous filters."
-            } else if stale {
-                "Selection changed. Preview again to use it."
-            } else {
-                "Replaces filters in this scope. Undo Selection restores them."
-            });
+            if stale { ui.weak("Selection changed. Preview again to use it."); }
         });
     }
 }
@@ -280,54 +252,56 @@ fn controls(ui: &mut egui::Ui, settings: &mut Settings, multi: bool) {
             "Find a central design for each cluster.",
         ),
     ];
-    ui.horizontal_wrapped(|ui| {
-        egui::ComboBox::from_id_salt("representative_method")
-            .selected_text(methods.iter().find(|m| m.0 == settings.method).unwrap().1)
-            .show_ui(ui, |ui| {
-                for (method, label, hint) in methods {
-                    ui.selectable_value(&mut settings.method, method, label)
-                        .on_hover_text(hint);
-                }
-            });
-        egui::ComboBox::from_id_salt("candidates")
-            .selected_text(match settings.population {
-                Population::All => "All trials",
-                Population::Pareto => "Pareto front",
-                Population::Selected => "Current selection",
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut settings.population, Population::All, "All trials");
-                if multi {
-                    ui.selectable_value(
-                        &mut settings.population,
-                        Population::Pareto,
-                        "Pareto front",
-                    );
-                }
-                ui.selectable_value(
-                    &mut settings.population,
-                    Population::Selected,
-                    "Current selection",
-                );
-            });
-        ui.label("Add");
-        ui.add(
-            egui::DragValue::new(&mut settings.additional)
-                .range(1..=u32::MAX as usize)
-                .suffix(" trials"),
-        );
-    });
-    ui.horizontal_wrapped(|ui| {
-        let weight = &mut settings.objective_percent;
-        ui.selectable_value(weight, 100, "Objectives");
-        ui.selectable_value(weight, 0, "Parameters");
-        let both = (1..100).contains(weight);
-        if ui.selectable_label(both, "Both").clicked() && !both {
-            *weight = 50;
-        }
-        if (1..100).contains(weight) {
-            ui.add(egui::Slider::new(weight, 1..=99).suffix("% objectives"));
-            ui.label(format!("{}% parameters", 100 - *weight));
-        }
-    });
+    egui::ComboBox::from_id_salt("representative_method")
+        .selected_text(methods.iter().find(|m| m.0 == settings.method).unwrap().1)
+        .show_ui(ui, |ui| {
+            for (method, label, hint) in methods {
+                ui.selectable_value(&mut settings.method, method, label)
+                    .on_hover_text(hint);
+            }
+        });
+    egui::ComboBox::from_id_salt("candidates")
+        .selected_text(match settings.population {
+            Population::All => "All trials",
+            Population::Pareto if !multi => "All trials",
+            Population::Pareto => "Pareto front",
+            Population::Selected => "Current selection",
+        })
+        .show_ui(ui, |ui| {
+            if ui
+                .selectable_label(
+                    settings.population == Population::All
+                        || (!multi && settings.population == Population::Pareto),
+                    "All trials",
+                )
+                .clicked()
+            {
+                settings.population = Population::All;
+            }
+            if multi {
+                ui.selectable_value(&mut settings.population, Population::Pareto, "Pareto front");
+            }
+            ui.selectable_value(
+                &mut settings.population,
+                Population::Selected,
+                "Current selection",
+            );
+        });
+    ui.label("Add");
+    ui.add(
+        egui::DragValue::new(&mut settings.additional)
+            .range(1..=u32::MAX as usize)
+            .suffix(" trials"),
+    );
+    let weight = &mut settings.objective_percent;
+    ui.selectable_value(weight, 100, "Objectives");
+    ui.selectable_value(weight, 0, "Parameters");
+    let both = (1..100).contains(weight);
+    if ui.selectable_label(both, "Both").clicked() && !both {
+        *weight = 50;
+    }
+    if (1..100).contains(weight) {
+        ui.add(egui::Slider::new(weight, 1..=99).suffix("% objectives"));
+        ui.label(format!("{}% parameters", 100 - *weight));
+    }
 }

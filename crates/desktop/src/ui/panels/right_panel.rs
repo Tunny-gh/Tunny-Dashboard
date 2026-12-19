@@ -105,7 +105,10 @@ fn chart_icon(id: &ChartId) -> egui::ImageSource<'static> {
         ChartId::RadarComparison => {
             egui::include_image!("../../../assets/widget_icons/radar_comparison.svg")
         }
-        ChartId::RepresentativeSelection => {
+        ChartId::RepresentativeSelection3D => {
+            egui::include_image!("../../../assets/widget_icons/representative_selection_3d.svg")
+        }
+        ChartId::RepresentativeSelection2D => {
             egui::include_image!("../../../assets/widget_icons/representative_selection.svg")
         }
         ChartId::ComparisonTable => {
@@ -332,7 +335,8 @@ pub fn show_right_panel(ui: &mut egui::Ui, app_state: &AppState) {
                 "Selection & Comparison",
                 crate::theme::GROUP_SELECTION_COMPARISON,
                 &[
-                    PanelItem::Chart(ChartId::RepresentativeSelection),
+                    PanelItem::Chart(ChartId::RepresentativeSelection2D),
+                    PanelItem::Chart(ChartId::RepresentativeSelection3D),
                     PanelItem::Chart(ChartId::McdmScatterChart),
                     PanelItem::Chart(ChartId::McdmScatterChart3D),
                     PanelItem::Chart(ChartId::RadarComparison),

@@ -128,7 +128,8 @@ pub fn build_chart_csv(
         ChartId::SurrogateCompare => build_surrogate_compare_csv(widgets),
         ChartId::ConstraintHistory
         | ChartId::BrokenConstraints
-        | ChartId::RepresentativeSelection => None,
+        | ChartId::RepresentativeSelection2D
+        | ChartId::RepresentativeSelection3D => None,
     }
 }
 
@@ -325,7 +326,8 @@ pub fn has_csv_data(chart_id: &ChartId, app_state: &AppState, widgets: &WidgetSt
         }),
         ChartId::ConstraintHistory
         | ChartId::BrokenConstraints
-        | ChartId::RepresentativeSelection => false,
+        | ChartId::RepresentativeSelection2D
+        | ChartId::RepresentativeSelection3D => false,
         ChartId::SurrogateCompare => widgets
             .surrogate_compare
             .result
@@ -364,7 +366,8 @@ pub fn csv_export_filename(chart_id: &ChartId) -> String {
         ChartId::ArtifactAnimation => "artifact_animation",
         ChartId::RadarComparison => "radar_comparison",
         ChartId::ComparisonTable => "comparison_table",
-        ChartId::RepresentativeSelection => "representative_selection",
+        ChartId::RepresentativeSelection2D => "representative_selection_2d",
+        ChartId::RepresentativeSelection3D => "representative_selection_3d",
         ChartId::PcaBiplot => "pca_biplot",
         ChartId::SomMap => "som_map",
         ChartId::Dendrogram => "dendrogram",

@@ -55,7 +55,7 @@ pub(crate) fn unavailable_reason(
             Some("Requires PNG or JPEG artifacts.")
         }
         ArtifactGallery | ArtifactAnimation => None,
-        ParetoScatter3D | ClusterScatter3D if objectives < 3 => {
+        ParetoScatter3D | ClusterScatter3D | RepresentativeSelection3D if objectives < 3 => {
             Some("Requires at least 3 objectives.")
         }
         ParetoScatter2D | ConvergenceIndicators if objectives < 2 => {
@@ -66,9 +66,22 @@ pub(crate) fn unavailable_reason(
         {
             Some("Requires at least 2 Pareto-front trials.")
         }
-        OptimizationHistory | EdfPlot | ImportanceChart | SensitivityHeatmap | SliceChart
-        | PdpChart | PdpChart2D | ResponseSurface3D | SurrogateCompare | SurrogateOpt
-        | Robustness | McdmScatterChart | McdmScatterChart3D | RankPlot2D | RankPlot3D
+        OptimizationHistory
+        | EdfPlot
+        | ImportanceChart
+        | SensitivityHeatmap
+        | SliceChart
+        | PdpChart
+        | PdpChart2D
+        | ResponseSurface3D
+        | SurrogateCompare
+        | SurrogateOpt
+        | Robustness
+        | RepresentativeSelection2D
+        | McdmScatterChart
+        | McdmScatterChart3D
+        | RankPlot2D
+        | RankPlot3D
             if objectives == 0 =>
         {
             Some("Requires at least 1 objective.")

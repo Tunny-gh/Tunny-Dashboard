@@ -53,6 +53,7 @@ fn spread_and_population_coverage_give_different_recommendations() {
         let settings = Settings {
             method,
             additional: 1,
+            population: Population::All,
             ..Default::default()
         };
         let result = select(&df, settings, None, None, &[]).unwrap();
@@ -70,6 +71,7 @@ fn spread_and_population_coverage_give_different_recommendations() {
         &df,
         Settings {
             additional: 1,
+            population: Population::All,
             ..Default::default()
         },
         None,
@@ -95,7 +97,10 @@ fn feasibility_and_selection_use_trial_ids_while_the_front_uses_rows() {
         })
         .collect();
     let df = DataFrame::from_trials(&rows, &[], &["x".into()], &[], &[], 1);
-    let mut settings = Settings::default();
+    let mut settings = Settings {
+        population: Population::All,
+        ..Default::default()
+    };
     assert_eq!(select(&df, settings, None, None, &[]).unwrap().rows, [0, 3]);
     settings.population = Population::Pareto;
     assert_eq!(
@@ -160,6 +165,7 @@ fn identical_designs_can_fill_the_request_without_repeating_ids() {
     for method in METHODS {
         let settings = Settings {
             additional: 3,
+            population: Population::All,
             method,
             ..Default::default()
         };

@@ -51,9 +51,12 @@ their marks in one step. Respect [filter sharing](0040-decouple-canvas-group-lay
 
 Group these tools under **Selection & Comparison**. Selecting diverse
 designs, ranking designs by preference and comparing specific designs
-serve different purposes. Reuse the Pareto scatter plot to show new
-representatives as diamonds and pins as outlined squares. For one objective,
-plot that objective against the Study trial number.
+serve different purposes. Use the same selection methods in separate 2D and
+3D widgets. The display axes do not restrict the distance calculation. Reuse
+the Pareto plots to show new representatives as teal diamonds and pins as
+outlined squares. Default to the Pareto front for multi-objective Studies.
+The 3D widget requires three objectives. For a single objective, use 2D,
+default to all trials and plot the objective against the Study trial number.
 
 Use a single Trial Table for the group's current selection. Preserve Study
 order and use the same rows for CSV. With no filter, show every row. With

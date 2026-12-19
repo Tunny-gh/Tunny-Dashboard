@@ -806,6 +806,41 @@ fn canvas_groups_marquee_selection_via_shortcut_and_context_menu() {
 }
 
 #[test]
+fn delete_dissolves_only_selected_groups_and_keeps_the_widgets() {
+    let mut frame = canvas_frames();
+    let mut layout = LayoutState::default();
+    let canvas = &mut layout.canvas;
+    let a = canvas.add(PanelItem::TrialTable, 100., 100., 180., 150.);
+    let b = canvas.add(PanelItem::TrialTable, 350., 100., 180., 150.);
+    let c = canvas.add(PanelItem::TrialTable, 100., 350., 180., 150.);
+    let d = canvas.add(PanelItem::TrialTable, 350., 350., 180., 150.);
+    for (first, second) in [(a, b), (c, d)] {
+        canvas.select_item(first);
+        canvas.toggle_item_selection(second);
+        canvas.group_selection();
+    }
+    canvas.select_item(c);
+    let delete = || press_key(egui::Key::Delete, Modifiers::NONE);
+    frame(&mut layout, vec![]);
+    frame(&mut layout, vec![delete()]);
+    assert_eq!(layout.canvas.groups().len(), 2);
+    let title = pos2(120., 87.);
+    frame(&mut layout, vec![Event::PointerMoved(title)]);
+    for pressed in [true, false] {
+        frame(
+            &mut layout,
+            vec![pointer_button(PointerButton::Primary, title, pressed)],
+        );
+    }
+    assert!(layout.canvas.is_group_selected(a));
+    layout.canvas.toggle_item_selection(c);
+    frame(&mut layout, vec![delete()]);
+    assert!(layout.canvas.group_for(a).is_none());
+    assert!(layout.canvas.group_for(c).is_some());
+    assert_eq!(layout.canvas.items.len(), 4);
+}
+
+#[test]
 fn canvas_groups_add_and_detach_widgets_via_context_menu() {
     fn click(
         frame: &mut impl FnMut(&mut LayoutState, Vec<Event>) -> egui::FullOutput,

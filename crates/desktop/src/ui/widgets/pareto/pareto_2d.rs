@@ -4,8 +4,8 @@ use crate::state::app_state::AppState;
 use crate::state::filter::includes_trial;
 use crate::state::messages::SurrogateMultiOptUiResult;
 use crate::theme::chart_colors::{
-    COLOR_HIGHLIGHT_PT, COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO, COLOR_SURROGATE_FRONT,
-    COLOR_UNSELECTED_POINT,
+    COLOR_HIGHLIGHT_PT, COLOR_INFEASIBLE, COLOR_NON_PARETO, COLOR_PARETO, COLOR_REPRESENTATIVE,
+    COLOR_SURROGATE_FRONT, COLOR_UNSELECTED_POINT,
 };
 use crate::ui::widgets::common::log_scale::LogAxes;
 use crate::ui::widgets::common::plot_legend::AutoLegend;
@@ -245,6 +245,9 @@ impl ParetoScatter2D {
             }
         }
 
+        let view = &ctx.view;
+        let column_index = |name: &String| obj_names.iter().position(|n| n == name);
+        let mut inline_axes = None;
         let comparison = ui
             .horizontal_wrapped(|ui| {
                 if single {
@@ -267,6 +270,16 @@ impl ParetoScatter2D {
                     representatives.is_some(),
                 );
                 if representatives.is_some() {
+                    let column = |name| {
+                        column_index(name)
+                            .and_then(|i| view.df.objective_column_at(i))
+                            .unwrap_or_default()
+                    };
+                    let points = column(&self.x_axis)
+                        .iter()
+                        .zip(column(&self.y_axis))
+                        .map(|(&x, &y)| [x, y]);
+                    inline_axes = Some(self.log_axes.controls_inline(ui, points));
                     return None;
                 }
                 let comparison =
@@ -278,17 +291,8 @@ impl ParetoScatter2D {
             })
             .inner;
 
-        let x_idx = obj_names
-            .iter()
-            .position(|n| n == &self.x_axis)
-            .unwrap_or(0);
-        let y_idx = obj_names
-            .iter()
-            .position(|n| n == &self.y_axis)
-            .unwrap_or(1);
-
-        // Build the point set directly from the view's column slices (no row-clone cache - MEM-002)
-        let view = &ctx.view;
+        let x_idx = column_index(&self.x_axis).unwrap_or(0);
+        let y_idx = column_index(&self.y_axis).unwrap_or(1);
         let x_col = if single {
             None
         } else {
@@ -371,19 +375,21 @@ impl ParetoScatter2D {
             Vec::new()
         };
 
-        let axes = self.log_axes.controls(
-            ui,
-            displayed_points
-                .iter()
-                .map(|p| p.2)
-                .chain(
-                    comparison
-                        .iter()
-                        .flat_map(|c| c.others.iter())
-                        .flat_map(|s| s.points.iter().map(|p| p.1)),
-                )
-                .chain(surrogate_pts.iter().copied()),
-        );
+        let axes = inline_axes.unwrap_or_else(|| {
+            self.log_axes.controls(
+                ui,
+                displayed_points
+                    .iter()
+                    .map(|p| p.2)
+                    .chain(
+                        comparison
+                            .iter()
+                            .flat_map(|c| c.others.iter())
+                            .flat_map(|s| s.points.iter().map(|p| p.1)),
+                    )
+                    .chain(surrogate_pts.iter().copied()),
+            )
+        });
         let displayed_points = axes.candidates(displayed_points);
         for points in [
             &mut unverified,
@@ -515,7 +521,7 @@ impl ParetoScatter2D {
                     plot_ui.points(
                         egui_plot::Points::new("New representatives", additions)
                             .shape(egui_plot::MarkerShape::Diamond)
-                            .color(COLOR_HIGHLIGHT_PT())
+                            .color(COLOR_REPRESENTATIVE())
                             .radius(7.0),
                     );
                 }

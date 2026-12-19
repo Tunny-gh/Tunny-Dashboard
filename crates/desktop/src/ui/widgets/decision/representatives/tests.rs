@@ -1,15 +1,18 @@
 use super::*;
+use crate::state::layout_state::ChartId;
 use crate::state::{
     filter::{FilterMarks, TrialSelectionChange},
     message_handler::MessageHandler,
 };
+use crate::ui::chart::render_chart::render_chart;
 use crate::ui::widget_states::WidgetStates;
 use egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
 
 fn click_returning_preview(
     ctx: &egui::Context,
     widgets: &mut WidgetStates,
-    state: &AppState,
+    state: &mut AppState,
+    chart: &ChartId,
     selection: &mut TrialSelection,
     label: &str,
 ) -> egui::FullOutput {
@@ -20,11 +23,7 @@ fn click_returning_preview(
                 events,
                 ..Default::default()
             },
-            |ui| {
-                widgets
-                    .representatives
-                    .show(ui, state, selection, 3, &mut Default::default())
-            },
+            |ui| render_chart(ui, state, widgets, chart, selection, 3),
         )
     };
     frame(vec![]);
@@ -77,10 +76,24 @@ fn preview_preserves_filters_and_apply_replaces_them_in_one_undoable_step() {
     let mut widgets = WidgetStates::default();
     widgets.representatives.settings.population = Population::Selected;
     widgets.representatives.settings.additional = 1;
-    click_returning_preview(&ctx, &mut widgets, &state, &mut selection, "Preview");
+    click_returning_preview(
+        &ctx,
+        &mut widgets,
+        &mut state,
+        &ChartId::RepresentativeSelection2D,
+        &mut selection,
+        "Preview",
+    );
     finish_preview(&mut state, &mut widgets);
     assert_eq!(selection.filters, original);
-    click_returning_preview(&ctx, &mut widgets, &state, &mut selection, "Apply");
+    click_returning_preview(
+        &ctx,
+        &mut widgets,
+        &mut state,
+        &ChartId::RepresentativeSelection2D,
+        &mut selection,
+        "Apply",
+    );
     assert_eq!(selection.filter(), Some(&HashSet::from([90, 93])));
     assert_eq!(state.pinned_trials, [90]);
     selection.undo();
@@ -110,23 +123,54 @@ fn multi_objective_preview_shows_additions_and_pins_on_the_pareto_plot() {
         );
     }
     state.toggle_pinned_trial(91).unwrap();
-    let ctx = egui::Context::default();
-    let mut widgets = WidgetStates::default();
-    let mut selection = TrialSelection::default();
-    widgets.representatives.settings.additional = 2;
-    click_returning_preview(&ctx, &mut widgets, &state, &mut selection, "Preview");
-    finish_preview(&mut state, &mut widgets);
-    let output = click_returning_preview(&ctx, &mut widgets, &state, &mut selection, "Apply");
-    for label in ["Pareto Front", "New representatives", "Pinned"] {
-        assert!(
+    for chart in [
+        ChartId::RepresentativeSelection2D,
+        ChartId::RepresentativeSelection3D,
+    ] {
+        let ctx = egui::Context::default();
+        let mut widgets = WidgetStates::default();
+        let mut selection = TrialSelection::default();
+        widgets.representatives.settings.additional = 1;
+        click_returning_preview(
+            &ctx,
+            &mut widgets,
+            &mut state,
+            &chart,
+            &mut selection,
+            "Preview",
+        );
+        finish_preview(&mut state, &mut widgets);
+        let output = click_returning_preview(
+            &ctx,
+            &mut widgets,
+            &mut state,
+            &chart,
+            &mut selection,
+            "Apply",
+        );
+        let y = |label: &str| {
             output
                 .shapes
                 .iter()
-                .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == label)),
-            "Missing {label}"
-        );
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == label => {
+                        Some(t.pos.y + t.galley.rect.center().y)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {label} on {chart:?}"))
+        };
+        for label in ["New representatives", "Pinned", "Pareto front"] {
+            y(label);
+        }
+        assert!((y("Objectives") - y("Preview")).abs() < 4.);
+        assert!((y("2 representatives") - y("Apply")).abs() < 4.);
+        if chart == ChartId::RepresentativeSelection2D {
+            y("Pareto Front");
+            assert!((y("X Axis:") - y("Log Y")).abs() < 4.);
+        } else {
+            y("Z:");
+        }
+        assert_eq!(selection.filter(), Some(&HashSet::from([90, 91])));
     }
-    let ids = selection.filter().unwrap();
-    assert_eq!(ids.len(), 3);
-    assert!(ids.contains(&91));
 }

@@ -790,8 +790,10 @@ fn update_background_drag(
 }
 
 fn handle_group_shortcuts(ui: &mut egui::Ui, canvas: &mut CanvasLayout) {
-    if ui.input(|input| input.pointer.any_down() || !input.key_pressed(egui::Key::G))
-        || !(canvas.can_group_selection() || canvas.can_ungroup_selection())
+    if ui.input(|input| {
+        input.pointer.any_down()
+            || !(input.key_pressed(egui::Key::G) || input.key_pressed(egui::Key::Delete))
+    }) || !(canvas.can_group_selection() || canvas.can_ungroup_selection())
         || ui.ctx().text_edit_focused()
         || !ui
             .ctx()
@@ -800,7 +802,12 @@ fn handle_group_shortcuts(ui: &mut egui::Ui, canvas: &mut CanvasLayout) {
         return;
     }
     // egui also matches Ctrl+G when Shift is held.
-    if ui.input_mut(|input| input.consume_shortcut(&UNGROUP_SHORTCUT)) {
+    if canvas.has_selected_groups()
+        && !ui.ctx().any_popup_open()
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Delete))
+    {
+        canvas.delete_selected_groups();
+    } else if ui.input_mut(|input| input.consume_shortcut(&UNGROUP_SHORTCUT)) {
         canvas.ungroup_selection();
     } else if ui.input_mut(|input| input.consume_shortcut(&GROUP_SHORTCUT)) {
         canvas.group_selection();
