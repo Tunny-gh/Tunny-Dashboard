@@ -36,7 +36,6 @@ tiny-skia = "0.11"
 criterion = { version = "0.5", features = ["html_reports"] }
 tempfile = "3"
 dhat = "0.3"
-faer = "0.24.0"
 # SQLite ライブ更新ポーラーの統合テスト用フィクスチャ DB 作成にのみ使用する。
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 
