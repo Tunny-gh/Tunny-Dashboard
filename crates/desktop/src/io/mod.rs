@@ -4,7 +4,6 @@ pub mod csv_export;
 pub mod export;
 pub mod file;
 pub mod flat_csv;
-pub mod journal;
 pub mod rdb;
 pub mod report_export;
 pub mod session;

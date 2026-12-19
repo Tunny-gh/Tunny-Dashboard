@@ -106,11 +106,18 @@ pub struct StudyTrialNumber(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ObjectiveIndex(pub u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Direction {
     Minimize,
     Maximize,
 }
+
+impl Direction {
+    pub fn is_minimize(self) -> bool {
+        matches!(self, Self::Minimize)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrialState {
     Running,

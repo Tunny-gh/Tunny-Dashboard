@@ -172,16 +172,11 @@ impl JournalStudies {
                 if let (Some(meta), tdashboard_study::StudyBatch::Replace { metadata, .. }) =
                     (&csv_metadata, &mut batch)
                 {
-                    metadata
-                        .objectives
-                        .iter_mut()
-                        .zip(&meta.directions)
-                        .for_each(|(o, d)| {
-                            o.direction = match d {
-                                super::app_state::Direction::Minimize => Direction::Minimize,
-                                super::app_state::Direction::Maximize => Direction::Maximize,
-                            };
-                        });
+                    for (objective, &direction) in
+                        metadata.objectives.iter_mut().zip(&meta.directions)
+                    {
+                        objective.direction = direction;
+                    }
                     metadata.declared_bounds = meta
                         .param_bounds
                         .iter()

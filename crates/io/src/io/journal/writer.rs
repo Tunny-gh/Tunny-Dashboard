@@ -14,8 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::io::journal::parser::OptimizationDirection;
-use tdashboard_study::TrialState;
+use tdashboard_study::{Direction as OptimizationDirection, TrialState};
 
 /// Default value for worker_id (included in every record for compatibility with the original Optuna reader).
 const DEFAULT_WORKER_ID: &str = "tunny-dashboard";

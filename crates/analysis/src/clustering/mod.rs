@@ -9,7 +9,7 @@ pub use hierarchical::{
     cut_tree, dendrogram_nodes, ward_linkage, DendrogramNode, HierarchicalResult, Merge,
     MAX_HIERARCHICAL_ROWS,
 };
-pub use kmeans::{estimate_k_elbow, run_kmeans};
+pub use kmeans::{cluster_trials, estimate_k_elbow, run_kmeans};
 pub use pca::{run_pca, run_pca_standardized};
 pub use som::{train_som, SomResult, SomSpec, MAX_SOM_TRAINING_ROWS};
 pub use types::{ElbowResult, InitStrategy, KmeansResult, PcaResult, PcaSpace};

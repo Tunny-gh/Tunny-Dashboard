@@ -249,14 +249,12 @@ fn fixture_inputs(state: &AppState, kind: AnalysisKind) -> Vec<tdashboard_study:
                     .map(|(i, name)| ObjectiveDescriptor {
                         index: ObjectiveIndex(i as u32),
                         name: Some(name.clone()),
-                        direction: if matches!(
-                            study.meta.directions.get(i),
-                            Some(crate::state::app_state::Direction::Maximize)
-                        ) {
-                            Direction::Maximize
-                        } else {
-                            Direction::Minimize
-                        },
+                        direction: study
+                            .meta
+                            .directions
+                            .get(i)
+                            .copied()
+                            .unwrap_or(Direction::Minimize),
                     })
                     .collect(),
                 ..Default::default()
@@ -1204,7 +1202,7 @@ pub(crate) mod tests {
         let p = journal.analysis.borrow_mut().project(input.clone());
         state.journal_display = Some(input.stamp());
         state.current_study = Some(StudyContext {
-            meta: crate::io::journal::convert_projection_meta(p.meta.clone()),
+            meta: p.meta.clone().into(),
             view: StudyView::from_projection(p, input, None),
             pareto_indices: vec![],
         });

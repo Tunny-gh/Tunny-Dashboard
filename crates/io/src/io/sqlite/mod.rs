@@ -5,8 +5,8 @@
 
 use std::path::Path;
 
-use crate::io::journal::parser::StudyMeta;
 use crate::io::rdb::{self, RdbStudyRows, SqliteBackend, StudyFingerprint};
+use tdashboard_study::StudySummary;
 
 /// Public change-detection query, including COMPLETE user attributes and all-state
 /// constraints. See [`rdb::study_fingerprint`] for scan cost and limitations.
@@ -16,7 +16,7 @@ pub fn study_fingerprint(path: &Path, study_id: u32) -> Result<StudyFingerprint,
 }
 
 /// Phase 1: Opens the DB and returns the list of studies. See `rdb::generic::scan_study_list` for details.
-pub fn scan_study_list(path: &Path) -> Result<Vec<StudyMeta>, String> {
+pub fn scan_study_list(path: &Path) -> Result<Vec<StudySummary>, String> {
     let mut backend = SqliteBackend::open_readonly(path)?;
     rdb::scan_study_list(&mut backend)
 }

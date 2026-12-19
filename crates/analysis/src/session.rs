@@ -313,7 +313,7 @@ impl AnalysisSession {
             .metadata()
             .objectives
             .iter()
-            .map(|o| matches!(o.direction, tdashboard_study::Direction::Minimize))
+            .map(|o| o.direction.is_minimize())
             .collect();
         let request = AnalysisRequest {
             kind: AnalysisKind::Pareto,

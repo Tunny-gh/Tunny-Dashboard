@@ -6,7 +6,7 @@ use crate::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tdashboard_study::{StudyBatch, StudyKey};
+use tdashboard_study::{StudyBatch, StudyKey, StudySummary};
 
 #[derive(Clone, Debug)]
 pub enum ReadSource {
@@ -46,7 +46,7 @@ pub fn is_journal(path: &Path) -> bool {
         Some("log") | Some("journal")
     )
 }
-pub fn scan_studies(storage: &str) -> Result<Vec<parser::StudyMeta>, String> {
+pub fn scan_studies(storage: &str) -> Result<Vec<StudySummary>, String> {
     if let Some(url) = RdbUrl::parse(storage) {
         return rdb::scan_study_list_url(&url);
     }

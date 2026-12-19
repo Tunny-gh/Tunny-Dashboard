@@ -87,11 +87,11 @@ impl PreparedComputeRun {
 mod tests {
     use super::*;
     use crate::gh::{extract_problem, fixtures::sample_ghx, GhSampler, GhStopReason};
-    use tdashboard_io::journal::parser::OptimizationDirection;
+    use tdashboard_study::Direction;
 
     fn config() -> GhRunConfig {
         GhRunConfig {
-            directions: vec![OptimizationDirection::Minimize; 2],
+            directions: vec![Direction::Minimize; 2],
             sampler: GhSampler::Random,
             n_trials: 1,
             ..Default::default()

@@ -2,9 +2,9 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 use super::builders::{StudyBuilder, TrialBuilder};
-use super::distribution::declared_bounds;
-use super::types::OptimizationDirection;
+use super::OptimizationDirection;
 use crate::io::datetime::parse_journal_datetime;
+use crate::io::optuna_parameter::declared_bounds;
 
 /// Intermediate state of journal parsing (study builders, trial builders, trial_id counter).
 pub(super) struct ParserState {

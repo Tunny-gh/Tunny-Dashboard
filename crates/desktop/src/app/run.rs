@@ -1,4 +1,5 @@
 use super::*;
+use crate::state::types::objective_directions;
 
 impl TunnyApp {
     /// Upper bound in seconds to wait for rhino.compute to start locally. The first
@@ -21,27 +22,15 @@ impl TunnyApp {
         self.app_state.gh_compute_prefs = prefs.clone();
 
         use tdashboard_analysis::surrogate_opt::FitProgress;
-        use tdashboard_io::journal::parser::OptimizationDirection;
         use tdashboard_optimization_runner::gh::{
             classify_compute_input, prepare_compute_run, ComputeLaunchConfig, ComputeTarget,
             GhRunConfig,
         };
 
-        let directions: Vec<OptimizationDirection> = dialog
-            .maximize
-            .iter()
-            .map(|&is_max| {
-                if is_max {
-                    OptimizationDirection::Maximize
-                } else {
-                    OptimizationDirection::Minimize
-                }
-            })
-            .collect();
         let run_cfg = GhRunConfig {
             study_name: dialog.study_name.clone(),
             load_if_exists: dialog.load_if_exists,
-            directions,
+            directions: objective_directions(&dialog.maximize),
             sampler: prefs.sampler.to_core(),
             n_trials: prefs.n_trials,
             population_size: prefs.population_size,
@@ -128,7 +117,6 @@ impl TunnyApp {
         mut dialog: crate::state::app_state::ProcessOptDialogState,
     ) {
         use tdashboard_analysis::surrogate_opt::FitProgress;
-        use tdashboard_io::journal::parser::OptimizationDirection;
         use tdashboard_optimization_runner::process::{ProcessEvaluator, VarRange};
         use tdashboard_optimization_runner::runner::{
             prepare_run, run_prepared, RunConfig, Sampler,
@@ -162,21 +150,10 @@ impl TunnyApp {
             }
         };
 
-        let directions: Vec<OptimizationDirection> = dialog
-            .maximize
-            .iter()
-            .map(|&is_max| {
-                if is_max {
-                    OptimizationDirection::Maximize
-                } else {
-                    OptimizationDirection::Minimize
-                }
-            })
-            .collect();
         let cfg = RunConfig {
             study_name: dialog.study_name.clone(),
             load_if_exists: dialog.load_if_exists,
-            directions,
+            directions: objective_directions(&dialog.maximize),
             sampler: if dialog.sampler_is_random {
                 Sampler::Random
             } else {

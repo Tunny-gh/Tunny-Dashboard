@@ -30,7 +30,7 @@ impl MessageHandler {
         };
         let projection = journal.analysis.borrow_mut().project(input.clone());
         let complete = input.load_state().phase == tdashboard_study::LoadPhase::Complete;
-        let meta = crate::io::journal::convert_projection_meta(projection.meta.clone());
+        let meta = crate::state::app_state::StudyMeta::from(projection.meta.clone());
         let front = if complete {
             let front = journal
                 .analysis

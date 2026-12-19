@@ -100,7 +100,7 @@ fn install(app: &mut AppState, widgets: &WidgetStates, input: StudyInput, unstam
         view = StudyView::new(Arc::new(df), vec![0; 3]);
     }
     app.current_study = Some(StudyContext {
-        meta: crate::io::journal::convert_projection_meta(projection.meta.clone()),
+        meta: projection.meta.clone().into(),
         view,
         pareto_indices: vec![0, 1, 2],
     });

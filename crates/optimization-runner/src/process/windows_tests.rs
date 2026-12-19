@@ -121,7 +121,7 @@ fn windows_hooks_extraction_and_recorded_readback() {
     let cfg = RunConfig {
         sampler: crate::runner::Sampler::Random,
         n_trials: 2,
-        directions: vec![tdashboard_io::journal::parser::OptimizationDirection::Minimize],
+        directions: vec![tdashboard_study::Direction::Minimize],
         ..Default::default()
     };
     let path = dir.path().join("run.log");

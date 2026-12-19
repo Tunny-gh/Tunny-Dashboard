@@ -17,8 +17,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Map, Value};
 use tdashboard_analysis::report::{generate_report, render_markdown, Outcome, StudyReport};
 use tdashboard_analysis::{ReportLang, ReportOptions, ReportSource};
-use tdashboard_io::journal::parser::OptimizationDirection;
 use tdashboard_io::storage::scan_studies;
+use tdashboard_study::Direction;
 use tdashboard_study::StudyInput;
 
 use crate::storage;
@@ -182,10 +182,10 @@ fn json_error(e: serde_json::Error) -> ToolError {
     ToolError::Execution(format!("JSON serialization failed: {e}"))
 }
 
-fn direction_label(d: &OptimizationDirection) -> &'static str {
+fn direction_label(d: &Direction) -> &'static str {
     match d {
-        OptimizationDirection::Minimize => "minimize",
-        OptimizationDirection::Maximize => "maximize",
+        Direction::Minimize => "minimize",
+        Direction::Maximize => "maximize",
     }
 }
 

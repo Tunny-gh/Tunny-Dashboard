@@ -11,7 +11,7 @@ mod postgres_backend;
 mod sqlite_backend;
 mod url;
 
-use crate::io::journal::parser::StudyMeta;
+use tdashboard_study::StudySummary;
 
 pub use backend::{OptunaBackend, SqlParam, SqlValue};
 pub use generic::{
@@ -39,7 +39,7 @@ fn connect(url: &RdbUrl) -> Result<Box<dyn OptunaBackend>, String> {
 }
 
 /// URL variant: opens the DB and returns the list of studies. See `scan_study_list` for details.
-pub fn scan_study_list_url(url: &RdbUrl) -> Result<Vec<StudyMeta>, String> {
+pub fn scan_study_list_url(url: &RdbUrl) -> Result<Vec<StudySummary>, String> {
     let mut backend = connect(url)?;
     scan_study_list(backend.as_mut())
 }
@@ -76,11 +76,11 @@ mod snapshot_view {
         IdentityAllocator, SourceInstanceId, StudyBatch, StudyKey, StudyMetadata, TrialRecord,
     };
 
-    use super::{RdbStudyRows, StudyMeta};
+    use super::{RdbStudyRows, StudySummary};
 
     #[derive(Debug, PartialEq)]
     pub(super) struct SnapshotView {
-        pub(super) meta: StudyMeta,
+        pub(super) meta: StudySummary,
         pub(super) metadata: StudyMetadata,
         pub(super) trials: Vec<Arc<TrialRecord>>,
     }

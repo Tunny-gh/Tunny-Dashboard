@@ -15,12 +15,12 @@
 use std::collections::HashMap;
 
 use crate::decoded::TrialRow;
-use crate::io::journal::parser::{OptimizationDirection, StudyMeta};
+use tdashboard_study::{Direction, StudySummary};
 
 /// Result of parsing a flat CSV.
 pub struct FlatCsvParseResult {
     /// Metadata for the single study (`study_id` is fixed at 0).
-    pub meta: StudyMeta,
+    pub meta: StudySummary,
     /// Format-decoded rows, consumed by `into_batch` before Study publication.
     pub rows: Vec<TrialRow>,
     /// trial_id → image filename (from the `img` column). Rows with an empty cell are excluded.
@@ -338,12 +338,12 @@ pub fn parse_flat_csv(data: &[u8], study_name: &str) -> Result<FlatCsvParseResul
     let mut all_user_attr_names = user_attr_names.clone();
     all_user_attr_names.sort();
 
-    let meta = StudyMeta {
+    let meta = StudySummary {
         study_id: 0,
         name: study_name.to_string(),
         directions: objective_names
             .iter()
-            .map(|_| OptimizationDirection::Minimize)
+            .map(|_| Direction::Minimize)
             .collect(),
         completed_trials: row_count,
         total_trials: row_count,
