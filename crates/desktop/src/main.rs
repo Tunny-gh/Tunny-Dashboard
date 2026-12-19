@@ -48,6 +48,10 @@ fn main() -> eframe::Result<()> {
     #[cfg(windows)]
     set_system_dpi_awareness();
 
+    if io::artifact_preview::run_if_requested() {
+        return Ok(());
+    }
+
     let (initial_path, artifact_path, beta_notice) = match cli::parse_args(std::env::args().skip(1))
     {
         Ok(CliAction::Run {

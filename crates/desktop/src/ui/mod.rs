@@ -18,6 +18,7 @@ pub use chart::render_chart;
 pub mod dialog_states;
 pub mod help;
 pub mod layout;
+pub(crate) mod mesh_viewer;
 mod widget_outline;
 pub mod widget_states;
 pub mod widgets;

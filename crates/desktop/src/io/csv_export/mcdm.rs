@@ -1,16 +1,21 @@
 use crate::state::app_state::{AppState, McdmResult};
 use tdashboard_io::csv::{CsvField, CsvWriter};
 
-pub(super) fn build_pareto_csv(app_state: &AppState) -> Option<String> {
+pub(super) fn build_pareto_csv(
+    app_state: &AppState,
+    filter: crate::state::filter::TrialFilter<'_>,
+) -> Option<String> {
     let study = app_state.current_study.as_ref()?;
-    if study.pareto_indices().is_empty() {
+    if study.view.front.is_none() && study.pareto_indices().is_empty() {
         return None;
     }
-    // Export every individual with its Pareto rank (rank 0 = Pareto front).
-    // This matches the chart, which plots all trials and colors the front.
-    // `StudyView::new` guarantees `pareto_rank` is row-aligned (length == row
-    // count), so rank lookups never go out of bounds.
-    let row_indices: Vec<usize> = (0..study.view.trial_ids.len()).collect();
+    let row_indices: Vec<usize> = study
+        .view
+        .trial_ids
+        .iter()
+        .enumerate()
+        .filter_map(|(row, &id)| crate::state::filter::includes_trial(filter, id).then_some(row))
+        .collect();
     Some(crate::io::export::build_trial_csv_from_view(
         &study.view,
         &row_indices,

@@ -129,8 +129,9 @@ impl RepresentativeSelection {
         };
         let settings = snapshot.settings;
         let pins = &snapshot.pins;
-        let applied = selection.filters.len() == 1
-            && selection.filters.contains_key(&member)
+        let applied = !selection.pareto_only()
+            && selection.filters.members.len() == 1
+            && selection.filters.members.contains_key(&member)
             && selection.filter().is_some_and(|ids| {
                 ids.len() == result.rows.len()
                     && result.rows.iter().all(|&row| ids.contains(&trial_ids[row]))

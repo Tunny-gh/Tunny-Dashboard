@@ -1,3 +1,4 @@
+pub mod artifact_preview;
 pub mod artifacts;
 pub mod chart_capture;
 pub mod csv_export;

@@ -115,3 +115,5 @@ order:
 | 0045 | [Separate trial selection and zoom in 2D plots](0045-separate-trial-selection-and-zoom.md) | Accepted | 2026-12-17 |
 | 0046 | [Rank trials by constraint domination](0046-rank-trials-by-constraint-domination.md) | Accepted | 2026-12-17 |
 | 0047 | [Select representative trials around fixed pins](0047-select-representative-trials.md) | Accepted | 2026-12-18 |
+| 0048 | [Filter by the Study Pareto front](0048-filter-by-study-pareto-front.md) | Accepted | 2026-12-19 |
+| 0049 | [Local artifact previews](0049-local-artifact-previews.md) | Accepted | 2026-12-19 |

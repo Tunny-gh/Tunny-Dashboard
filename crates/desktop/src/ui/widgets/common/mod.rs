@@ -13,6 +13,7 @@ pub mod new_confirm_modal;
 pub mod plot_legend;
 pub mod plot_nav;
 pub(crate) mod plot_rendering;
+mod preview_table;
 pub mod process_def_modal;
 pub mod process_opt_modal;
 pub mod radar_chart;

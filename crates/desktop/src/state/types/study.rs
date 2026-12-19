@@ -355,6 +355,14 @@ impl StudyView {
         self.input.clone()
     }
 
+    pub(crate) fn front_ids(&self) -> std::collections::HashSet<u32> {
+        self.front
+            .iter()
+            .flat_map(|front| &front.pareto_indices)
+            .filter_map(|&row| self.trial_ids.get(row as usize).copied())
+            .collect()
+    }
+
     pub(crate) fn from_projection(
         projection: Arc<tdashboard_analysis::projection::Projection>,
         input: tdashboard_study::StudyInput,

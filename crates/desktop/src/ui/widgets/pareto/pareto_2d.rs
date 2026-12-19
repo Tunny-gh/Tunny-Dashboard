@@ -248,7 +248,7 @@ impl ParetoScatter2D {
         let view = &ctx.view;
         let column_index = |name: &String| obj_names.iter().position(|n| n == name);
         let mut inline_axes = None;
-        let comparison = ui
+        let mut comparison = ui
             .horizontal_wrapped(|ui| {
                 if single {
                     return None;
@@ -291,6 +291,14 @@ impl ParetoScatter2D {
             })
             .inner;
 
+        let front_only = representatives.is_none() && selection.pareto_only();
+        let visible = |id| !front_only || includes_trial(selected.as_deref(), id);
+        if let Some(series) = &mut comparison {
+            series
+                .base
+                .points
+                .retain(|&(row, _)| visible(view.trial_ids[row]));
+        }
         let x_idx = column_index(&self.x_axis).unwrap_or(0);
         let y_idx = column_index(&self.y_axis).unwrap_or(1);
         let x_col = if single {
@@ -320,7 +328,18 @@ impl ParetoScatter2D {
                 self.point_cache = Some(build_point_cache(view, x_col, y_col, cache_key));
             }
             let cache = self.point_cache.as_ref().expect("point cache built above");
-            (Some(cache), cache.displayed_points.as_slice())
+            let points = if front_only {
+                comparison_points = cache
+                    .displayed_points
+                    .iter()
+                    .copied()
+                    .filter(|p| visible(p.0))
+                    .collect();
+                comparison_points.as_slice()
+            } else {
+                cache.displayed_points.as_slice()
+            };
+            (Some(cache), points)
         };
 
         // Classify into Pareto front (rank==0) and non-Pareto.
@@ -340,6 +359,9 @@ impl ParetoScatter2D {
                 (&cache.infeasible_pts, &mut infeasible),
             ] {
                 for &(trial_id, point) in source {
+                    if !visible(trial_id) {
+                        continue;
+                    }
                     if includes_trial(selected.as_deref(), trial_id) {
                         dest.push(point);
                     } else {
@@ -348,6 +370,9 @@ impl ParetoScatter2D {
                 }
             }
             for &(trial_id, row, pt) in &cache.feasible {
+                if !visible(trial_id) {
+                    continue;
+                }
                 if highlighted == Some(trial_id) {
                     highlight_pt = Some(pt);
                 } else if !includes_trial(selected.as_deref(), trial_id) {
@@ -366,14 +391,14 @@ impl ParetoScatter2D {
         }
 
         // Precompute the surrogate front points (to avoid a borrow conflict inside the closure).
-        let mut surrogate_pts: Vec<[f64; 2]> = if comparison.is_none() && self.show_surrogate_front
-        {
-            surrogate_front
-                .map(|r| surrogate_front_points(r, &self.x_axis, &self.y_axis))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let mut surrogate_pts: Vec<[f64; 2]> =
+            if !front_only && comparison.is_none() && self.show_surrogate_front {
+                surrogate_front
+                    .map(|r| surrogate_front_points(r, &self.x_axis, &self.y_axis))
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
 
         let axes = inline_axes.unwrap_or_else(|| {
             self.log_axes.controls(

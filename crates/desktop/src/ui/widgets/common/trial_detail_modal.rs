@@ -46,6 +46,7 @@ pub struct TrialDetailModal {
     /// Show indexed rows for array user attributes in the current trial.
     expand_user_attr_lists: bool,
     preview: Option<std::path::PathBuf>,
+    table: Option<super::preview_table::PreviewTable>,
 }
 
 impl TrialDetailModal {
@@ -56,7 +57,13 @@ impl TrialDetailModal {
     /// Sets the target trial and opens the modal.
     pub fn open(&mut self, target: TrialDetailTarget) {
         self.preview = None;
+        self.table = None;
         self.open = Some(target);
+    }
+
+    pub(super) fn preview_table(&mut self, entry: &ArtifactEntry) {
+        self.preview = Some(entry.path.clone());
+        self.table = None;
     }
 
     /// Whether the modal is open.
@@ -95,10 +102,14 @@ impl TrialDetailModal {
             .map_or(&[][..], Vec::as_slice);
         let preview = entries.iter().find(|entry| {
             self.preview.as_ref() == Some(&entry.path)
-                && entry.file_type() == ArtifactFileType::Image
+                && matches!(
+                    entry.file_type(),
+                    ArtifactFileType::Image | ArtifactFileType::Csv | ArtifactFileType::JsonLines
+                )
         });
         if preview.is_none() {
             self.preview = None;
+            self.table = None;
         }
         // The heading sits on the same row as the Close button, so we skip the scaffold's
         // automatic heading and draw it ourselves in the body.
@@ -120,6 +131,7 @@ impl TrialDetailModal {
                     ui.heading(format!("Trial {trial_number}"));
                     if preview.is_some() && ui.button("Back to details").clicked() {
                         self.preview = None;
+                        self.table = None;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("× Close").clicked() {
@@ -129,7 +141,19 @@ impl TrialDetailModal {
                 });
                 ui.separator();
 
-                if let Some(entry) = preview {
+                if let Some(entry) = preview.filter(|_| self.preview.is_some()) {
+                    if matches!(
+                        entry.file_type(),
+                        ArtifactFileType::Csv | ArtifactFileType::JsonLines
+                    ) {
+                        ui.strong(&entry.filename);
+                        self.table
+                            .get_or_insert_with(|| {
+                                super::preview_table::PreviewTable::load(entry, egui_ctx.clone())
+                            })
+                            .show(ui, body_max_h);
+                        return;
+                    }
                     if let Some(uri) = file_image_uri(&entry.path) {
                         ui.allocate_ui_with_layout(
                             egui::vec2(max_w, body_max_h),
@@ -285,6 +309,9 @@ impl TrialDetailModal {
         if close || (outcome.should_close && self.preview.take().is_none()) {
             self.open = None;
             self.preview = None;
+        }
+        if self.preview.is_none() {
+            self.table = None;
         }
     }
 }
@@ -528,7 +555,10 @@ fn render_artifacts(ui: &mut egui::Ui, entries: &[ArtifactEntry]) -> Option<std:
                             }
                         }
                         (other, _) => {
-                            let icon = if matches!(other, ArtifactFileType::Csv) {
+                            let icon = if matches!(
+                                other,
+                                ArtifactFileType::Csv | ArtifactFileType::JsonLines
+                            ) {
                                 "📊"
                             } else {
                                 "📦"
@@ -537,8 +567,8 @@ fn render_artifacts(ui: &mut egui::Ui, entries: &[ArtifactEntry]) -> Option<std:
                                 ui.add_space(THUMB_SIZE * 0.25);
                                 ui.label(egui::RichText::new(icon).size(THUMB_SIZE * 0.4));
                                 ui.add_space(THUMB_SIZE * 0.25);
-                                if ui.small_button("Open").clicked() {
-                                    let _ = open::that(&entry.path);
+                                if crate::io::artifact_preview::preview_button(ui, entry) {
+                                    preview = Some(entry.path.clone());
                                 }
                             });
                         }
