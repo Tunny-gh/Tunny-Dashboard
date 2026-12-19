@@ -22,10 +22,7 @@ use tdashboard_analysis::{session::ResultKey, shared::SharedResult};
 
 use hit_test::compute_hit_candidates;
 use points::compute_scatter_points;
-pub(crate) use points::{
-    build_rank_map, extract_axis_values, fallback_axis_id, get_axis_options, mcdm_rank_color,
-    ScatterMetadata,
-};
+pub(crate) use points::{build_rank_map, get_axis_options, mcdm_rank_color, ScatterMetadata};
 use render::{build_display_batches, render_scatter_plot, DisplayBatches};
 
 /// Cache key

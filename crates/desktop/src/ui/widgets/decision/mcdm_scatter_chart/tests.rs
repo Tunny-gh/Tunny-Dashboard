@@ -1,3 +1,4 @@
+use super::points::extract_axis_values;
 use super::*;
 use crate::state::results::{PrometheeResult, TopsisResult, VikorResult};
 use crate::theme::chart_colors::COLOR_MCDM_NONE;
@@ -7,7 +8,7 @@ use tdashboard_analysis::dataframe::{DataFrame, TrialRow as CoreRow};
 
 // ── Test helpers ──────────────────────────────────────────
 
-fn make_view_with_objectives(objective_rows: &[Vec<f64>]) -> (StudyView, Vec<String>) {
+pub(crate) fn make_view_with_objectives(objective_rows: &[Vec<f64>]) -> (StudyView, Vec<String>) {
     let n = objective_rows.len();
     if n == 0 {
         let df = DataFrame::from_trials(&[], &[], &[], &[], &[], 0);
@@ -199,7 +200,7 @@ pub(crate) fn assert_accepted_score_refresh(
 }
 
 #[test]
-fn accepted_non_primary_scores_refresh_both_scatter_caches() {
+fn accepted_non_primary_scores_refresh_2d_scatter_cache() {
     let (view, names) = make_view_with_objectives(&[
         vec![1.0, 8.0],
         vec![2.0, 6.0],
@@ -225,13 +226,6 @@ fn accepted_non_primary_scores_refresh_both_scatter_caches() {
             .collect();
         assert_eq!(results[0].primary_scores(), results[1].primary_scores());
         assert_accepted_score_refresh(
-            [&results[0], &results[1]],
-            &view,
-            &names,
-            axis,
-            [&scores[0], &scores[1]],
-        );
-        crate::ui::widgets::mcdm_scatter_chart_3d::tests::assert_accepted_score_refresh(
             [&results[0], &results[1]],
             &view,
             &names,

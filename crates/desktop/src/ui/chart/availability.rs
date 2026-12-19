@@ -55,7 +55,9 @@ pub(crate) fn unavailable_reason(
             Some("Requires PNG or JPEG artifacts.")
         }
         ArtifactGallery | ArtifactAnimation => None,
-        ParetoScatter3D | ClusterScatter3D | RepresentativeSelection3D if objectives < 3 => {
+        ParetoScatter3D | ClusterScatter3D | McdmScatterChart3D | RepresentativeSelection3D
+            if objectives < 3 =>
+        {
             Some("Requires at least 3 objectives.")
         }
         ParetoScatter2D | ConvergenceIndicators if objectives < 2 => {
@@ -79,7 +81,6 @@ pub(crate) fn unavailable_reason(
         | Robustness
         | RepresentativeSelection2D
         | McdmScatterChart
-        | McdmScatterChart3D
         | RankPlot2D
         | RankPlot3D
             if objectives == 0 =>

@@ -486,6 +486,15 @@ mod tests {
                     ..Default::default()
                 }],
             ));
+            for chart in [
+                ChartId::McdmScatterChart3D,
+                ChartId::RepresentativeSelection3D,
+            ] {
+                assert_eq!(
+                    unavailable_reason(&ctx, &state, &PanelItem::Chart(chart)).is_none(),
+                    n >= 3
+                );
+            }
             let output = render(
                 &state,
                 vec![press(false), egui::Event::PointerMoved(origin)],

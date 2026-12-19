@@ -71,6 +71,8 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Changed
 
+- **MCDM Scatter Chart 3D** uses only objective axes and requires at least
+  three objectives. Rank determines color. Score axes remain available in 2D.
 - **Selection & Comparison** groups Representative Selection, MCDM Scatter
   2D and 3D, Radar Comparison and Comparison Table in the widget picker.
 - **Trial Table** and its CSV now follow the shared selection in Study order.

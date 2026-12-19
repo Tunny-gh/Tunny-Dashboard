@@ -999,13 +999,6 @@ fn mcdm_changed_weights_refresh_accepted_scatter_coordinates_without_reordering(
         "TOPSIS_Score",
         scores,
     );
-    crate::ui::widgets::mcdm_scatter_chart_3d::tests::assert_accepted_score_refresh(
-        [&results[0], &results[1]],
-        view,
-        &names,
-        "TOPSIS_Score",
-        scores,
-    );
 }
 
 #[test]
