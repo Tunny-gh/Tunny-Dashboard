@@ -6,6 +6,7 @@ pub mod file;
 pub mod flat_csv;
 pub mod journal;
 pub mod optuna_json;
+mod optuna_parameter;
 pub mod rdb;
 pub mod sqlite;
 pub mod storage;

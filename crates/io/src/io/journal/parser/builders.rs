@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::types::OptimizationDirection;
+use super::OptimizationDirection;
 
 /// Intermediate state for assembling a `StudyMeta` from the journal's event stream.
 pub(crate) struct StudyBuilder {

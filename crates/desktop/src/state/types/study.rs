@@ -22,6 +22,33 @@ pub struct StudyMeta {
     pub param_bounds: HashMap<String, (f64, f64)>,
 }
 
+impl From<tdashboard_study::StudySummary> for StudyMeta {
+    fn from(meta: tdashboard_study::StudySummary) -> Self {
+        Self {
+            study_id: meta.study_id,
+            name: meta.name,
+            directions: meta.directions,
+            completed_trials: meta.completed_trials as usize,
+            param_names: meta.param_names,
+            objective_names: meta.objective_names,
+            param_bounds: meta.param_bounds,
+        }
+    }
+}
+
+pub(crate) fn objective_directions(maximize: &[bool]) -> Vec<Direction> {
+    maximize
+        .iter()
+        .map(|&max| {
+            if max {
+                Direction::Maximize
+            } else {
+                Direction::Minimize
+            }
+        })
+        .collect()
+}
+
 impl StudyMeta {
     pub(crate) fn has_same_objectives(&self, other: &Self) -> bool {
         let count = self.directions.len();
@@ -112,17 +139,7 @@ impl CsvImportSettings {
 
     /// Applies the edited values to `meta` (overwrites `directions` and `param_bounds`).
     pub fn apply_to(&self, meta: &mut StudyMeta) {
-        meta.directions = self
-            .maximize
-            .iter()
-            .map(|&m| {
-                if m {
-                    Direction::Maximize
-                } else {
-                    Direction::Minimize
-                }
-            })
-            .collect();
+        meta.directions = objective_directions(&self.maximize);
         for pb in &self.param_bounds {
             meta.param_bounds.insert(pb.name.clone(), (pb.low, pb.high));
         }

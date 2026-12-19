@@ -4,15 +4,15 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::io::journal::parser::{OptimizationDirection, StudyMeta};
 use crate::io::rdb::backend::{OptunaBackend, SqlParam, SqlValue};
+use tdashboard_study::{Direction, StudySummary};
 
 use super::ensure_optuna_schema;
 
 pub(super) fn fetch_directions(
     backend: &mut dyn OptunaBackend,
     study_id: i64,
-) -> Result<Vec<OptimizationDirection>, String> {
+) -> Result<Vec<Direction>, String> {
     let rows = backend
         .query(
             "SELECT direction FROM study_directions WHERE study_id = ? ORDER BY objective",
@@ -63,7 +63,7 @@ pub(super) fn fetch_metric_names(
 }
 
 pub(super) fn objective_names_for(
-    directions: &[OptimizationDirection],
+    directions: &[Direction],
     metric_names: Vec<String>,
 ) -> Vec<String> {
     if !metric_names.is_empty() {
@@ -73,11 +73,11 @@ pub(super) fn objective_names_for(
     }
 }
 
-fn direction_from_str(direction: &str) -> OptimizationDirection {
+fn direction_from_str(direction: &str) -> Direction {
     if direction == "MAXIMIZE" {
-        OptimizationDirection::Maximize
+        Direction::Maximize
     } else {
-        OptimizationDirection::Minimize
+        Direction::Minimize
     }
 }
 
@@ -87,8 +87,8 @@ fn direction_from_str(direction: &str) -> OptimizationDirection {
 /// objective index.
 fn fetch_directions_by_study(
     backend: &mut dyn OptunaBackend,
-) -> Result<HashMap<i64, Vec<OptimizationDirection>>, String> {
-    let mut map: HashMap<i64, Vec<OptimizationDirection>> = HashMap::new();
+) -> Result<HashMap<i64, Vec<Direction>>, String> {
+    let mut map: HashMap<i64, Vec<Direction>> = HashMap::new();
     backend.query_for_each(
         "SELECT study_id, direction FROM study_directions ORDER BY study_id, objective",
         &[],
@@ -207,7 +207,7 @@ fn fetch_studies_with_constraints(
 /// as journal's `scan_study_list`). Since completed_trials / total_trials can
 /// be obtained cheaply, they are filled with real values (unlike journal
 /// scan, they are not zero-filled). Details such as param_names are finalized in Phase 2.
-pub fn scan_study_list(backend: &mut dyn OptunaBackend) -> Result<Vec<StudyMeta>, String> {
+pub fn scan_study_list(backend: &mut dyn OptunaBackend) -> Result<Vec<StudySummary>, String> {
     ensure_optuna_schema(backend)?;
 
     let rows = backend
@@ -243,7 +243,7 @@ pub fn scan_study_list(backend: &mut dyn OptunaBackend) -> Result<Vec<StudyMeta>
 
     let mut studies = Vec::with_capacity(studies_raw.len());
     for (study_id, name) in studies_raw {
-        // An out-of-range study_id does not fit in StudyMeta.study_id (u32), so skip it.
+        // An out-of-range study_id does not fit in StudySummary.study_id (u32), so skip it.
         let Ok(study_id_u32) = u32::try_from(study_id) else {
             continue;
         };
@@ -256,7 +256,7 @@ pub fn scan_study_list(backend: &mut dyn OptunaBackend) -> Result<Vec<StudyMeta>
         let has_constraints = studies_with_constraints.contains(&study_id);
 
         #[allow(clippy::cast_sign_loss)]
-        studies.push(StudyMeta {
+        studies.push(StudySummary {
             study_id: study_id_u32,
             name,
             directions,

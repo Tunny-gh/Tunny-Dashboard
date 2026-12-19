@@ -6,13 +6,12 @@ use serde_json::Value;
 use std::sync::Arc;
 use tdashboard_study::{
     AttributeValue, ConstraintObservation, Number, ObjectiveIndex, ParameterObservation,
-    StudyBatch, StudyKey, StudyTrialNumber, TrialRecord, TrialState,
+    StudyBatch, StudyKey, StudySummary, StudyTrialNumber, TrialRecord, TrialState,
 };
 
 use crate::extras::parse_rdb_trial_state;
 use crate::io::datetime::parse_naive_datetime;
-use crate::io::journal::parser::distribution::declared_bounds;
-use crate::io::journal::parser::StudyMeta;
+use crate::io::optuna_parameter::{declared_bounds, parameter_number};
 use crate::io::rdb::backend::{OptunaBackend, SqlParam, SqlValue};
 
 use super::study_list::{fetch_directions, fetch_metric_names, objective_names_for};
@@ -35,8 +34,8 @@ struct DecodedTrial {
 /// and apply all-state records through their Study manager.
 pub struct RdbStudyRows {
     records: Vec<DecodedTrial>,
-    /// The finalized `StudyMeta` (includes param_bounds / param_names / user_attr_names).
-    pub meta: StudyMeta,
+    /// The finalized `StudySummary` (includes param_bounds / param_names / user_attr_names).
+    pub meta: StudySummary,
 }
 
 impl RdbStudyRows {
@@ -178,11 +177,7 @@ pub fn parse_single_study_rows(
             }
             trial.parameters.insert(
                 param_name,
-                crate::journal::parser::study::parameter_number(
-                    param_value,
-                    Some(&dist_value),
-                    false,
-                ),
+                parameter_number(param_value, Some(&dist_value), false),
             );
             Ok(())
         },
@@ -257,7 +252,7 @@ pub fn parse_single_study_rows(
     )?;
 
     #[allow(clippy::cast_sign_loss)]
-    let meta = StudyMeta {
+    let meta = StudySummary {
         study_id,
         name,
         directions,

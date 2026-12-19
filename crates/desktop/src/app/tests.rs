@@ -960,7 +960,7 @@ fn mcdm_changed_weights_refresh_accepted_scatter_coordinates_without_reordering(
     let projection = journal.analysis.borrow_mut().project(input.clone());
     app.app_state.journal_display = Some(input.stamp());
     app.app_state.current_study = Some(crate::state::app_state::StudyContext {
-        meta: crate::io::journal::convert_projection_meta(projection.meta.clone()),
+        meta: projection.meta.clone().into(),
         view: crate::state::types::StudyView::from_projection(projection, input, None),
         pareto_indices: vec![],
     });

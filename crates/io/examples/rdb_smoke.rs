@@ -20,17 +20,16 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
-use tdashboard_io::journal::parser::OptimizationDirection;
 use tdashboard_io::rdb::{
     parse_single_study_rows_url, scan_study_list_url, study_fingerprint_url, RdbUrl,
 };
 use tdashboard_io::sqlite;
-use tdashboard_study::{IdentityAllocator, StudyBatch, StudyKey, TrialState};
+use tdashboard_study::{Direction, IdentityAllocator, StudyBatch, StudyKey, TrialState};
 
-fn direction_label(direction: &OptimizationDirection) -> &'static str {
+fn direction_label(direction: &Direction) -> &'static str {
     match direction {
-        OptimizationDirection::Minimize => "MINIMIZE",
-        OptimizationDirection::Maximize => "MAXIMIZE",
+        Direction::Minimize => "MINIMIZE",
+        Direction::Maximize => "MAXIMIZE",
     }
 }
 

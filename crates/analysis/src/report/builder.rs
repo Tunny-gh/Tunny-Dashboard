@@ -4,17 +4,11 @@
 //! existing public functions from `multi_objective` / `mcdm` / `statistics` /
 //! `math` / `convergence`. All series needed for charts are computed here so
 //! the renderer only has to draw them.
-//!
-//! ## Handling of direction
-//!
-//! [`OptimizationDirection`] is respected per objective. `is_minimize[j]` is
-//! `matches!(directions[j], Minimize)`, matching the calling convention of
-//! the existing MCDM / pareto / convergence functions.
 
 use crate::data::dataframe::DataFrame;
 use crate::data::extras::StudyExtras;
 use crate::multi_objective::pareto::nd_sort;
-use crate::projection::{OptimizationDirection, StudyMeta};
+use crate::projection::StudyMeta;
 
 use convergence::{build_convergence_multi, build_convergence_single};
 use correlations::build_correlations;
@@ -61,15 +55,7 @@ pub fn build_study_report(
     source: &ReportSource,
     opts: &ReportOptions,
 ) -> StudyReport {
-    let directions: Vec<Direction> = meta
-        .directions
-        .iter()
-        .map(|d| match d {
-            OptimizationDirection::Minimize => Direction::Minimize,
-            OptimizationDirection::Maximize => Direction::Maximize,
-        })
-        .collect();
-    let is_minimize: Vec<bool> = directions.iter().map(|d| d.is_minimize()).collect();
+    let is_minimize: Vec<bool> = meta.directions.iter().map(|d| d.is_minimize()).collect();
     let m = meta.objective_names.len();
     let is_multi = m >= 2;
     let n = df.row_count();
@@ -147,7 +133,7 @@ pub fn build_study_report(
 
     let overview = Overview {
         name: meta.name.clone(),
-        directions: directions.clone(),
+        directions: meta.directions.clone(),
         objective_names: meta.objective_names.clone(),
         param_names: meta.param_names.clone(),
         user_attr_names: meta.user_attr_names.clone(),
@@ -189,7 +175,7 @@ pub fn build_study_report(
             &valid_row,
             &on_front,
             &front_rows,
-            &directions,
+            &meta.directions,
             &is_minimize,
             valid_count,
             m,
@@ -214,7 +200,7 @@ pub fn build_study_report(
     let importance = build_importance(df, meta, &objectives, n);
 
     // ---- Objective stats ----
-    let objective_stats = build_objective_stats(&objectives, meta, &directions, m);
+    let objective_stats = build_objective_stats(&objectives, meta, &meta.directions, m);
 
     // ---- Correlations ----
     // If `skip_decision_sections`, skip the computationally expensive

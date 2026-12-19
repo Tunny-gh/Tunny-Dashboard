@@ -337,3 +337,23 @@ fn study_view_new_pads_mismatched_pareto_rank() {
     let view = StudyView::new(std::sync::Arc::new(df), vec![5]);
     assert_eq!(view.pareto_rank, vec![0, 0]);
 }
+
+#[test]
+fn screen_metadata_preserves_objective_directions_and_completed_count() {
+    let core_meta = tdashboard_study::StudySummary {
+        study_id: 0,
+        name: "test".to_string(),
+        directions: vec![Direction::Minimize, Direction::Maximize],
+        completed_trials: 5,
+        total_trials: 10,
+        param_names: vec!["x".to_string()],
+        objective_names: vec!["y".to_string()],
+        user_attr_names: vec![],
+        has_constraints: false,
+        param_bounds: Default::default(),
+    };
+    let app_meta = StudyMeta::from(core_meta);
+    assert_eq!(app_meta.directions[0], Direction::Minimize);
+    assert_eq!(app_meta.directions[1], Direction::Maximize);
+    assert_eq!(app_meta.completed_trials, 5usize);
+}

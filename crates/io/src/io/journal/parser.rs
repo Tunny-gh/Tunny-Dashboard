@@ -1,16 +1,14 @@
 //! Journal scanning and owned all-state bulk/incremental replay.
 mod builders;
-pub(crate) mod distribution;
 mod snapshot;
 mod state;
 pub mod study;
-mod types;
 
 use super::line_u32_field;
 use crate::io::optuna_json::parse as parse_json;
 pub use snapshot::JournalSnapshot;
 use state::{get_u64, ParserState};
-pub use types::{OptimizationDirection, StudyMeta};
+pub use tdashboard_study::{Direction as OptimizationDirection, StudySummary as StudyMeta};
 
 /// Scan Study creation, deletion, and metric names without decoding trial payloads.
 pub fn scan_study_list(data: &[u8]) -> Result<Vec<StudyMeta>, String> {

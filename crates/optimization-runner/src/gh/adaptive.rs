@@ -25,6 +25,7 @@
 
 use rayon::prelude::*;
 
+use crate::evaluation::to_minimized;
 use tdashboard_analysis::math::rng::SeededRng;
 use tdashboard_analysis::multi_objective::pareto::hypervolume_nd;
 use tdashboard_analysis::surrogate_opt::{
@@ -32,12 +33,11 @@ use tdashboard_analysis::surrogate_opt::{
     AcquisitionKind, ConstraintData, FitProgress, SurrogateFitRequest, SurrogateModelKind,
     TrainedSurrogate, MIN_TRIALS_FOR_SURROGATE_OPT,
 };
-use tdashboard_io::journal::parser::OptimizationDirection;
+use tdashboard_study::{Direction, FeasibilityState};
 
-use super::problem::GhProblem;
-use super::runner::{
-    denormalize, round_variable, GhIterationDiagnostic, GhRunConfig, GhStopReason, TrialRecorder,
-};
+use super::runner::{GhIterationDiagnostic, GhRunConfig, GhStopReason};
+use crate::problem::Problem;
+use crate::recorder::TrialRecorder;
 
 /// Tolerance for treating two rounded parameter vectors as the same point.
 const DEDUPE_EPS: f64 = 1e-12;
@@ -76,6 +76,17 @@ impl Dataset {
         self.cons.push(constraints);
     }
 
+    fn feasible_points(&self, directions: &[Direction]) -> Vec<Vec<f64>> {
+        self.ys
+            .iter()
+            .zip(&self.cons)
+            .filter(|(_, c)| {
+                FeasibilityState::classify(c.iter().copied()) == FeasibilityState::Feasible
+            })
+            .map(|(y, _)| to_minimized(y, directions))
+            .collect()
+    }
+
     fn contains(&self, point: &[f64]) -> bool {
         self.xs.iter().any(|x| points_equal(x, point))
     }
@@ -95,7 +106,7 @@ fn points_equal(a: &[f64], b: &[f64]) -> bool {
 /// per-iteration diagnostics and why the loop stopped.
 pub(super) fn run_loop(
     recorder: &TrialRecorder<'_>,
-    problem: &GhProblem,
+    problem: &Problem,
     cfg: &GhRunConfig,
     progress: &FitProgress,
 ) -> Result<AdaptiveOutcome, String> {
@@ -109,11 +120,7 @@ pub(super) fn run_loop(
     let iterations = cfg.adaptive_iterations;
     progress.set_total(initial + batch * iterations);
 
-    let minimize: Vec<bool> = cfg
-        .directions
-        .iter()
-        .map(|d| matches!(d, OptimizationDirection::Minimize))
-        .collect();
+    let minimize: Vec<bool> = cfg.directions.iter().map(|d| d.is_minimize()).collect();
     let param_names: Vec<String> = problem.variables.iter().map(|v| v.name.clone()).collect();
     let param_bounds: Vec<Option<(f64, f64)>> = problem
         .variables
@@ -135,7 +142,7 @@ pub(super) fn run_loop(
                     .wrapping_add((i as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)),
             );
             let x_norm: Vec<f64> = (0..n_dims).map(|_| rng.next_f64()).collect();
-            let values = denormalize(problem, &x_norm);
+            let values = problem.denormalize(&x_norm);
             recorder
                 .evaluate_and_record(&values)
                 .map(|eval| (values, eval.objectives, eval.constraints))
@@ -153,9 +160,9 @@ pub(super) fn run_loop(
     // Fix the hypervolume reference point once from the bootstrap data, so the
     // convergence metric is monotonically non-decreasing as trials are added
     // (a moving reference could make HV drop and mislead the stopping check).
-    let ref_point = fixed_reference(&data, &minimize);
+    let ref_point = fixed_reference(&data, &cfg.directions);
     let mut diagnostics = Vec::with_capacity(iterations + 1);
-    let mut prev_metric = convergence_metric(&data, &minimize, &ref_point);
+    let mut prev_metric = convergence_metric(&data, &cfg.directions, &ref_point);
     diagnostics.push(GhIterationDiagnostic {
         iteration: 0,
         trials_completed: data.xs.len(),
@@ -226,7 +233,7 @@ pub(super) fn run_loop(
         let mut batch_points: Vec<Vec<f64>> = Vec::with_capacity(suggested.len());
         for mut point in suggested {
             for (value, var) in point.iter_mut().zip(&problem.variables) {
-                *value = round_variable(var, value.clamp(var.low, var.high));
+                *value = var.round(value.clamp(var.low, var.high));
             }
             if !data.contains(&point) && !batch_points.iter().any(|p| points_equal(p, &point)) {
                 batch_points.push(point);
@@ -259,7 +266,7 @@ pub(super) fn run_loop(
         }
 
         // ── Diagnostics + convergence check ─────────────────────────────────
-        let metric = convergence_metric(&data, &minimize, &ref_point);
+        let metric = convergence_metric(&data, &cfg.directions, &ref_point);
         let relative_improvement = relative_improvement(prev_metric, metric);
         diagnostics.push(GhIterationDiagnostic {
             iteration,
@@ -302,37 +309,18 @@ pub(super) fn run_loop(
     })
 }
 
-/// A point is feasible when every constraint value is `<= 0` (Tunny's
-/// convention). No constraints ⇒ always feasible.
-fn is_feasible(constraints: &[f64]) -> bool {
-    constraints.iter().all(|&c| c <= 0.0)
-}
-
-/// Objective values converted to the all-minimize convention used by the
-/// hypervolume routine (maximize objectives are negated).
-fn to_minimized(objectives: &[f64], minimize: &[bool]) -> Vec<f64> {
-    objectives
-        .iter()
-        .zip(minimize)
-        .map(|(v, &min)| if min { *v } else { -*v })
-        .collect()
-}
-
 /// Computes a fixed hypervolume reference point from the (minimized) feasible
 /// objective values — the per-objective nadir plus a margin. Falls back to all
 /// points when nothing is feasible yet, and to a unit margin for a
 /// zero-range objective.
-fn fixed_reference(data: &Dataset, minimize: &[bool]) -> Vec<f64> {
-    let n_obj = minimize.len();
-    let rows: Vec<Vec<f64>> = data
-        .ys
-        .iter()
-        .zip(&data.cons)
-        .filter(|(_, c)| is_feasible(c))
-        .map(|(y, _)| to_minimized(y, minimize))
-        .collect();
+fn fixed_reference(data: &Dataset, directions: &[Direction]) -> Vec<f64> {
+    let n_obj = directions.len();
+    let rows = data.feasible_points(directions);
     let rows = if rows.is_empty() {
-        data.ys.iter().map(|y| to_minimized(y, minimize)).collect()
+        data.ys
+            .iter()
+            .map(|y| to_minimized(y, directions))
+            .collect()
     } else {
         rows
     };
@@ -365,14 +353,8 @@ fn fixed_reference(data: &Dataset, minimize: &[bool]) -> Vec<f64> {
 /// The feasible Pareto front's hypervolume against the fixed reference point.
 /// For a single objective this reduces to `ref - best` (in the minimize
 /// convention). Returns 0 when no feasible point exists.
-fn convergence_metric(data: &Dataset, minimize: &[bool], ref_point: &[f64]) -> f64 {
-    let points: Vec<Vec<f64>> = data
-        .ys
-        .iter()
-        .zip(&data.cons)
-        .filter(|(_, c)| is_feasible(c))
-        .map(|(y, _)| to_minimized(y, minimize))
-        .collect();
+fn convergence_metric(data: &Dataset, directions: &[Direction], ref_point: &[f64]) -> f64 {
+    let points = data.feasible_points(directions);
     if points.is_empty() {
         return 0.0;
     }
@@ -398,7 +380,7 @@ fn relative_improvement(prev: f64, current: f64) -> f64 {
 /// models are attached only for single-objective runs (EI uses them; EHVI does
 /// not).
 fn fit_objective_surrogates(
-    problem: &GhProblem,
+    problem: &Problem,
     cfg: &GhRunConfig,
     data: &Dataset,
     param_names: &[String],
@@ -410,11 +392,11 @@ fn fit_objective_surrogates(
     let build_constraints = || -> Vec<ConstraintData> {
         if n_obj == 1 {
             problem
-                .constraints
+                .constraint_names
                 .iter()
                 .enumerate()
                 .map(|(ci, con)| ConstraintData {
-                    name: con.name.clone(),
+                    name: con.clone(),
                     values: data.cons.iter().map(|row| row[ci]).collect(),
                 })
                 .collect()
@@ -424,12 +406,12 @@ fn fit_objective_surrogates(
     };
 
     let mut trained = Vec::with_capacity(n_obj);
-    for (k, objective) in problem.objectives.iter().enumerate() {
+    for (k, objective) in problem.objective_names.iter().enumerate() {
         let req = SurrogateFitRequest {
             x_matrix: data.xs.clone(),
             y: data.ys.iter().map(|row| row[k]).collect(),
             param_names: param_names.to_vec(),
-            objective_name: objective.name.clone(),
+            objective_name: objective.clone(),
             model: match cfg.sampler {
                 super::runner::GhSampler::BoGpFitc => SurrogateModelKind::GpFitc,
                 super::runner::GhSampler::BoGpVfe => SurrogateModelKind::GpVfe,
@@ -443,7 +425,7 @@ fn fit_objective_surrogates(
         // Keep trial totals intact, but propagate cancellation during each fit.
         trained.push(
             fit_surrogate_with_validation_tracked(&req, &progress.subtask())
-                .map_err(|e| format!("Surrogate fit failed for \"{}\": {e}", objective.name))?,
+                .map_err(|e| format!("Surrogate fit failed for \"{}\": {e}", objective))?,
         );
     }
     Ok(trained)
@@ -467,7 +449,7 @@ mod tests {
         }
     }
 
-    fn adaptive_cfg(directions: Vec<OptimizationDirection>) -> GhRunConfig {
+    fn adaptive_cfg(directions: Vec<Direction>) -> GhRunConfig {
         GhRunConfig {
             study_name: "adaptive-test".to_string(),
             directions,
@@ -486,7 +468,7 @@ mod tests {
             for n_obj in [1, 2] {
                 let mut problem = extract_problem(&sample_ghx()).unwrap();
                 problem.objectives.truncate(n_obj);
-                let mut cfg = adaptive_cfg(vec![OptimizationDirection::Minimize; n_obj]);
+                let mut cfg = adaptive_cfg(vec![Direction::Minimize; n_obj]);
                 cfg.sampler = method;
                 cfg.adaptive_iterations = 1;
                 let dir = tempfile::tempdir().unwrap();
@@ -569,10 +551,7 @@ mod tests {
     #[test]
     fn adaptive_cancel_at_fit_boundary_preserves_bootstrap_journal() {
         let problem = extract_problem(&sample_ghx()).unwrap();
-        let cfg = adaptive_cfg(vec![
-            OptimizationDirection::Minimize,
-            OptimizationDirection::Minimize,
-        ]);
+        let cfg = adaptive_cfg(vec![Direction::Minimize, Direction::Minimize]);
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("run.log");
         let prep = prepare_gh_run(&journal, &problem, &cfg).unwrap();
@@ -614,12 +593,24 @@ mod tests {
     }
 
     #[test]
+    fn convergence_uses_only_feasible_points_in_the_requested_direction() {
+        let directions = [Direction::Maximize];
+        let mut data = Dataset::default();
+        data.push(vec![0.0], vec![30.0], vec![1.0]);
+        let reference = fixed_reference(&data, &directions);
+        assert_eq!(reference, [-29.0]);
+        assert_eq!(convergence_metric(&data, &directions, &reference), 0.0);
+
+        data.push(vec![1.0], vec![10.0], vec![0.0]);
+        let reference = fixed_reference(&data, &directions);
+        assert_eq!(reference, [-9.0]);
+        assert_eq!(convergence_metric(&data, &directions, &reference), 1.0);
+    }
+
+    #[test]
     fn bo_multi_deploys_explicit_gp_without_auto_reports() {
-        let problem = extract_problem(&sample_ghx()).unwrap();
-        let mut cfg = adaptive_cfg(vec![
-            OptimizationDirection::Minimize,
-            OptimizationDirection::Minimize,
-        ]);
+        let problem = Problem::from(&extract_problem(&sample_ghx()).unwrap());
+        let mut cfg = adaptive_cfg(vec![Direction::Minimize, Direction::Minimize]);
         let names: Vec<_> = problem.variables.iter().map(|v| v.name.clone()).collect();
         let bounds: Vec<_> = problem
             .variables
@@ -673,10 +664,7 @@ mod tests {
         let problem = extract_problem(&sample_ghx()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("run.log");
-        let mut cfg = adaptive_cfg(vec![
-            OptimizationDirection::Minimize,
-            OptimizationDirection::Minimize,
-        ]);
+        let mut cfg = adaptive_cfg(vec![Direction::Minimize, Direction::Minimize]);
         cfg.adaptive_iterations = 3;
         cfg.adaptive_patience = 0; // no early stop: run the full budget
 
@@ -732,10 +720,7 @@ mod tests {
         let problem = extract_problem(&sample_ghx()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("run.log");
-        let mut cfg = adaptive_cfg(vec![
-            OptimizationDirection::Minimize,
-            OptimizationDirection::Minimize,
-        ]);
+        let mut cfg = adaptive_cfg(vec![Direction::Minimize, Direction::Minimize]);
         cfg.adaptive_iterations = 6;
         cfg.adaptive_patience = 1;
         // 10000%: no single-batch hypervolume gain reaches this, so the very
@@ -766,10 +751,7 @@ mod tests {
         let problem = extract_problem(&sample_ghx()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join("run.log");
-        let cfg = adaptive_cfg(vec![
-            OptimizationDirection::Minimize,
-            OptimizationDirection::Minimize,
-        ]);
+        let cfg = adaptive_cfg(vec![Direction::Minimize, Direction::Minimize]);
 
         let prep = prepare_gh_run(&journal, &problem, &cfg).unwrap();
         let progress = FitProgress::new();

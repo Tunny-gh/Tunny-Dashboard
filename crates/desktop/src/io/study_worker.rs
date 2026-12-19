@@ -36,13 +36,7 @@ pub fn dispatch_scan_journal(
                 let studies = snapshot.studies().to_vec();
                 (ReadSource::Journal(Arc::new(snapshot)), studies)
             };
-            Ok((
-                read_source,
-                studies
-                    .into_iter()
-                    .map(crate::io::journal::convert_study_meta)
-                    .collect(),
-            ))
+            Ok((read_source, studies.into_iter().map(Into::into).collect()))
         })();
         let _ = tx.send(AppMessage::JournalScanned {
             source,

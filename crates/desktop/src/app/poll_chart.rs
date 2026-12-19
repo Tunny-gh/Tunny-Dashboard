@@ -7,7 +7,7 @@ use crate::state::messages::DeliverySlot as AnalysisKind;
 use crate::state::messages::{AppMessage, ClusterChartSource, McdmChartSource};
 use crate::ui::widget_states::WidgetStates;
 use std::sync::mpsc;
-use tdashboard_analysis::preparation::{FeatureSpace, Preparation};
+use tdashboard_analysis::preparation::Preparation;
 
 mod cluster;
 mod compute;
@@ -134,7 +134,7 @@ fn poll_convergence_indicators(
                 .meta
                 .directions
                 .iter()
-                .map(|d| matches!(d, tdashboard_study::Direction::Minimize))
+                .map(|d| d.is_minimize())
                 .collect();
             let reference = reference
                 .as_ref()
@@ -410,28 +410,6 @@ fn poll_pdp_chart_2d(
     );
 }
 
-fn dispatch_cluster(
-    app_state: &AppState,
-    req: crate::state::cluster::ClusterComputeRequest,
-    source: ClusterChartSource,
-    tx: &mpsc::SyncSender<AppMessage>,
-) {
-    use crate::state::cluster::{ClusterSpace, KSelectionMode};
-    let space = match req.target_space {
-        ClusterSpace::Variable => FeatureSpace::Parameters,
-        ClusterSpace::Objective => FeatureSpace::Objectives,
-        ClusterSpace::Combined => FeatureSpace::Both,
-    };
-    let manual_k = (req.k_mode == KSelectionMode::Manual).then_some(req.k);
-    spawn_analysis(
-        app_state,
-        tx.clone(),
-        AnalysisKind::Cluster(source),
-        cluster_conditions(&req),
-        Preparation::Cluster { space, manual_k },
-        move |p| run_cluster_compute(source, req, p.data().features()),
-    );
-}
 fn poll_cluster_scatter(
     app_state: &AppState,
     widgets: &mut WidgetStates,

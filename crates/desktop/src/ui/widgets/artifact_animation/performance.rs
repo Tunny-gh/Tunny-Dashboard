@@ -20,7 +20,7 @@ fn workload() -> (AppState, Option<tempfile::TempDir>) {
         let df = projection.dataframe;
         let count = df.row_count();
         app.current_study = Some(StudyContext {
-            meta: crate::io::journal::convert_projection_meta(projection.meta),
+            meta: projection.meta.into(),
             view: StudyView::new(df, vec![0; count]),
             pareto_indices: vec![],
         });

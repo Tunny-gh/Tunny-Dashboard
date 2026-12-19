@@ -209,6 +209,22 @@ pub struct FeatureData {
     pub rows: Vec<usize>,
     pub total_rows: usize,
 }
+
+impl FeatureData {
+    pub(crate) fn validate_cluster_size(
+        &self,
+        manual_k: Option<usize>,
+    ) -> Result<(), &'static str> {
+        if self.rows.len() < 2 || self.names.is_empty() {
+            return Err("At least 2 trials and one feature are required.");
+        }
+        if manual_k.is_some_and(|k| k < 2 || k > self.rows.len()) {
+            return Err("k must be in [2, trial_count].");
+        }
+        Ok(())
+    }
+}
+
 pub struct FitData {
     pub names: Vec<String>,
     pub x: Vec<Vec<f64>>,
@@ -337,13 +353,7 @@ pub(crate) fn flags(table: &Projection, names: &[String]) -> Vec<bool> {
     // must not collapse different objective directions to the first match.
     if names == table.meta.objective_names {
         return (0..names.len())
-            .map(|i| {
-                table
-                    .meta
-                    .directions
-                    .get(i)
-                    .is_none_or(|d| matches!(d, tdashboard_study::Direction::Minimize))
-            })
+            .map(|i| table.meta.directions.get(i).is_none_or(|d| d.is_minimize()))
             .collect();
     }
     names
@@ -355,7 +365,7 @@ pub(crate) fn flags(table: &Projection, names: &[String]) -> Vec<bool> {
                 .iter()
                 .position(|n| n == name)
                 .and_then(|i| table.meta.directions.get(i))
-                .is_none_or(|d| matches!(d, tdashboard_study::Direction::Minimize))
+                .is_none_or(|d| d.is_minimize())
         })
         .collect()
 }
@@ -435,14 +445,7 @@ pub(crate) fn prepare(
                 *space,
                 &front.ranks,
             );
-            if data.rows.len() < 2 || data.names.is_empty() {
-                return Err(unavailable(
-                    "At least 2 trials and one feature are required.",
-                ));
-            }
-            if manual_k.is_some_and(|k| k < 2 || k > data.rows.len()) {
-                return Err(unavailable("k must be in [2, trial_count]."));
-            }
+            data.validate_cluster_size(*manual_k).map_err(unavailable)?;
             Ok(PreparedData::Features(data))
         }
         Preparation::Fit {
