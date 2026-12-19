@@ -143,6 +143,9 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Fixed
 
+- Histograms keep bin edges finite across extreme ranges and count values on
+  interior boundaries in the bin that starts there.
+
 - Widget tiles in the right panel highlight as soon as they scroll under the
   pointer. The panel loads icon graphics as they come into view, reducing the
   work needed to open it.

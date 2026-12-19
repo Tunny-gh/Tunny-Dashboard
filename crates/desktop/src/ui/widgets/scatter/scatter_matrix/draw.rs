@@ -111,7 +111,7 @@ pub(super) fn draw_scatter_cell(
 }
 
 /// Draws precomputed histogram bins as a bar chart with the painter.
-/// Bin computation (`compute_histogram`) is cached by the caller (H-4).
+/// Bin computation (`fixed_bin_counts`) is cached by the caller (H-4).
 pub(super) fn draw_histogram_bars(painter: &egui::Painter, cell_rect: egui::Rect, bins: &[usize]) {
     let n_bins = bins.len().max(1);
     let max_count = *bins.iter().max().unwrap_or(&1).max(&1);

@@ -1,8 +1,5 @@
 use super::draw::data_to_screen;
-use super::stats::{
-    compute_histogram, downsample_indices_to_cap, resolve_color_objective,
-    split_feasibility_indices,
-};
+use super::stats::{downsample_indices_to_cap, resolve_color_objective, split_feasibility_indices};
 use super::*;
 
 struct RenderedMatrix {
@@ -320,101 +317,6 @@ fn downsample_cap_keeps_all_when_under_cap() {
     assert!(out.windows(2).all(|w| w[0] < w[1]));
     let idx: Vec<u32> = (0..10).collect();
     assert!(downsample_indices_to_cap(&idx, 0).is_empty());
-}
-
-#[test]
-fn compute_histogram_bins_count() {
-    let data = vec![0.0, 0.5, 1.0, 1.5, 2.0];
-    let bins = compute_histogram(&data, 5);
-    assert_eq!(bins.len(), 5);
-    let total: usize = bins.iter().sum();
-    assert_eq!(total, data.len());
-    assert_eq!(bins, vec![1, 1, 1, 1, 1]);
-    let bins = compute_histogram(&[], 5);
-    assert_eq!(bins.len(), 5);
-    assert!(bins.iter().all(|&b| b == 0));
-    for data in [
-        &[][..],
-        &[0.0, 1.0][..],
-        &[5.0, 5.0][..],
-        &[0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY][..],
-        &[f64::NAN, f64::INFINITY, f64::NEG_INFINITY][..],
-    ] {
-        assert_eq!(compute_histogram(data, 0), Vec::<usize>::new());
-    }
-}
-
-#[test]
-fn compute_histogram_extreme_asymmetric_intermediates() {
-    assert_eq!(
-        compute_histogram(&[-f64::MAX, f64::MAX], 4),
-        vec![1, 0, 0, 1]
-    );
-    let data = [-1.0, -0.5, -0.125, 0.0, 0.25, 0.5].map(|v| v * f64::MAX);
-    assert_eq!(compute_histogram(&data, 4), vec![1, 1, 2, 2]);
-    let reflected = data.map(|v| -v);
-    assert_eq!(compute_histogram(&reflected, 4), vec![2, 2, 1, 1]);
-}
-
-#[test]
-fn compute_histogram_extreme_mixed_counts() {
-    let data = [
-        -f64::MAX,
-        -f64::MAX,
-        -0.75 * f64::MAX,
-        -0.25 * f64::MAX,
-        0.0,
-        0.25 * f64::MAX,
-        0.75 * f64::MAX,
-        f64::MAX,
-        f64::MAX,
-        f64::NAN,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-    ];
-    for expected in [
-        vec![9],
-        vec![4, 5],
-        vec![3, 3, 3],
-        vec![3, 1, 2, 3],
-        vec![2, 1, 0, 1, 1, 1, 0, 3],
-    ] {
-        let bins = compute_histogram(&data, expected.len());
-        assert_eq!(bins.iter().sum::<usize>(), 9);
-        assert_eq!(bins, expected);
-    }
-    assert!(compute_histogram(&data, 0).is_empty());
-}
-
-#[test]
-fn compute_histogram_near_constant_with_nonfinite() {
-    let data = [0.0, f64::EPSILON / 2.0, f64::NAN, f64::INFINITY];
-    assert_eq!(compute_histogram(&data, 4), vec![0, 0, 2, 0]);
-    let data = vec![5.0; 10];
-    let bins = compute_histogram(&data, 4);
-    let total: usize = bins.iter().sum();
-    assert_eq!(total, 10);
-    assert_eq!(bins, vec![0, 0, 10, 0]);
-    let data = [5.0, f64::NAN, 5.0, f64::INFINITY, f64::NEG_INFINITY];
-    assert_eq!(compute_histogram(&data, 4), vec![0, 0, 2, 0]);
-    assert_eq!(compute_histogram(&[5.0, f64::NAN], 5), vec![0, 0, 1, 0, 0]);
-}
-
-#[test]
-fn compute_histogram_mixed_finite_and_nonfinite() {
-    let data = [f64::NAN, -2.0, 0.0, f64::INFINITY, 2.0, f64::NEG_INFINITY];
-    assert_eq!(compute_histogram(&data, 4), vec![1, 0, 1, 1]);
-    assert_eq!(
-        compute_histogram(&[0.0, 1.0, f64::NAN], 4),
-        vec![1, 0, 0, 1]
-    );
-}
-
-#[test]
-fn compute_histogram_all_nonfinite() {
-    let data = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
-    assert_eq!(compute_histogram(&data, 4), vec![0; 4]);
-    assert_eq!(compute_histogram(&[f64::NAN, f64::NAN], 4), vec![0; 4]);
 }
 
 #[test]
