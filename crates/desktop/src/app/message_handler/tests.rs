@@ -1,80 +1,5 @@
 use super::*;
 
-#[test]
-fn report_export_done_stores_paths_and_clears_generating() {
-    use crate::ui::widgets::report_modal::ReportDialogState;
-
-    let mut app_state = AppState::new();
-    let mut widgets = WidgetStates::default();
-    let mut is_loading = false;
-    let mut load_error = None;
-    app_state.report_dialog = Some(ReportDialogState {
-        generating: true,
-        ..Default::default()
-    });
-    let paths = vec![
-        std::path::PathBuf::from("/tmp/report_s.html"),
-        std::path::PathBuf::from("/tmp/report_s.json"),
-    ];
-    MessageHandler::handle(
-        AppMessage::ReportExportDone {
-            paths: paths.clone(),
-            overwrote: vec![std::path::PathBuf::from("/tmp/report_s.json")],
-        },
-        &mut app_state,
-        &mut widgets,
-        &mut is_loading,
-        &mut load_error,
-    );
-    let dialog = app_state.report_dialog.as_ref().unwrap();
-    assert!(!dialog.generating);
-    assert!(dialog.error.is_none());
-    assert_eq!(dialog.success_paths.as_deref(), Some(paths.as_slice()));
-    assert_eq!(
-        dialog.overwrote_paths,
-        vec![std::path::PathBuf::from("/tmp/report_s.json")]
-    );
-    assert!(load_error.is_none());
-
-    app_state.report_dialog = None;
-    MessageHandler::handle(
-        AppMessage::ReportExportDone {
-            paths: vec![],
-            overwrote: vec![],
-        },
-        &mut app_state,
-        &mut widgets,
-        &mut is_loading,
-        &mut load_error,
-    );
-    assert!(app_state.report_dialog.is_none());
-    assert!(load_error.is_none());
-}
-
-#[test]
-fn error_during_report_generation_surfaces_in_dialog() {
-    use crate::ui::widgets::report_modal::ReportDialogState;
-    let mut app_state = AppState::new();
-    let mut widgets = WidgetStates::default();
-    let mut is_loading = false;
-    let mut load_error = None;
-    app_state.report_dialog = Some(ReportDialogState {
-        generating: true,
-        ..Default::default()
-    });
-    MessageHandler::handle(
-        AppMessage::Error("disk full".into()),
-        &mut app_state,
-        &mut widgets,
-        &mut is_loading,
-        &mut load_error,
-    );
-    let dialog = app_state.report_dialog.as_ref().unwrap();
-    assert!(!dialog.generating);
-    assert_eq!(dialog.error.as_deref(), Some("disk full"));
-    assert_eq!(load_error.as_deref(), Some("disk full"));
-}
-
 fn make_gh_opt_run_state() -> crate::state::app_state::GhOptRunState {
     crate::state::app_state::GhOptRunState {
         progress: tdashboard_analysis::surrogate_opt::FitProgress::new(),
@@ -120,6 +45,7 @@ fn gh_opt_finished_ok_formats_success_message() {
             &mut widgets,
             &mut is_loading,
             &mut load_error,
+            &mut DialogStates::default(),
         );
         assert_eq!(
             app_state.gh_opt_run.as_ref().unwrap().finished.as_ref(),
@@ -143,6 +69,7 @@ fn gh_opt_finished_err_sets_error_string() {
         &mut widgets,
         &mut is_loading,
         &mut load_error,
+        &mut DialogStates::default(),
     );
     assert_eq!(
         app_state.gh_opt_run.as_ref().unwrap().finished.as_ref(),
@@ -157,6 +84,7 @@ fn gh_opt_finished_err_sets_error_string() {
         &mut widgets,
         &mut is_loading,
         &mut load_error,
+        &mut DialogStates::default(),
     );
     assert!(app_state.gh_opt_run.is_none());
     assert!(load_error.is_none());

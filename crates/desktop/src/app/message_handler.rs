@@ -1,6 +1,7 @@
 use crate::state::app_state::{AppState, StudyContext, StudyView};
 use crate::state::messages::AppMessage;
 use crate::state::results::ConvergenceHistory;
+use crate::ui::dialog_states::DialogStates;
 use crate::ui::widget_states::WidgetStates;
 
 /// Handler that processes messages from background tasks.
@@ -11,24 +12,29 @@ impl MessageHandler {
         #[cfg(not(test))]
         unreachable!("Shared results must arrive through the stamped handoff");
     }
-    /// Processes a single message and updates AppState and WidgetStates.
+    /// Applies one message to the session, the receiving widget and any open dialog.
     pub fn handle(
         msg: AppMessage,
         app_state: &mut AppState,
         widget_states: &mut WidgetStates,
         is_loading: &mut bool,
         load_error: &mut Option<String>,
+        dialogs: &mut DialogStates,
     ) {
         match msg {
             AppMessage::AnalysisUnavailable(slot) => slot.clear_busy(widget_states),
             AppMessage::AnalysisCompleted { slot, completion } => {
-                for message in crate::state::analysis_job::adopt_all(
-                    slot,
-                    completion,
-                    app_state,
-                    widget_states,
-                ) {
-                    Self::handle(message, app_state, widget_states, is_loading, load_error);
+                for message in
+                    crate::app::analysis_job::adopt_all(slot, completion, app_state, widget_states)
+                {
+                    Self::handle(
+                        message,
+                        app_state,
+                        widget_states,
+                        is_loading,
+                        load_error,
+                        dialogs,
+                    );
                 }
             }
             AppMessage::JournalBatch {
@@ -117,7 +123,7 @@ impl MessageHandler {
                 *is_loading = false;
             }
             AppMessage::SharedAnalysis { slot, result } => {
-                use crate::state::analysis_job::DeliverySlot;
+                use crate::state::messages::DeliverySlot;
                 use crate::state::results::{ClusterResult, McdmResult};
                 use tdashboard_analysis::shared::SharedResult;
                 let Some(view) = app_state.current_study.as_ref().map(|s| &s.view) else {
@@ -132,7 +138,7 @@ impl MessageHandler {
                 match slot {
                     DeliverySlot::Cluster(source) => {
                         if let Ok((key, shared)) = SharedResult::<ClusterResult>::keyed::<
-                            crate::ui::widgets::cluster_scatter::ClusterCacheKey,
+                            crate::state::cluster::ClusterCacheKey,
                         >(result)
                         {
                             if view.trial_keys().is_some_and(|rows| rows != shared.rows()) {
@@ -144,7 +150,7 @@ impl MessageHandler {
                     }
                     DeliverySlot::Mcdm(source) => {
                         if let Ok((key, shared)) = SharedResult::<McdmResult>::keyed::<
-                            crate::ui::widgets::mcdm_chart::McdmCacheKey,
+                            crate::state::mcdm::McdmCacheKey,
                         >(result)
                         {
                             if view.trial_keys().is_some_and(|rows| rows != shared.rows()) {
@@ -186,31 +192,26 @@ impl MessageHandler {
                 #[cfg(test)]
                 app_state
                     .importance_cache
-                    .select(key, crate::state::analysis_job::fixture_result(result));
+                    .select(key, crate::app::analysis_job::fixture_result(result));
                 #[cfg(not(test))]
                 let _ = (key, result);
                 widget_states.importance.finish_objective(None);
             }
-            AppMessage::SensitivityHeatmapDone {
-                metric,
-                feasible_only,
-                result,
-            } => {
+            AppMessage::SensitivityHeatmapDone { key, result } => {
                 Self::fixture_delivery_only();
                 #[cfg(test)]
-                app_state.sensitivity_heatmap_cache.select(
-                    (metric.cache_id(), feasible_only),
-                    crate::state::analysis_job::fixture_result(result),
-                );
+                app_state
+                    .sensitivity_heatmap_cache
+                    .select(key, crate::app::analysis_job::fixture_result(result));
                 #[cfg(not(test))]
-                let _ = (metric, feasible_only, result);
+                let _ = (key, result);
                 widget_states.sensitivity_heatmap.computing = false;
             }
             AppMessage::SobolDone { key, result } => {
                 Self::fixture_delivery_only();
                 #[cfg(test)]
                 {
-                    let shared = crate::state::analysis_job::fixture_result(result);
+                    let shared = crate::app::analysis_job::fixture_result(result);
                     for i in 0..shared.r_squared.len() {
                         app_state.sobol_cache.select((i, key.1), shared.clone());
                     }
@@ -238,7 +239,7 @@ impl MessageHandler {
                 Self::fixture_delivery_only();
                 #[cfg(test)]
                 {
-                    let shared = crate::state::analysis_job::fixture_result(result);
+                    let shared = crate::app::analysis_job::fixture_result(result);
                     app_state.mcdm_cache.select(key, shared.clone());
                     app_state.mcdm_result = Some(shared);
                 }
@@ -292,7 +293,7 @@ impl MessageHandler {
                 // Failures during report export also reuse the generic Error.
                 // If the user still has the dialog open, clear the generating
                 // flag and also display it inside the modal.
-                if let Some(dialog) = app_state.report_dialog.as_mut() {
+                if let Some(dialog) = dialogs.report_dialog.as_mut() {
                     if dialog.generating {
                         dialog.generating = false;
                         dialog.error = Some(e.clone());
@@ -309,7 +310,7 @@ impl MessageHandler {
                 *load_error = Some(err);
             }
             AppMessage::ReportExportDone { paths, overwrote } => {
-                if let Some(dialog) = app_state.report_dialog.as_mut() {
+                if let Some(dialog) = dialogs.report_dialog.as_mut() {
                     dialog.generating = false;
                     dialog.error = None;
                     dialog.success_paths = Some(paths);

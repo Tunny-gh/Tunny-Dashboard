@@ -16,7 +16,6 @@ use crate::ui::widgets::trial_detail_modal::{
     resolve_trial_click, TrialDetailModal, TrialDetailTarget,
 };
 
-mod cache;
 mod matrix;
 mod settings;
 #[cfg(test)]
@@ -24,9 +23,9 @@ mod tests;
 
 use matrix::compute_obj_axes_2d;
 
-pub use cache::{validate_cluster_request, ClusterCacheKey, ClusterComputeRequest};
-pub use matrix::ClusterMatrix;
-pub use settings::{ClusterSpace, KMeansInitStrategy, KSelectionMode};
+use crate::state::cluster::{
+    ClusterCacheKey, ClusterComputeRequest, ClusterSpace, KMeansInitStrategy, KSelectionMode,
+};
 
 /// Cluster scatter plot widget.
 #[derive(serde::Serialize, serde::Deserialize)]

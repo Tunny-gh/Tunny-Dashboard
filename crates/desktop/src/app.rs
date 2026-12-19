@@ -1,17 +1,34 @@
+//! Desktop ownership and data flow
+//!
+//! - `TunnyApp` drives eframe, source loading, reload and session restore. It owns
+//!   one set of window dialogs and routes completions to the requesting canvas item.
+//! - `AppState` holds the selected Study snapshot and shared result handles.
+//!   Cluster and MCDM keys identify calculation settings independently of the view.
+//! - Each canvas item's `WidgetStates` owns its controls, view and pending requests.
+//!   egui edits these directly so two views can share a result without sharing settings.
+//! - After rendering, `poll_chart` submits requests through `analysis_job`, which
+//!   checks the input revision and current run before delivering analysis results.
+//! - `MessageHandler` publishes Study updates and synchronizes the receiving view.
+//!   Keeping this here lets session state stay independent of concrete widgets.
+
 use std::collections::HashMap;
 use std::sync::mpsc;
 
 use crate::licenses::APP_VERSION;
 use crate::state::app_state::AppState;
 use crate::state::layout_state::LayoutState;
-use crate::state::message_handler::MessageHandler;
 use crate::state::messages::AppMessage;
+use crate::ui::dialog_states::DialogStates;
 use crate::ui::toolbar::ToolbarAction;
 use crate::ui::widget_states::WidgetStates;
 use crate::ui::widgets::beta_notice_modal::{self, BetaNoticeDismissal, BetaNoticeState};
+use message_handler::MessageHandler;
 
+pub(crate) mod analysis_job;
 mod dialogs;
 mod files;
+pub mod message_handler;
+pub(crate) mod poll_chart;
 mod reload;
 mod run;
 
@@ -139,6 +156,7 @@ pub struct TunnyApp {
     pub app_state: AppState,
     pub layout: LayoutState,
     pub widget_states: WidgetStates,
+    dialogs: DialogStates,
     /// Holds independent UI state per canvas view item (keyed by item.id), so placing the
     /// same widget more than once doesn't share its settings.
     pub canvas_widgets: HashMap<u64, WidgetStates>,
@@ -243,6 +261,7 @@ impl TunnyApp {
             app_state,
             layout: LayoutState::default(),
             widget_states: WidgetStates::default(),
+            dialogs: DialogStates::default(),
             canvas_widgets: HashMap::new(),
             is_loading,
             load_error,
@@ -347,7 +366,7 @@ impl TunnyApp {
         while let Ok(msg) = self.rx.try_recv() {
             let msg = match msg {
                 AppMessage::AnalysisCompleted { slot, completion } => {
-                    let deliveries = crate::state::analysis_job::adopt_all(
+                    let deliveries = crate::app::analysis_job::adopt_all(
                         slot,
                         completion,
                         &self.app_state,
@@ -377,6 +396,7 @@ impl TunnyApp {
                                     widgets,
                                     &mut self.is_loading,
                                     &mut self.load_error,
+                                    &mut self.dialogs,
                                 );
                             }
                             continue;
@@ -387,6 +407,7 @@ impl TunnyApp {
                             &mut self.widget_states,
                             &mut self.is_loading,
                             &mut self.load_error,
+                            &mut self.dialogs,
                         );
                     }
                     continue;
@@ -535,6 +556,7 @@ impl TunnyApp {
                 &mut self.widget_states,
                 &mut self.is_loading,
                 &mut self.load_error,
+                &mut self.dialogs,
             );
             self.invalidate_canvas_input(previous_input);
 
@@ -580,7 +602,7 @@ impl TunnyApp {
                         .is_some_and(crate::io::flat_csv::is_csv_path);
                     if is_csv {
                         if let Some(meta) = self.app_state.all_studies.first() {
-                            self.app_state.csv_import_settings =
+                            self.dialogs.csv_import_settings =
                                 Some(crate::state::app_state::CsvImportSettings::from_meta(meta));
                         }
                     } else if self.app_state.all_studies.len() == 1 {
@@ -647,7 +669,7 @@ impl TunnyApp {
                 ToolbarAction::New => self.request_new(),
                 ToolbarAction::OpenJournal(path) => self.open_path(path),
                 ToolbarAction::OpenDbUrlDialog => {
-                    self.app_state.db_url_dialog = Some(String::new());
+                    self.dialogs.db_url_dialog = Some(String::new());
                 }
                 ToolbarAction::SelectStudy(meta) => {
                     self.is_loading = true;
@@ -744,14 +766,14 @@ impl TunnyApp {
                     }
                 }
                 ToolbarAction::OpenReportDialog => {
-                    self.app_state.report_dialog =
+                    self.dialogs.report_dialog =
                         Some(crate::ui::widgets::report_modal::ReportDialogState::default());
                 }
                 ToolbarAction::OpenProcessDefinition(path) => {
                     self.open_process_definition(path);
                 }
                 ToolbarAction::NewProcessDefinition => {
-                    self.app_state.process_def_builder =
+                    self.dialogs.process_def_builder =
                         Some(crate::state::app_state::ProcessDefBuilderState::new());
                 }
             }
@@ -1163,6 +1185,7 @@ impl TunnyApp {
                         &mut self.widget_states,
                         &mut self.is_loading,
                         &mut self.load_error,
+                        &mut self.dialogs,
                     );
                     self.invalidate_canvas_input(previous_input);
                     if self

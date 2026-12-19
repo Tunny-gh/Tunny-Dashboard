@@ -1,9 +1,10 @@
 use std::sync::mpsc;
 
 use crate::state::app_state::AppState;
+use crate::state::mcdm::{McdmCacheKey, McdmComputeRequest};
 use crate::state::messages::{AppMessage, McdmChartSource};
 use crate::state::results::{EntropyResult, McdmMethod, McdmResult};
-use crate::ui::widgets::mcdm_chart::{McdmCacheKey, McdmComputeRequest, McdmControls};
+use crate::ui::widgets::mcdm_chart::McdmControls;
 use tdashboard_analysis::preparation::ObjectiveData;
 use tdashboard_analysis::session::Condition;
 
@@ -29,10 +30,10 @@ fn dispatch_mcdm_entropy(
     }
     controls.computing = true;
     let tx = tx.clone();
-    crate::state::analysis_job::spawn(
+    crate::app::analysis_job::spawn(
         app_state,
         tx,
-        crate::state::analysis_job::DeliverySlot::Entropy(source),
+        crate::state::messages::DeliverySlot::Entropy(source),
         Condition::Sequence(vec![]),
         tdashboard_analysis::preparation::Preparation::Entropy,
         move |prepared| match tdashboard_analysis::entropy::compute_entropy_weights(
@@ -76,20 +77,20 @@ fn dispatch_mcdm_compute(
     let key = match McdmCacheKey::from_request(&req, controls.weight_mode) {
         Ok(key) => key,
         Err(message) => {
-            crate::state::analysis_job::reject_settings(
+            crate::app::analysis_job::reject_settings(
                 app_state,
                 tx.clone(),
-                crate::state::analysis_job::DeliverySlot::Mcdm(source),
+                crate::state::messages::DeliverySlot::Mcdm(source),
                 message,
             );
             return;
         }
     };
     let tx = tx.clone();
-    crate::state::analysis_job::spawn(
+    crate::app::analysis_job::spawn(
         app_state,
         tx,
-        crate::state::analysis_job::DeliverySlot::Mcdm(source),
+        crate::state::messages::DeliverySlot::Mcdm(source),
         Condition::from((
             format!("{:?}", key.method),
             format!("{:?}", key.weight_mode),

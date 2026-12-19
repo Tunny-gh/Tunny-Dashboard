@@ -425,7 +425,7 @@ fn draw_colorbar_legend(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::analysis_job::fixture_result;
+    use crate::app::analysis_job::fixture_result;
     use crate::state::results::TopsisResult;
     use crate::ui::widgets::mcdm_scatter_chart::tests::make_view_with_objectives;
 

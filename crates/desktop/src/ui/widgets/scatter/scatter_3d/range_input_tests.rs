@@ -1,7 +1,7 @@
 use crate::state::app_state::AppState;
+use crate::state::cluster::KSelectionMode;
 use crate::state::types::{StudyContext, StudyView};
 use crate::ui::widget_states::WidgetStates;
-use crate::ui::widgets::cluster_scatter::KSelectionMode;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use tdashboard_analysis::preparation::{FeatureSpace, Preparation};

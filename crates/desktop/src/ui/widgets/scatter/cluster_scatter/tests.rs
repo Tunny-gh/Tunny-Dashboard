@@ -1,5 +1,6 @@
 use super::matrix::compute_obj_axes_2d;
 use super::*;
+use crate::state::cluster::validate_cluster_request;
 
 #[test]
 fn cluster_space_labels() {

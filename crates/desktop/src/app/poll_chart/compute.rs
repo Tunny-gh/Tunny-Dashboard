@@ -1,11 +1,4 @@
-use crate::state::app_state::StudyContext;
 use crate::state::messages::AppMessage;
-
-/// List of numeric parameter names, excluding categorical columns (those that can't be numeric-ized).
-/// Provides the common filter used by render_chart's combo display and fit-matrix construction.
-pub(crate) fn numeric_param_names(ctx: &StudyContext) -> Vec<String> {
-    tdashboard_analysis::training::numeric_param_names(&ctx.view.df, &ctx.meta.param_names)
-}
 
 /// Computes the all-parameter x all-objective sensitivity matrix `values[param][obj]` for the selected
 /// method. For Sobol (First/Total), indices are extracted from a single all-objective computation;
@@ -23,8 +16,7 @@ pub(super) fn compute_sensitivity_heatmap(
     );
 
     AppMessage::SensitivityHeatmapDone {
-        metric,
-        feasible_only,
+        key: (metric.cache_id(), feasible_only),
         result,
     }
 }

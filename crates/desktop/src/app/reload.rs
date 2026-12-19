@@ -225,6 +225,7 @@ mod tests {
             app_state: AppState::new(),
             layout: LayoutState::default(),
             widget_states: WidgetStates::default(),
+            dialogs: DialogStates::default(),
             canvas_widgets: HashMap::new(),
             is_loading: false,
             load_error: None,

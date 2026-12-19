@@ -80,7 +80,7 @@ impl TunnyApp {
                 Ok(prep) => prep,
                 Err(e) => {
                     dialog.error = Some(e);
-                    self.app_state.gh_opt_dialog = Some(dialog);
+                    self.dialogs.gh_opt_dialog = Some(dialog);
                     return;
                 }
             };
@@ -157,7 +157,7 @@ impl TunnyApp {
             Ok(p) => p,
             Err(e) => {
                 dialog.error = Some(e);
-                self.app_state.process_opt_dialog = Some(dialog);
+                self.dialogs.process_opt_dialog = Some(dialog);
                 return;
             }
         };
@@ -192,7 +192,7 @@ impl TunnyApp {
             Ok(e) => e,
             Err(e) => {
                 dialog.error = Some(e);
-                self.app_state.process_opt_dialog = Some(dialog);
+                self.dialogs.process_opt_dialog = Some(dialog);
                 return;
             }
         };
@@ -202,7 +202,7 @@ impl TunnyApp {
             Ok(prep) => prep,
             Err(e) => {
                 dialog.error = Some(e);
-                self.app_state.process_opt_dialog = Some(dialog);
+                self.dialogs.process_opt_dialog = Some(dialog);
                 return;
             }
         };

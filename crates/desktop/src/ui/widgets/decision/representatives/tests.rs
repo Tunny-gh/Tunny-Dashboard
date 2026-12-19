@@ -1,9 +1,7 @@
 use super::*;
+use crate::app::{analysis_job, message_handler::MessageHandler, poll_chart::poll_chart_work};
+use crate::state::filter::{FilterMarks, TrialSelectionChange};
 use crate::state::layout_state::ChartId;
-use crate::state::{
-    filter::{FilterMarks, TrialSelectionChange},
-    message_handler::MessageHandler,
-};
 use crate::ui::chart::render_chart::render_chart;
 use crate::ui::widget_states::WidgetStates;
 use egui::{Event, PointerButton, Pos2, RawInput, Rect, Shape};
@@ -52,11 +50,18 @@ fn click_returning_preview(
     preview
 }
 
-fn finish_preview(state: &mut AppState, widgets: &mut WidgetStates) {
+fn finish_preview(state: &mut AppState, widgets: &mut WidgetStates, chart: &ChartId) {
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    widgets.representatives.poll(state, &tx);
+    poll_chart_work(state, widgets, chart, &tx);
     let message = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-    MessageHandler::handle(message, state, widgets, &mut false, &mut None);
+    MessageHandler::handle(
+        message,
+        state,
+        widgets,
+        &mut false,
+        &mut None,
+        &mut Default::default(),
+    );
 }
 
 #[test]
@@ -84,7 +89,11 @@ fn preview_preserves_filters_and_apply_replaces_them_in_one_undoable_step() {
         &mut selection,
         "Preview",
     );
-    finish_preview(&mut state, &mut widgets);
+    finish_preview(
+        &mut state,
+        &mut widgets,
+        &ChartId::RepresentativeSelection2D,
+    );
     assert_eq!(selection.filters, original);
     click_returning_preview(
         &ctx,
@@ -139,7 +148,7 @@ fn multi_objective_preview_shows_additions_and_pins_on_the_pareto_plot() {
             &mut selection,
             "Preview",
         );
-        finish_preview(&mut state, &mut widgets);
+        finish_preview(&mut state, &mut widgets, &chart);
         let output = click_returning_preview(
             &ctx,
             &mut widgets,

@@ -1,9 +1,9 @@
 use crate::state::app_state::{
     ClusterResult, HeatmapMatrix, McdmResult, SensitivityResult, SobolResult, StudyMeta,
 };
+use crate::state::cluster::ClusterCacheKey;
+use crate::state::mcdm::McdmCacheKey;
 use crate::state::results::{ConvergenceHistory, EntropyResult};
-use crate::ui::widgets::cluster_scatter::ClusterCacheKey;
-use crate::ui::widgets::mcdm_chart::McdmCacheKey;
 use tdashboard_analysis::pdp::{PdpResult1d, PdpResult2d};
 
 /// The chart that started clustering. Results are shared via the config key,
@@ -24,6 +24,29 @@ pub enum McdmChartSource {
     Scatter2D,
     Scatter3D,
     ArtifactGallery,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DeliverySlot {
+    Convergence,
+    Importance,
+    Heatmap,
+    Pdp1d,
+    Pdp2d,
+    Contour,
+    Representatives,
+    Cluster(ClusterChartSource),
+    Mcdm(McdmChartSource),
+    Entropy(McdmChartSource),
+    Fit,
+    MultiFit,
+    Optimize,
+    MultiOptimize,
+    Suggest,
+    MultiSuggest,
+    Robustness,
+    Surface,
+    Compare,
 }
 
 #[derive(Debug, Clone)]
@@ -180,16 +203,16 @@ pub struct SurrogateCompareUiResult {
 pub enum AppMessage {
     ConsumerDelivery {
         consumer: u64,
-        slot: super::analysis_job::DeliverySlot,
+        slot: DeliverySlot,
         message: Box<AppMessage>,
     },
     SharedAnalysis {
-        slot: super::analysis_job::DeliverySlot,
+        slot: DeliverySlot,
         result: tdashboard_analysis::session::ResultHandle,
     },
-    AnalysisUnavailable(super::analysis_job::DeliverySlot),
+    AnalysisUnavailable(DeliverySlot),
     AnalysisCompleted {
-        slot: super::analysis_job::DeliverySlot,
+        slot: DeliverySlot,
         completion: tdashboard_analysis::session::AnalysisCompletion,
     },
     JournalScanned {
@@ -221,8 +244,7 @@ pub enum AppMessage {
     },
     /// For Sensitivity Heatmap: sensitivity matrix of all parameters × all objectives for the selected method.
     SensitivityHeatmapDone {
-        metric: crate::ui::widgets::importance_chart::ImportanceMetric,
-        feasible_only: bool,
+        key: (u8, bool),
         result: HeatmapMatrix,
     },
     SobolDone {

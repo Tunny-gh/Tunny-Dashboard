@@ -45,9 +45,10 @@ fn study(id: u32, constraints: Vec<Vec<f64>>, constrained: bool) -> StudyContext
 
 #[test]
 fn mcdm_dispatch_propagates_negative_weight_failure_before_empty_front() {
+    use crate::state::mcdm::McdmComputeRequest;
     use crate::state::messages::McdmChartSource;
     use crate::state::results::McdmMethod;
-    use crate::ui::widgets::mcdm_chart::{McdmComputeRequest, McdmControls};
+    use crate::ui::widgets::mcdm_chart::McdmControls;
 
     for &method in McdmMethod::all() {
         for weights in [[2.0, -1.0], [-1.0, -1.0], [f64::NAN, f64::NEG_INFINITY]] {

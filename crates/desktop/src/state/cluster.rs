@@ -1,4 +1,31 @@
-use super::settings::{ClusterSpace, KMeansInitStrategy, KSelectionMode};
+/// Feature space used for clustering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum ClusterSpace {
+    Objective,
+    Variable,
+    Combined,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum KSelectionMode {
+    ElbowDefault,
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum KMeansInitStrategy {
+    KMeansPlusPlus,
+    Deterministic,
+}
+
+impl From<KMeansInitStrategy> for tdashboard_analysis::clustering::InitStrategy {
+    fn from(s: KMeansInitStrategy) -> Self {
+        match s {
+            KMeansInitStrategy::KMeansPlusPlus => Self::KMeansPlusPlus,
+            KMeansInitStrategy::Deterministic => Self::Deterministic,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct ClusterComputeRequest {
@@ -12,7 +39,7 @@ pub struct ClusterComputeRequest {
 
 /// Cache key for clustering results.
 /// To share results computed with the same settings (target space, k selection
-/// mode, k, init strategy), each chart (2D / 3D / Table) looks up
+/// mode, k, init strategy), each chart (2D / 3D / Gallery) looks up
 /// `app_state.cluster_cache` with this key.
 ///
 /// In Elbow (auto) mode, k is chosen by the algorithm, so the input k is normalized

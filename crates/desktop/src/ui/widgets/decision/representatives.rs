@@ -1,19 +1,7 @@
-use std::{
-    collections::HashSet,
-    sync::{mpsc::SyncSender, Arc},
-};
+use std::{collections::HashSet, sync::Arc};
 
-use crate::state::{
-    analysis_job::{self, DeliverySlot},
-    app_state::AppState,
-    filter::TrialSelection,
-    messages::AppMessage,
-};
-use tdashboard_analysis::{
-    pareto::ParetoResult,
-    preparation::Preparation,
-    representatives::{self, Method, Population, Representatives, Settings},
-};
+use crate::state::{app_state::AppState, filter::TrialSelection};
+use tdashboard_analysis::representatives::{Method, Population, Representatives, Settings};
 
 #[cfg(test)]
 mod tests;
@@ -32,10 +20,10 @@ pub(crate) struct RepresentativeSelection {
     pub(crate) result: Option<Result<Representatives, String>>,
 }
 
-struct Snapshot {
-    settings: Settings,
-    pins: Vec<u32>,
-    selected: Option<Arc<HashSet<u32>>>,
+pub(crate) struct Snapshot {
+    pub(crate) settings: Settings,
+    pub(crate) pins: Vec<u32>,
+    pub(crate) selected: Option<Arc<HashSet<u32>>>,
     stamp: Option<tdashboard_study::AcquiredStamp>,
 }
 
@@ -47,49 +35,11 @@ impl RepresentativeSelection {
         self.result = None;
     }
 
-    pub(crate) fn poll(&mut self, state: &AppState, tx: &SyncSender<AppMessage>) {
+    pub(crate) fn take_request(&mut self) -> Option<&Snapshot> {
         if !std::mem::take(&mut self.pending) {
-            return;
+            return None;
         }
-        let Some(snapshot) = &self.snapshot else {
-            return;
-        };
-        let settings = snapshot.settings;
-        let pins = snapshot.pins.clone();
-        let selected = snapshot.selected.clone();
-        let subset = selected.as_ref().map(|ids| {
-            let mut ids: Vec<_> = ids.iter().copied().map(u64::from).collect();
-            ids.sort_unstable();
-            ids
-        });
-        self.computing = true;
-        analysis_job::spawn(
-            state,
-            tx.clone(),
-            DeliverySlot::Representatives,
-            (
-                format!("{settings:?}"),
-                pins.iter().copied().map(u64::from).collect::<Vec<_>>(),
-                subset,
-            ),
-            Preparation::Representatives {
-                pareto: settings.population == Population::Pareto,
-            },
-            move |prepared| {
-                let front = prepared
-                    .dependencies()
-                    .first()
-                    .and_then(|d| d.payload::<ParetoResult>())
-                    .and_then(Result::ok);
-                AppMessage::RepresentativesDone(representatives::select(
-                    &prepared.tables()[0].dataframe,
-                    settings,
-                    front.as_ref().map(|p| p.pareto_indices.as_slice()),
-                    selected.as_deref(),
-                    &pins,
-                ))
-            },
-        );
+        self.snapshot.as_ref()
     }
 
     pub(crate) fn show_controls(

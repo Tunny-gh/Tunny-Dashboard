@@ -3,7 +3,7 @@ use super::*;
 impl MessageHandler {
     pub(super) fn handle_clustering_done(
         source: crate::state::messages::ClusterChartSource,
-        key: crate::ui::widgets::cluster_scatter::ClusterCacheKey,
+        key: crate::state::cluster::ClusterCacheKey,
         result: crate::state::results::ClusterResult,
         app_state: &mut AppState,
         widget_states: &mut WidgetStates,
@@ -19,7 +19,7 @@ impl MessageHandler {
             #[cfg(test)]
             app_state
                 .cluster_cache
-                .select(key, crate::state::analysis_job::fixture_result(result));
+                .select(key, crate::app::analysis_job::fixture_result(result));
             #[cfg(not(test))]
             let _ = (key, result);
             // Clear the spinner / pending state of the chart that started the run.

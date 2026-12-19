@@ -1,33 +1,11 @@
 //! Explicit input acquisition and revision-safe shared result delivery.
-use super::app_state::AppState;
-use super::messages::AppMessage;
+use crate::state::app_state::AppState;
+use crate::state::messages::{AppMessage, DeliverySlot};
 use std::sync::{mpsc::SyncSender, Mutex};
 use tdashboard_analysis::preparation::Preparation;
 use tdashboard_analysis::session::*;
 use tdashboard_analysis::shared::KeyedResult;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DeliverySlot {
-    Convergence,
-    Importance,
-    Heatmap,
-    Pdp1d,
-    Pdp2d,
-    Contour,
-    Representatives,
-    Cluster(super::messages::ClusterChartSource),
-    Mcdm(super::messages::McdmChartSource),
-    Entropy(super::messages::McdmChartSource),
-    Fit,
-    MultiFit,
-    Optimize,
-    MultiOptimize,
-    Suggest,
-    MultiSuggest,
-    Robustness,
-    Surface,
-    Compare,
-}
 impl DeliverySlot {
     fn kind(self) -> AnalysisKind {
         match self {
@@ -49,7 +27,7 @@ impl DeliverySlot {
     }
 
     pub fn clear_busy(self, w: &mut crate::ui::widget_states::WidgetStates) {
-        use super::messages::{ClusterChartSource as C, McdmChartSource as M};
+        use crate::state::messages::{ClusterChartSource as C, McdmChartSource as M};
         match self {
             Self::Convergence => w.convergence.computing = false,
             Self::Importance => w.importance.computing = false,
@@ -116,7 +94,7 @@ pub(crate) fn fixture_result<T: std::any::Any + Send + Sync>(
 }
 
 fn select_job(
-    journal: &super::journal_studies::JournalStudies,
+    journal: &crate::state::journal_studies::JournalStudies,
     session: &mut AnalysisSession,
     slot: DeliverySlot,
     consumer: u64,
@@ -219,7 +197,11 @@ fn preparation_error(slot: DeliverySlot, _selection: &Preparation, error: Readin
         DeliverySlot::Mcdm(source) => AppMessage::McdmFailed { source, message },
         DeliverySlot::Cluster(source) => AppMessage::ClusterFailed {
             source,
-            err: super::messages::cluster_ui_error(&message, None, message.starts_with("k ")),
+            err: crate::state::messages::cluster_ui_error(
+                &message,
+                None,
+                message.starts_with("k "),
+            ),
         },
         DeliverySlot::Fit => AppMessage::SurrogateFitFailed(message),
         DeliverySlot::Optimize => AppMessage::SurrogateFitFailed(message),
@@ -269,7 +251,7 @@ fn fixture_inputs(state: &AppState, kind: AnalysisKind) -> Vec<tdashboard_study:
                         name: Some(name.clone()),
                         direction: if matches!(
                             study.meta.directions.get(i),
-                            Some(super::app_state::Direction::Maximize)
+                            Some(crate::state::app_state::Direction::Maximize)
                         ) {
                             Direction::Maximize
                         } else {
@@ -556,15 +538,13 @@ fn spawn_inner(
                     value: std::sync::Arc::new(result),
                     rows: prepared.tables()[0].rows.clone(),
                 }),
-                AppMessage::SensitivityHeatmapDone {
-                    metric,
-                    feasible_only,
-                    result,
-                } => std::sync::Arc::new(KeyedResult {
-                    selection: (metric.cache_id(), feasible_only),
-                    value: std::sync::Arc::new(result),
-                    rows: prepared.tables()[0].rows.clone(),
-                }),
+                AppMessage::SensitivityHeatmapDone { key, result } => {
+                    std::sync::Arc::new(KeyedResult {
+                        selection: key,
+                        value: std::sync::Arc::new(result),
+                        rows: prepared.tables()[0].rows.clone(),
+                    })
+                }
                 AppMessage::SurrogateFitDone(model)
                 | AppMessage::RobustnessFitDone(model)
                 | AppMessage::ResponseSurfaceFitDone(model) => model,
@@ -688,26 +668,26 @@ pub fn adopt_all(
         match slot {
             DeliverySlot::Cluster(_) => result
                 .payload::<KeyedResult<
-                    crate::ui::widgets::cluster_scatter::ClusterCacheKey,
-                    super::results::ClusterResult,
+                    crate::state::cluster::ClusterCacheKey,
+                    crate::state::results::ClusterResult,
                 >>()
                 .is_some_and(|r| r.is_ok()),
             DeliverySlot::Mcdm(_) => result
                 .payload::<KeyedResult<
-                    crate::ui::widgets::mcdm_chart::McdmCacheKey,
-                    super::results::McdmResult,
+                    crate::state::mcdm::McdmCacheKey,
+                    crate::state::results::McdmResult,
                 >>()
                 .is_some_and(|r| r.is_ok()),
             DeliverySlot::Importance => {
                 result
-                    .payload::<KeyedResult<(u8, usize, bool), super::results::SensitivityResult>>()
+                    .payload::<KeyedResult<(u8, usize, bool), crate::state::results::SensitivityResult>>()
                     .is_some_and(|r| r.is_ok())
                     || result
-                        .payload::<KeyedResult<(usize, bool), super::results::SobolResult>>()
+                        .payload::<KeyedResult<(usize, bool), crate::state::results::SobolResult>>()
                         .is_some_and(|r| r.is_ok())
             }
             DeliverySlot::Heatmap => result
-                .payload::<KeyedResult<(u8, bool), super::results::HeatmapMatrix>>()
+                .payload::<KeyedResult<(u8, bool), crate::state::results::HeatmapMatrix>>()
                 .is_some_and(|r| r.is_ok()),
             _ => false,
         };
@@ -932,7 +912,7 @@ pub(crate) mod tests {
 
     #[test]
     fn d5_notification_success_fanout_preserves_each_operations_payload() {
-        use super::super::messages::*;
+        use crate::state::messages::*;
         let (mut state, _, _) = state(true);
         let cases = vec![
             (
@@ -940,7 +920,7 @@ pub(crate) mod tests {
                 AppMessage::IndicatorHistoryDone {
                     source_df: state.current_study.as_ref().unwrap().view.df.clone(),
                     indicator: tdashboard_analysis::indicators::MoIndicator::Hypervolume,
-                    base: super::super::results::ConvergenceHistory {
+                    base: crate::state::results::ConvergenceHistory {
                         trial_ids: vec![90],
                         values: vec![13.0],
                         sample_step: 1,
@@ -1031,12 +1011,13 @@ pub(crate) mod tests {
                 widgets.surrogate_opt.suggesting = true;
                 widgets.surrogate_opt.multi_suggesting = true;
                 widgets.surrogate_compare.computing = true;
-                crate::state::message_handler::MessageHandler::handle(
+                crate::app::message_handler::MessageHandler::handle(
                     delivery,
                     &mut state,
                     &mut widgets,
                     &mut false,
                     &mut None,
+                    &mut Default::default(),
                 );
                 match slot {
                     DeliverySlot::Convergence => {
@@ -1326,16 +1307,21 @@ pub(crate) mod tests {
                 AppMessage::ConsumerDelivery { message, .. } => *message,
                 m => m,
             };
-            crate::state::message_handler::MessageHandler::handle(
-                message, state, widgets, &mut false, &mut None,
+            crate::app::message_handler::MessageHandler::handle(
+                message,
+                state,
+                widgets,
+                &mut false,
+                &mut None,
+                &mut Default::default(),
             );
         }
     }
 
     #[test]
     fn importance_all_reuses_cache_settles_partial_failures_and_rejects_invalidated_work() {
+        use crate::app::poll_chart::poll_chart_work;
         use crate::state::layout_state::ChartId;
-        use crate::ui::poll_chart::poll_chart_work;
         use crate::ui::widgets::importance_chart::{ImportanceMetric as M, ALL_OBJECTIVES};
         use tdashboard_analysis::sensitivity::SensitivityMetric;
         let mut state = importance_multi_state(true);
@@ -1504,14 +1490,14 @@ pub(crate) mod tests {
                     labels[row] = 0;
                 }
                 Ok(Arc::new(KeyedResult {
-                    selection: crate::ui::widgets::cluster_scatter::ClusterCacheKey::new(
-                        crate::ui::widgets::cluster_scatter::ClusterSpace::Variable,
-                        crate::ui::widgets::cluster_scatter::KSelectionMode::Manual,
+                    selection: crate::state::cluster::ClusterCacheKey::new(
+                        crate::state::cluster::ClusterSpace::Variable,
+                        crate::state::cluster::KSelectionMode::Manual,
                         2,
-                        crate::ui::widgets::cluster_scatter::KMeansInitStrategy::Deterministic,
+                        crate::state::cluster::KMeansInitStrategy::Deterministic,
                         10,
                     ),
-                    value: Arc::new(super::super::results::ClusterResult {
+                    value: Arc::new(crate::state::results::ClusterResult {
                         labels,
                         n_clusters: 2,
                     }),
@@ -1519,20 +1505,20 @@ pub(crate) mod tests {
                 }) as Arc<dyn std::any::Any + Send + Sync>)
             } else {
                 let weight_mode = if value == 1.0 {
-                    super::super::results::WeightMode::Manual
+                    crate::state::results::WeightMode::Manual
                 } else {
-                    super::super::results::WeightMode::Entropy
+                    crate::state::results::WeightMode::Entropy
                 };
                 Ok(Arc::new(KeyedResult {
-                    selection: crate::ui::widgets::mcdm_chart::McdmCacheKey::from_settings(
-                        super::super::results::McdmMethod::Topsis,
+                    selection: crate::state::mcdm::McdmCacheKey::from_settings(
+                        crate::state::results::McdmMethod::Topsis,
                         weight_mode,
                         &[1.0],
                         0.5,
                     )
                     .unwrap(),
-                    value: Arc::new(super::super::results::McdmResult::Topsis(
-                        super::super::results::TopsisResult {
+                    value: Arc::new(crate::state::results::McdmResult::Topsis(
+                        crate::state::results::TopsisResult {
                             scores: vec![value; rows.len()],
                             ranked_indices: (0..rows.len() as u32).rev().collect(),
                             duration_ms: 0.0,
@@ -1566,12 +1552,13 @@ pub(crate) mod tests {
             if let AppMessage::SharedAnalysis { result, .. } = &message {
                 handles.push(result.clone());
             }
-            crate::state::message_handler::MessageHandler::handle(
+            crate::app::message_handler::MessageHandler::handle(
                 message,
                 state,
                 &mut widgets,
                 &mut false,
                 &mut None,
+                &mut Default::default(),
             );
         }
         handles
@@ -1644,11 +1631,11 @@ pub(crate) mod tests {
             if cluster {
                 let selected = state
                     .cluster_cache
-                    .selected(&crate::ui::widgets::cluster_scatter::ClusterCacheKey::new(
-                        crate::ui::widgets::cluster_scatter::ClusterSpace::Variable,
-                        crate::ui::widgets::cluster_scatter::KSelectionMode::Manual,
+                    .selected(&crate::state::cluster::ClusterCacheKey::new(
+                        crate::state::cluster::ClusterSpace::Variable,
+                        crate::state::cluster::KSelectionMode::Manual,
                         2,
-                        crate::ui::widgets::cluster_scatter::KMeansInitStrategy::Deterministic,
+                        crate::state::cluster::KMeansInitStrategy::Deterministic,
                         10,
                     ))
                     .unwrap();
@@ -1772,9 +1759,9 @@ pub(crate) mod tests {
             .unwrap();
         assert_ne!(a.key().analysis, b.key().analysis);
         assert!(state.mcdm_result.as_ref().unwrap().handle().same_result(&b));
-        let scatter_key = crate::ui::widgets::mcdm_chart::McdmCacheKey::from_settings(
-            super::super::results::McdmMethod::Topsis,
-            super::super::results::WeightMode::Manual,
+        let scatter_key = crate::state::mcdm::McdmCacheKey::from_settings(
+            crate::state::results::McdmMethod::Topsis,
+            crate::state::results::WeightMode::Manual,
             &[1.0],
             0.5,
         )
@@ -1792,8 +1779,8 @@ pub(crate) mod tests {
         assert_eq!(state.mcdm_result.as_ref().unwrap().primary_scores()[0], 2.0);
         let weak = Arc::downgrade(
             &a.payload::<KeyedResult<
-                crate::ui::widgets::mcdm_chart::McdmCacheKey,
-                super::super::results::McdmResult,
+                crate::state::mcdm::McdmCacheKey,
+                crate::state::results::McdmResult,
             >>()
             .unwrap()
             .unwrap(),
@@ -2155,12 +2142,13 @@ pub(crate) mod tests {
             )
             .unwrap();
         manager.finish(ticket, receipt.next_sequence).unwrap();
-        crate::state::message_handler::MessageHandler::handle(
+        crate::app::message_handler::MessageHandler::handle(
             AppMessage::JournalActivate { key },
             &mut state,
             &mut widgets,
             &mut false,
             &mut None,
+            &mut Default::default(),
         );
         assert!(state.sobol_cache.is_empty());
         assert_eq!(state.hv_ref_point_override, Some(vec![100.0]));
@@ -2272,7 +2260,7 @@ pub(crate) mod tests {
     fn request_empty_front(
         state: &AppState,
         tx: &mpsc::SyncSender<AppMessage>,
-        source: super::super::messages::McdmChartSource,
+        source: crate::state::messages::McdmChartSource,
         settings: &'static str,
     ) {
         spawn(
@@ -2338,12 +2326,13 @@ pub(crate) mod tests {
                         };
                         assert_eq!(text, expected);
                         targets.push(*source);
-                        crate::state::message_handler::MessageHandler::handle(
+                        crate::app::message_handler::MessageHandler::handle(
                             message,
                             &mut state,
                             &mut widgets,
                             &mut false,
                             &mut load_error,
+                            &mut Default::default(),
                         );
                     }
                 }
@@ -2502,8 +2491,7 @@ pub(crate) mod tests {
                                 result: sensitivity_fixture(0.2),
                             },
                             2 => AppMessage::SensitivityHeatmapDone {
-                                metric: M::Spearman,
-                                feasible_only: false,
+                                key: (M::Spearman.cache_id(), false),
                                 result: heatmap_fixture(0.2),
                             },
                             _ => AppMessage::PdpDone {
@@ -2570,7 +2558,7 @@ pub(crate) mod tests {
                         ChartId::PdpChart
                     }
                 };
-                crate::ui::poll_chart::poll_chart_work(&mut state, &mut widgets, &chart, &tx);
+                crate::app::poll_chart::poll_chart_work(&mut state, &mut widgets, &chart, &tx);
                 let journal = state.journal_studies.as_ref().unwrap();
                 assert!(
                     !journal.analysis_jobs.borrow().contains_key(&(0, slot)),
@@ -2582,7 +2570,7 @@ pub(crate) mod tests {
                     .lookup(&old_key.analysis)
                     .is_none());
                 let mut load_error = None;
-                crate::state::message_handler::MessageHandler::handle(
+                crate::app::message_handler::MessageHandler::handle(
                     AppMessage::AnalysisCompleted {
                         slot: origin,
                         completion: queued,
@@ -2591,6 +2579,7 @@ pub(crate) mod tests {
                     &mut widgets,
                     &mut false,
                     &mut load_error,
+                    &mut Default::default(),
                 );
                 assert!(
                     load_error.is_none(),
@@ -2735,7 +2724,7 @@ pub(crate) mod tests {
                 }
                 _ => unreachable!(),
             }
-            crate::ui::poll_chart::poll_chart_work(
+            crate::app::poll_chart::poll_chart_work(
                 &mut state,
                 &mut widgets,
                 &ChartId::SurrogateOpt,

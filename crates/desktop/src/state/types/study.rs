@@ -61,7 +61,6 @@ impl StudyMeta {
 ///
 /// A flat CSV doesn't include the optimization directions (maximize/minimize) or the variables'
 /// declared ranges, so this dialog lets the user check and correct them right after loading.
-/// The dialog is shown while `AppState::csv_import_settings` is `Some`.
 #[derive(Debug, Clone)]
 pub struct CsvImportSettings {
     /// The target Study (CSV always yields a single Study, so this is always exactly one).

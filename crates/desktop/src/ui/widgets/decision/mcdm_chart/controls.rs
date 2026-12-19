@@ -1,7 +1,8 @@
 use crate::state::results::{EntropyResult, McdmMethod, WeightMode};
 use crate::theme::chart_colors::COLOR_EMPTY_STATE;
 
-use super::compute::{normalize_weights, McdmCacheKey, McdmComputeRequest};
+use crate::state::mcdm::{McdmCacheKey, McdmComputeRequest};
+use tdashboard_analysis::mcdm::normalize_weights;
 
 /// Top-N display toggle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

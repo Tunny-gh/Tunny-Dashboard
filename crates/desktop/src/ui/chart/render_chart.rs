@@ -301,9 +301,9 @@ fn render_chart_inner(
             // recomputation.
             if let Some(new_ind) = widgets.convergence.pending_indicator.take() {
                 if new_ind != app_state.convergence_indicator {
-                    crate::state::analysis_job::supersede(
+                    crate::app::analysis_job::supersede(
                         app_state,
-                        crate::state::analysis_job::DeliverySlot::Convergence,
+                        crate::state::messages::DeliverySlot::Convergence,
                     );
                     widgets.convergence.computing = false;
                     app_state.convergence_indicator = new_ind;
@@ -320,9 +320,9 @@ fn render_chart_inner(
                     RefPointChange::Manual(v) => Some(v),
                 };
                 if app_state.hv_ref_point_override != new_override {
-                    crate::state::analysis_job::supersede(
+                    crate::app::analysis_job::supersede(
                         app_state,
-                        crate::state::analysis_job::DeliverySlot::Convergence,
+                        crate::state::messages::DeliverySlot::Convergence,
                     );
                     widgets.convergence.computing = false;
                     app_state.hv_ref_point_override = new_override;
@@ -458,7 +458,7 @@ fn render_chart_inner(
             let trial_count = ctx.trial_count();
             // Exclude categorical columns (ones that can't be numericized) from the
             // optimization target.
-            let numeric_params = crate::ui::chart::poll_chart::numeric_param_names(ctx);
+            let numeric_params = numeric_param_names(ctx);
             // Cloning the objective column's to_vec and rebuilding observed_feasible only
             // happens when Study identity or the objective name the result references
             // changes (avoids a full clone every frame. M-11).
@@ -628,7 +628,7 @@ fn render_chart_inner(
         ChartId::ResponseSurface3D => {
             // Exclude categorical columns (ones that can't be numericized) from the
             // response surface target (the same filtering as Robustness / SurrogateOpt).
-            let numeric_params = crate::ui::chart::poll_chart::numeric_param_names(ctx);
+            let numeric_params = numeric_param_names(ctx);
             widgets.response_surface.show(
                 ui,
                 &ctx.view,
@@ -645,7 +645,7 @@ fn render_chart_inner(
             // Exclude categorical columns (ones that can't be numericized) from the
             // comparison target (the same filtering as Robustness / SurrogateOpt /
             // ResponseSurface3D).
-            let numeric_params = crate::ui::chart::poll_chart::numeric_param_names(ctx);
+            let numeric_params = numeric_param_names(ctx);
             crate::ui::widgets::compare::show(
                 ui,
                 &mut widgets.surrogate_compare,
@@ -728,4 +728,8 @@ fn render_chart_inner(
             );
         }
     }
+}
+
+fn numeric_param_names(ctx: &StudyContext) -> Vec<String> {
+    tdashboard_analysis::training::numeric_param_names(&ctx.view.df, &ctx.meta.param_names)
 }

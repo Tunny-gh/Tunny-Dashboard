@@ -7,7 +7,7 @@ fn importance_all_retains_sobol_objectives_and_reuses_first_total_across_canvas_
     use crate::state::layout_state::{ChartId, PanelItem};
     use crate::ui::widgets::importance_chart::{ImportanceMetric as M, ALL_OBJECTIVES};
     let mut app = artifact_test_app(None);
-    app.app_state = crate::state::analysis_job::tests::importance_multi_state(false);
+    app.app_state = crate::app::analysis_job::tests::importance_multi_state(false);
     let id = app.layout.canvas.add(
         PanelItem::Chart(ChartId::ImportanceChart),
         0.0,
@@ -27,7 +27,7 @@ fn importance_all_retains_sobol_objectives_and_reuses_first_total_across_canvas_
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             let tx = app.sender();
-            crate::ui::poll_chart::poll_chart_work(
+            crate::app::poll_chart::poll_chart_work(
                 &mut app.app_state,
                 app.canvas_widgets.get_mut(&id).unwrap(),
                 &ChartId::ImportanceChart,
@@ -299,7 +299,7 @@ fn d6_process_launch_progress_cancel_completion_and_reload() {
         let mut reuse_dialog = dialog.clone();
         let mut app = artifact_test_app(None);
         app.start_process_run(dialog);
-        assert!(app.app_state.process_opt_dialog.is_none());
+        assert!(app.dialogs.process_opt_dialog.is_none());
         let progress = app.app_state.gh_opt_run.as_ref().unwrap().progress.clone();
         if cancel {
             progress.request_cancel();
@@ -351,7 +351,7 @@ fn d6_process_launch_progress_cancel_completion_and_reload() {
                 let mut failed_app = artifact_test_app(None);
                 failed_app.start_process_run(rejected);
                 assert!(failed_app.app_state.gh_opt_run.is_none());
-                let state = failed_app.app_state.process_opt_dialog.as_mut().unwrap();
+                let state = failed_app.dialogs.process_opt_dialog.as_mut().unwrap();
                 assert!(state.error.as_ref().unwrap().contains(if mismatch {
                     "directions"
                 } else {
@@ -371,7 +371,7 @@ fn d6_process_launch_progress_cancel_completion_and_reload() {
                 crate::ui::widgets::process_opt_modal::show(&ctx, &mut reuse_dialog);
             });
             app.start_process_run(reuse_dialog);
-            assert!(app.app_state.process_opt_dialog.is_none());
+            assert!(app.dialogs.process_opt_dialog.is_none());
             poll_until(&mut app, |a| {
                 !a.is_loading
                     && !a.reload_when_idle
@@ -475,7 +475,7 @@ fn d6_gh_launch_mock_compute_completion_and_reload() {
     let mut reuse_dialog = dialog.clone();
     let mut app = artifact_test_app(None);
     app.start_ghx_run(dialog);
-    assert!(app.app_state.gh_opt_dialog.is_none());
+    assert!(app.dialogs.gh_opt_dialog.is_none());
     assert!(std::fs::read_to_string(path.with_extension("compute.ghx"))
         .unwrap()
         .contains("RH_IN:x"));
@@ -503,7 +503,7 @@ fn d6_gh_launch_mock_compute_completion_and_reload() {
         let mut failed_app = artifact_test_app(None);
         failed_app.start_ghx_run(rejected);
         assert!(failed_app.app_state.gh_opt_run.is_none());
-        let state = failed_app.app_state.gh_opt_dialog.as_mut().unwrap();
+        let state = failed_app.dialogs.gh_opt_dialog.as_mut().unwrap();
         assert!(state.error.as_ref().unwrap().contains(if mismatch {
             "directions"
         } else {
@@ -523,7 +523,7 @@ fn d6_gh_launch_mock_compute_completion_and_reload() {
         crate::ui::widgets::ghx_opt_modal::show(&ctx, &mut reuse_dialog);
     });
     app.start_ghx_run(reuse_dialog);
-    assert!(app.app_state.gh_opt_dialog.is_none());
+    assert!(app.dialogs.gh_opt_dialog.is_none());
     poll_until(&mut app, |a| {
         !a.is_loading
             && !a.reload_when_idle
@@ -555,9 +555,10 @@ fn d5_pdp_1d_rerun_delivers_success_to_both_rebound_canvas_consumers() {
 
 #[test]
 fn d5_generic_failure_finishes_only_the_rebound_consumers_selected_slot() {
-    use crate::state::analysis_job::{reject_settings, DeliverySlot};
+    use crate::app::analysis_job::reject_settings;
+    use crate::state::messages::DeliverySlot;
     let mut app = artifact_test_app(None);
-    app.app_state = crate::state::analysis_job::tests::state(true).0;
+    app.app_state = crate::app::analysis_job::tests::state(true).0;
     for owner in [10, 20] {
         let mut widgets = WidgetStates {
             analysis_consumer: owner + 1,
@@ -602,14 +603,14 @@ fn d5_generic_failure_finishes_only_the_rebound_consumers_selected_slot() {
 }
 
 fn check_pdp_rebound_consumers(two_dimensional: bool) {
-    use crate::state::analysis_job::DeliverySlot;
     use crate::state::layout_state::ChartId;
+    use crate::state::messages::DeliverySlot;
     use crate::ui::widgets::{pdp_2d::Pdp2dComputeRequest, pdp_chart::PdpComputeRequest};
     use std::sync::Arc;
     use tdashboard_study::*;
     for latest_first in [false, true] {
         let mut app = artifact_test_app(None);
-        app.app_state = crate::state::analysis_job::tests::state(true).0;
+        app.app_state = crate::app::analysis_job::tests::state(true).0;
         let journal = app.app_state.journal_studies.as_mut().unwrap();
         let manager = journal.managers.get_mut(&0).unwrap();
         let input = manager.acquire().unwrap();
@@ -644,6 +645,7 @@ fn check_pdp_rebound_consumers(two_dimensional: bool) {
             &mut app.widget_states,
             &mut app.is_loading,
             &mut app.load_error,
+            &mut app.dialogs,
         );
         let slot = if two_dimensional {
             DeliverySlot::Pdp2d
@@ -677,7 +679,7 @@ fn check_pdp_rebound_consumers(two_dimensional: bool) {
                 ChartId::PdpChart
             };
             let tx = app.sender();
-            crate::ui::poll_chart::poll_chart_work(&mut app.app_state, &mut widgets, &chart, &tx);
+            crate::app::poll_chart::poll_chart_work(&mut app.app_state, &mut widgets, &chart, &tx);
             requests.push(
                 app.app_state
                     .journal_studies
@@ -751,11 +753,12 @@ fn check_pdp_rebound_consumers(two_dimensional: bool) {
 
 #[test]
 fn d5_trained_model_reuse_does_not_finish_another_instances_fit() {
-    use crate::state::analysis_job::{spawn, DeliverySlot};
+    use crate::app::analysis_job::spawn;
+    use crate::state::messages::DeliverySlot;
     use tdashboard_analysis::preparation::{FitObjectives, Preparation};
     use tdashboard_analysis::surrogate_opt::*;
     let mut app = artifact_test_app(None);
-    app.app_state = crate::state::analysis_job::tests::state(true).0;
+    app.app_state = crate::app::analysis_job::tests::state(true).0;
     for owner in [10, 20] {
         let mut widgets = WidgetStates {
             analysis_consumer: owner + 1,
@@ -828,12 +831,12 @@ fn d5_trained_model_reuse_does_not_finish_another_instances_fit() {
 #[test]
 fn d5_mcdm_scatter_plots_and_gallery_share_the_retained_result() {
     use crate::state::layout_state::ChartId;
+    use crate::state::mcdm::McdmComputeRequest;
     use crate::state::results::McdmMethod;
     use crate::ui::widgets::artifact_gallery::ArtifactViewMode;
-    use crate::ui::widgets::mcdm_chart::McdmComputeRequest;
     let mut app = artifact_test_app(None);
-    app.app_state = crate::state::analysis_job::tests::d5_front_state();
-    let key = crate::ui::widgets::mcdm_chart::McdmCacheKey::from_settings(
+    app.app_state = crate::app::analysis_job::tests::d5_front_state();
+    let key = crate::state::mcdm::McdmCacheKey::from_settings(
         McdmMethod::Topsis,
         crate::state::results::WeightMode::Manual,
         &[1.0],
@@ -864,7 +867,7 @@ fn d5_mcdm_scatter_plots_and_gallery_share_the_retained_result() {
             2 => ChartId::McdmScatterChart3D,
             _ => ChartId::ArtifactGallery,
         };
-        crate::ui::poll_chart::poll_chart_work(&mut app.app_state, &mut widgets, &chart, &tx);
+        crate::app::poll_chart::poll_chart_work(&mut app.app_state, &mut widgets, &chart, &tx);
         app.canvas_widgets.insert(owner, widgets);
     }
     let jobs: Vec<_> = app
@@ -914,13 +917,13 @@ fn d5_mcdm_scatter_plots_and_gallery_share_the_retained_result() {
 #[test]
 fn mcdm_changed_weights_refresh_accepted_scatter_coordinates_without_reordering() {
     use crate::state::layout_state::ChartId;
+    use crate::state::mcdm::{McdmCacheKey, McdmComputeRequest};
     use crate::state::results::{McdmMethod, WeightMode};
-    use crate::ui::widgets::mcdm_chart::{McdmCacheKey, McdmComputeRequest};
     use std::{collections::BTreeMap, sync::Arc};
     use tdashboard_study::{LoadKind, Number, ObjectiveDescriptor, ObjectiveIndex, StudyBatch};
 
     let mut app = artifact_test_app(None);
-    app.app_state = crate::state::analysis_job::tests::state(true).0;
+    app.app_state = crate::app::analysis_job::tests::state(true).0;
     let journal = app.app_state.journal_studies.as_mut().unwrap();
     let manager = journal.managers.get_mut(&0).unwrap();
     let input = manager.acquire().unwrap();
@@ -975,7 +978,7 @@ fn mcdm_changed_weights_refresh_accepted_scatter_coordinates_without_reordering(
             v: 0.5,
         });
         let tx = app.sender();
-        crate::ui::poll_chart::poll_chart_work(
+        crate::app::poll_chart::poll_chart_work(
             &mut app.app_state,
             &mut app.widget_states,
             &ChartId::McdmScatterChart,
@@ -1003,15 +1006,15 @@ fn mcdm_changed_weights_refresh_accepted_scatter_coordinates_without_reordering(
 
 #[test]
 fn d5_canvas_consumers_share_equal_conditions_and_keep_unequal_jobs_independent() {
-    use crate::state::analysis_job::DeliverySlot;
-    use crate::state::layout_state::ChartId;
-    use crate::state::messages::ClusterChartSource;
-    use crate::ui::widgets::cluster_scatter::{
+    use crate::state::cluster::{
         ClusterComputeRequest, ClusterSpace, KMeansInitStrategy, KSelectionMode,
     };
+    use crate::state::layout_state::ChartId;
+    use crate::state::messages::ClusterChartSource;
+    use crate::state::messages::DeliverySlot;
     for equal in [true, false] {
         let mut app = artifact_test_app(None);
-        app.app_state = crate::state::analysis_job::tests::d5_front_state();
+        app.app_state = crate::app::analysis_job::tests::d5_front_state();
         let mut cache_keys = vec![];
         for (owner, k) in [(10, 2), (20, if equal { 2 } else { 3 })] {
             let mut widgets = WidgetStates {
@@ -1033,7 +1036,7 @@ fn d5_canvas_consumers_share_equal_conditions_and_keep_unequal_jobs_independent(
             });
             cache_keys.push(cluster.cache_key());
             let tx = app.sender();
-            crate::ui::poll_chart::poll_chart_work(
+            crate::app::poll_chart::poll_chart_work(
                 &mut app.app_state,
                 &mut widgets,
                 &ChartId::ClusterScatter,
@@ -1137,12 +1140,13 @@ fn d5_canvas_consumers_share_equal_conditions_and_keep_unequal_jobs_independent(
 
 #[test]
 fn d5_global_deliveries_do_not_finish_unrelated_canvas_requests() {
-    use crate::state::analysis_job::{spawn, DeliverySlot};
+    use crate::app::analysis_job::spawn;
+    use crate::state::messages::DeliverySlot;
     use crate::ui::widgets::importance_chart::ImportanceMetric;
     use tdashboard_analysis::{preparation::Preparation, sensitivity::heatmap::HeatmapMethod};
     for panic in [false, true] {
         let mut app = artifact_test_app(None);
-        app.app_state = crate::state::analysis_job::tests::state(true).0;
+        app.app_state = crate::app::analysis_job::tests::state(true).0;
         let mut item = WidgetStates::default();
         item.importance.computing = true;
         app.canvas_widgets.insert(42, item);
@@ -1253,12 +1257,13 @@ fn journal_late_attributes_correct_the_live_prefix_before_completion_and_reload(
     assert!(matches!(&first, AppMessage::JournalBatch { .. }));
     // Deliver one real message directly, so the next worker delivery cannot
     // conceal the early visible prefix behind the message pump's drain loop.
-    crate::state::message_handler::MessageHandler::handle(
+    crate::app::message_handler::MessageHandler::handle(
         first,
         &mut app.app_state,
         &mut app.widget_states,
         &mut app.is_loading,
         &mut app.load_error,
+        &mut app.dialogs,
     );
     let old = app.app_state.journal_studies.as_ref().unwrap().managers[&0]
         .acquire()
@@ -1288,12 +1293,13 @@ fn journal_late_attributes_correct_the_live_prefix_before_completion_and_reload(
     assert!(
         matches!(batch, tdashboard_study::StudyBatch::Delta { upserts, .. } if upserts.len() == 3)
     );
-    crate::state::message_handler::MessageHandler::handle(
+    crate::app::message_handler::MessageHandler::handle(
         correction,
         &mut app.app_state,
         &mut app.widget_states,
         &mut app.is_loading,
         &mut app.load_error,
+        &mut app.dialogs,
     );
     let corrected = &app.app_state.current_study.as_ref().unwrap().view.df;
     assert!(app.is_loading, "dirty changes must publish before Complete");
@@ -1850,7 +1856,7 @@ fn d3_csv_and_sqlite_use_owned_managers_for_selection_and_reload() {
     poll_until(&mut app, |a| a.app_state.all_studies.len() == 1);
     let mut meta = app.app_state.all_studies[0].clone();
     meta.directions = vec![crate::state::app_state::Direction::Maximize];
-    app.app_state.csv_import_settings = None;
+    app.dialogs.csv_import_settings = None;
     app.select_study(meta, false, false);
     poll_until(&mut app, |a| {
         !a.is_loading && a.app_state.journal_display.is_some()
@@ -2648,6 +2654,62 @@ fn reload_allows_selecting_a_study_recreated_under_the_same_name() {
     assert_eq!(study.view.trial_ids, [1]);
 }
 
+#[test]
+fn report_export_done_stores_paths_and_clears_generating() {
+    let mut app = artifact_test_app(None);
+    app.apply_toolbar_actions(vec![ToolbarAction::OpenReportDialog]);
+    app.dialogs.report_dialog.as_mut().unwrap().generating = true;
+    let paths = vec![
+        std::path::PathBuf::from("/tmp/report_s.html"),
+        std::path::PathBuf::from("/tmp/report_s.json"),
+    ];
+    app.tx
+        .send(AppMessage::ReportExportDone {
+            paths: paths.clone(),
+            overwrote: vec![paths[1].clone()],
+        })
+        .unwrap();
+    app.poll_messages(&egui::Context::default());
+    let dialog = app.dialogs.report_dialog.as_ref().unwrap();
+    assert!(!dialog.generating);
+    assert!(dialog.error.is_none());
+    assert_eq!(dialog.success_paths.as_deref(), Some(paths.as_slice()));
+    assert_eq!(dialog.overwrote_paths, vec![paths[1].clone()]);
+    assert!(app.load_error.is_none());
+}
+
+#[test]
+fn new_closes_report_dialog_and_ignores_late_export_completion() {
+    let mut app = artifact_test_app(None);
+    app.apply_toolbar_actions(vec![ToolbarAction::OpenReportDialog]);
+    app.dialogs.report_dialog.as_mut().unwrap().generating = true;
+    app.apply_toolbar_actions(vec![ToolbarAction::New]);
+    assert!(app.dialogs.report_dialog.is_none());
+
+    app.tx
+        .send(AppMessage::ReportExportDone {
+            paths: vec!["report.html".into()],
+            overwrote: vec![],
+        })
+        .unwrap();
+    app.poll_messages(&egui::Context::default());
+    assert!(app.dialogs.report_dialog.is_none());
+    assert!(app.load_error.is_none());
+}
+
+#[test]
+fn error_during_report_generation_surfaces_in_dialog() {
+    let mut app = artifact_test_app(None);
+    app.apply_toolbar_actions(vec![ToolbarAction::OpenReportDialog]);
+    app.dialogs.report_dialog.as_mut().unwrap().generating = true;
+    app.tx.send(AppMessage::Error("disk full".into())).unwrap();
+    app.poll_messages(&egui::Context::default());
+    let dialog = app.dialogs.report_dialog.as_ref().unwrap();
+    assert!(!dialog.generating);
+    assert_eq!(dialog.error.as_deref(), Some("disk full"));
+    assert_eq!(app.load_error.as_deref(), Some("disk full"));
+}
+
 fn artifact_test_app(root: Option<std::path::PathBuf>) -> TunnyApp {
     let (tx, rx) = make_channel();
     let mut app_state = AppState::new();
@@ -2657,6 +2719,7 @@ fn artifact_test_app(root: Option<std::path::PathBuf>) -> TunnyApp {
         app_state,
         layout: LayoutState::default(),
         widget_states: WidgetStates::default(),
+        dialogs: DialogStates::default(),
         canvas_widgets: HashMap::new(),
         is_loading: false,
         load_error: None,
@@ -2856,8 +2919,9 @@ fn artifacts_follow_storage_lifecycle_through_app_actions() {
     assert_eq!(app.app_state.artifacts_dir.as_ref(), Some(&folder));
     let stale = app.latest_artifact_scan_id;
     app.apply_toolbar_actions(vec![ToolbarAction::New]);
-    assert!(app.app_state.new_confirm_open);
+    assert!(app.dialogs.new_confirm_open);
     app.reset_to_empty(); // confirmation's production action
+    assert!(!app.dialogs.new_confirm_open);
     app.tx
         .send(AppMessage::ArtifactsDirScanned {
             trial_artifacts: HashMap::from([(0, vec![])]),
@@ -3171,7 +3235,7 @@ fn designexplorer_worker_rebases_images_and_gui_selection_survives_late_messages
     std::fs::write(gui_root.path().join("0_inferred.png"), b"legacy").unwrap();
     let mut app = artifact_test_app(Some(cli_root.path().to_path_buf()));
     app.open_path(path.clone());
-    poll_until(&mut app, |app| app.app_state.csv_import_settings.is_some());
+    poll_until(&mut app, |app| app.dialogs.csv_import_settings.is_some());
     let meta = app.app_state.all_studies[0].clone();
     app.apply_toolbar_actions(vec![ToolbarAction::SelectStudy(meta)]);
     poll_until(&mut app, |app| app.app_state.csv_images.is_some());
@@ -3257,7 +3321,7 @@ fn designexplorer_worker_rebases_images_and_gui_selection_survives_late_messages
     )
     .unwrap();
     std::fs::write(gui_root.path().join("10_result.png"), b"journal artifact").unwrap();
-    app.app_state.csv_import_settings = None;
+    app.dialogs.csv_import_settings = None;
     app.open_path(journal);
     poll_until(&mut app, |app| {
         !app.is_loading && app.app_state.artifact_map.contains_key(&10)

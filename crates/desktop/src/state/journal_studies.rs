@@ -22,7 +22,7 @@ pub struct JournalStudies {
     comparisons: VecDeque<ComparisonRequest>,
     pub analysis: std::cell::RefCell<tdashboard_analysis::session::AnalysisSession>,
     pub analysis_jobs: std::cell::RefCell<
-        HashMap<(u64, super::analysis_job::DeliverySlot), tdashboard_analysis::session::ResultKey>,
+        HashMap<(u64, super::messages::DeliverySlot), tdashboard_analysis::session::ResultKey>,
     >,
 }
 

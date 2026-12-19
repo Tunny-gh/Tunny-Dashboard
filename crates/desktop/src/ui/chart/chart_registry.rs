@@ -9,7 +9,7 @@ use crate::ui::widget_states::WidgetStates;
 ///
 /// Internally calls, in order, [`crate::ui::render_chart::render_chart`]
 /// (rendering only, no `tx` needed) and
-/// [`crate::ui::poll_chart::poll_chart_work`] (async dispatch only, no `ui`
+/// [`crate::app::poll_chart::poll_chart_work`] (async dispatch only, no `ui`
 /// needed).
 pub fn show_chart(
     ui: &mut egui::Ui,
@@ -21,5 +21,5 @@ pub fn show_chart(
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
     crate::ui::render_chart::render_chart(ui, app_state, widgets, chart_id, selection, member);
-    crate::ui::poll_chart::poll_chart_work(app_state, widgets, chart_id, tx);
+    crate::app::poll_chart::poll_chart_work(app_state, widgets, chart_id, tx);
 }
