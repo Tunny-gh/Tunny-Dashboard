@@ -191,17 +191,11 @@ pub fn select_row_indices_for_export(
                 .filter(|&i| view.trial_ids.get(i).is_some_and(|id| ids.contains(id)))
                 .collect()
         }
-        ExportTarget::ParetoOnly => {
-            let pareto_set: std::collections::HashSet<u32> =
-                pareto_indices.iter().copied().collect();
-            (0..n)
-                .filter(|&i| {
-                    view.trial_ids
-                        .get(i)
-                        .is_some_and(|id| pareto_set.contains(id))
-                })
-                .collect()
-        }
+        ExportTarget::ParetoOnly => pareto_indices
+            .iter()
+            .map(|&row| row as usize)
+            .filter(|&row| row < n)
+            .collect(),
     }
 }
 

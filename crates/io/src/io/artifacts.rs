@@ -74,12 +74,15 @@ pub fn resolve_csv_images(
 // ============================================================
 
 /// Artifact file type (REQ-007-E/F/G)
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArtifactFileType {
     /// PNG / JPG / JPEG / GIF / WEBP
     Image,
     /// CSV
     Csv,
+    JsonLines,
+    Stl,
+    Obj,
     /// Other
     Other,
 }
@@ -94,12 +97,24 @@ impl ArtifactFileType {
         {
             Some("png") | Some("jpg") | Some("jpeg") | Some("gif") | Some("webp") => Self::Image,
             Some("csv") => Self::Csv,
+            Some("jsonl" | "ndjson") => Self::JsonLines,
+            Some("stl") => Self::Stl,
+            Some("obj") => Self::Obj,
             _ => Self::Other,
         }
     }
 
     /// Determines the type from the MIME type (returns None if it cannot be determined).
     pub fn from_mime(mime: &str) -> Option<Self> {
+        let mime = mime.split(';').next()?.trim().to_ascii_lowercase();
+        match mime.as_str() {
+            "application/jsonl" | "application/x-ndjson" | "application/jsonlines" => {
+                return Some(Self::JsonLines)
+            }
+            "model/stl" | "application/sla" => return Some(Self::Stl),
+            "model/obj" => return Some(Self::Obj),
+            _ => {}
+        }
         if mime.starts_with("image/") {
             Some(Self::Image)
         } else if mime == "text/csv" {
@@ -444,6 +459,18 @@ mod tests {
             ("result.png", "", Image),
             ("result.JPG", "", Image),
             ("data.csv", "", Csv),
+            (
+                "rows.JSONL",
+                "application/octet-stream",
+                ArtifactFileType::JsonLines,
+            ),
+            ("mesh.OBJ", "text/plain", ArtifactFileType::Obj),
+            (
+                "mesh.stl",
+                "application/octet-stream",
+                ArtifactFileType::Stl,
+            ),
+            ("blob", "Text/Csv; charset=utf-8", Csv),
             ("data.txt", "", Other),
             ("blob", "", Other),
         ] {

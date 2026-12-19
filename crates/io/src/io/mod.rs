@@ -1,3 +1,4 @@
+pub mod artifact_mesh;
 pub mod artifacts;
 mod constraint_attr;
 pub mod csv;

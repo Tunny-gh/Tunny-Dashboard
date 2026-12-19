@@ -96,7 +96,7 @@ impl Pareto3dChart {
         let trial_count = view.row_count();
         let has_constraints = view.feasibility().has_constraints();
 
-        let (axes, comparison) = ui
+        let (axes, mut comparison) = ui
             .horizontal_wrapped(|ui| {
                 show_objective_combo(ui, "X:", "pareto3d_x", &mut self.x_objective, obj_names);
                 show_objective_combo(ui, "Y:", "pareto3d_y", &mut self.y_objective, obj_names);
@@ -125,6 +125,14 @@ impl Pareto3dChart {
             })
             .inner;
 
+        let front_only = representatives.is_none() && selection.pareto_only();
+        let visible = |id| !front_only || includes_trial(selection.filter(), id);
+        if let Some(series) = &mut comparison {
+            series
+                .base
+                .points
+                .retain(|&(row, _)| visible(view.trial_ids[row]));
+        }
         let [x_name, y_name, z_name] = axes;
         let [x_col, y_col, z_col] = axes.map(|axis| view.numeric_column(axis));
 
@@ -214,6 +222,9 @@ impl Pareto3dChart {
             let mut infeasible_draw_calls = Vec::new();
             let filter = selection.filter();
             for r in classify_rows(view) {
+                if !visible(r.trial_id) {
+                    continue;
+                }
                 let i = r.row;
                 let xv = x_col.and_then(|c| c.get(i)).copied().unwrap_or(0.0);
                 let yv = y_col.and_then(|c| c.get(i)).copied().unwrap_or(0.0);

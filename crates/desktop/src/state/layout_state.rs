@@ -328,7 +328,10 @@ impl ChartId {
         self.supports_region_selection()
             || matches!(
                 self,
-                Self::ParallelCoordinates | Self::SomMap | Self::RepresentativeSelection3D
+                Self::ParallelCoordinates
+                    | Self::ParetoScatter3D
+                    | Self::SomMap
+                    | Self::RepresentativeSelection3D
             )
     }
 }
@@ -474,8 +477,13 @@ impl CanvasLayout {
             .any(|selection| selection.needs_refresh())
         {
             let live = view.trial_ids.iter().copied().collect();
+            let mut front = None;
             for selection in self.trial_selections_mut() {
-                selection.refresh(&live);
+                selection.refresh(&live, &mut || {
+                    front
+                        .get_or_insert_with(|| std::sync::Arc::new(view.front_ids()))
+                        .clone()
+                });
             }
         }
     }

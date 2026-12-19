@@ -135,7 +135,7 @@ pub(crate) fn show_selection_menu_button(
         if shared {
             if ui
                 .add_enabled(
-                    selection.filters.contains_key(&member),
+                    selection.filters.members.contains_key(&member),
                     egui::Button::new("Clear This Filter"),
                 )
                 .clicked()

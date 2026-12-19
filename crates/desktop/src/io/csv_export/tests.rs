@@ -484,6 +484,90 @@ fn cluster_csv_includes_cluster_id_column() {
 }
 
 #[test]
+fn pareto_filter_and_csv_share_trial_ids_across_plots_and_table() {
+    use crate::io::export::{select_row_indices_for_export, ExportTarget};
+    use crate::state::filter::{FilterMarks, TrialSelectionChange};
+    let mut study = make_study(
+        vec![],
+        vec!["x".into(), "y".into(), "z".into()],
+        vec![Direction::Minimize; 3],
+    );
+    study.set_rows_for_test(vec![
+        make_trial(20, HashMap::new(), vec![1., 1., 3.]),
+        make_trial(50, HashMap::new(), vec![2., 2., 1.]),
+        make_trial_ranked(70, HashMap::new(), vec![3., 3., 2.], 1),
+    ]);
+    let result = tdashboard_analysis::pareto::compute_pareto_ranks(&study.view.df, &[true; 3]);
+    study.view.front = Some(crate::app::analysis_job::fixture_result(result));
+    let state = AppState {
+        current_study: Some(study),
+        ..Default::default()
+    };
+    let study = state.current_study.as_ref().unwrap();
+    let widgets = WidgetStates::default();
+    let mut selection = TrialSelection::default();
+    let check = |selection: &TrialSelection, expected: &[u32]| {
+        let trials = |csv: String| {
+            csv.lines()
+                .skip(1)
+                .map(|row| row.split(',').next().unwrap().parse::<u32>().unwrap())
+                .collect::<Vec<_>>()
+        };
+        for chart in [
+            ChartId::ParallelCoordinates,
+            ChartId::ParetoScatter2D,
+            ChartId::ParetoScatter3D,
+        ] {
+            assert_eq!(
+                trials(build_chart_csv(&chart, &state, &widgets, selection).unwrap()),
+                expected
+            );
+        }
+        assert_eq!(
+            trials(build_trial_table_csv(&state, &widgets, selection.filter()).unwrap()),
+            expected
+        );
+    };
+    selection.update(
+        1,
+        TrialSelectionChange::Select(vec![50, 70]),
+        FilterMarks::Region,
+    );
+    selection.toggle_pareto(&study.view);
+    check(&selection, &[50]);
+    assert_eq!(
+        select_row_indices_for_export(
+            &study.view,
+            selection.filter(),
+            study.pareto_indices(),
+            &ExportTarget::ParetoOnly
+        ),
+        [0, 1]
+    );
+    selection.update(
+        1,
+        TrialSelectionChange::Select(vec![70]),
+        FilterMarks::Region,
+    );
+    check(&selection, &[]);
+    selection.undo();
+    check(&selection, &[50]);
+    selection.undo();
+    check(&selection, &[50, 70]);
+    selection.redo();
+    selection.update(1, TrialSelectionChange::Clear, FilterMarks::Region);
+    check(&selection, &[20, 50]);
+    selection.refresh(&study.view.trial_ids.iter().copied().collect(), &mut || {
+        std::sync::Arc::new([20].into_iter().collect())
+    });
+    check(&selection, &[20]);
+    selection.undo();
+    check(&selection, &[]);
+    selection.clear();
+    check(&selection, &[20, 50, 70]);
+}
+
+#[test]
 fn pareto_csv_uses_row_rank_not_trial_id() {
     // Regression: rank must be read per row, not by matching trial ids
     // against pareto_indices. With non-contiguous trial ids (100/200/300)
@@ -497,7 +581,7 @@ fn pareto_csv_uses_row_rank_not_trial_id() {
     ]);
     study.pareto_indices = vec![0];
     state.current_study = Some(study);
-    let csv = build_pareto_csv(&state).unwrap();
+    let csv = build_pareto_csv(&state, None).unwrap();
     let lines: Vec<&str> = csv.lines().collect();
     assert_eq!(lines.len(), 4, "header + 3 rows: {:?}", lines);
     assert!(lines[0].contains("pareto_rank"));
@@ -516,7 +600,7 @@ fn pareto_csv_returns_none_when_no_pareto() {
     study.set_rows_for_test(vec![make_trial(0, HashMap::new(), vec![1.0])]);
     // pareto_indices is empty
     state.current_study = Some(study);
-    assert!(build_pareto_csv(&state).is_none());
+    assert!(build_pareto_csv(&state, None).is_none());
 }
 
 // ── TASK-2325: PDP tests ──────────────────────────────────────

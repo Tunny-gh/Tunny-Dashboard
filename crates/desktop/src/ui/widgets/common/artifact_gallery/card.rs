@@ -172,18 +172,18 @@ fn show_artifact_card(
                         });
                     }
                     (other, _) => {
-                        let icon = if matches!(other, ArtifactFileType::Csv) {
-                            "📊"
-                        } else {
-                            "📦"
-                        };
+                        let icon =
+                            if matches!(other, ArtifactFileType::Csv | ArtifactFileType::JsonLines)
+                            {
+                                "📊"
+                            } else {
+                                "📦"
+                            };
                         ui.vertical_centered(|ui| {
                             ui.add_space(thumb * 0.2);
                             ui.label(egui::RichText::new(icon).size(thumb * 0.4));
                             ui.add_space(thumb * 0.2);
-                            if ui.small_button("Open").clicked() {
-                                let _ = open::that(&entry.path);
-                            }
+                            click.detail = crate::io::artifact_preview::preview_button(ui, entry);
                         });
                     }
                 }

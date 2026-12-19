@@ -52,6 +52,7 @@ type DrawTargetsKey = (
     usize,
     std::collections::HashMap<String, Option<(f32, f32)>>,
     Option<std::sync::Arc<std::collections::HashSet<u32>>>,
+    bool,
 );
 
 /// Parallel coordinates plot widget.
@@ -331,10 +332,11 @@ impl ParallelCoordsChart {
 
         // Gray out lines outside the selection if any brush is active.
         // Updated in real time since `brush_ranges` changes while dragging.
+        let front_only = selection.pareto_only();
         let group_selection = selection
             .selected
             .as_ref()
-            .filter(|_| self.brush_drag.is_none());
+            .filter(|_| front_only || self.brush_drag.is_none());
         let has_active_brush =
             group_selection.is_some() || self.brush_ranges.values().any(|range| range.is_some());
 
@@ -357,8 +359,9 @@ impl ParallelCoordsChart {
             && self
                 .draw_targets_key
                 .as_ref()
-                .is_some_and(|(p, tc, br, ids)| {
-                    *p == df_ptr
+                .is_some_and(|(p, tc, br, ids, front)| {
+                    *front == front_only
+                        && *p == df_ptr
                         && *tc == trial_count
                         && br == &self.brush_ranges
                         && ids.as_ref() == group_selection
@@ -382,7 +385,8 @@ impl ParallelCoordsChart {
                             },
                             |ids| view.trial_ids.get(t_idx).is_some_and(|id| ids.contains(id)),
                         );
-                        (downsampled_set.contains(&t_idx) || passes).then_some((t_idx, passes))
+                        (passes || (!front_only && downsampled_set.contains(&t_idx)))
+                            .then_some((t_idx, passes))
                     })
                     .collect()
             } else {
@@ -394,6 +398,7 @@ impl ParallelCoordsChart {
                 trial_count,
                 self.brush_ranges.clone(),
                 group_selection.cloned(),
+                front_only,
             ));
         }
         let draw_targets = self.draw_targets_cache.as_ref().unwrap();

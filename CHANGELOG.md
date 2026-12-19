@@ -13,6 +13,11 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Added
 
+- **Pareto Only** in Parallel Coordinates and Pareto Scatter 2D/3D intersects
+  the current selection with the feasible Study front. Chart CSV and clipboard
+  exports now follow the selection, including empty results.
+- Preview CSV and JSONL tables in Trial Details and inspect STL and OBJ
+  geometry in a dedicated offline window.
 - **Representative Selection 2D and 3D** preview diverse trials using MaxMin, DPP,
   Facility Location, ProtoDash or k-Medoids. Choose additional feasible
   designs around pinned trials. Multi-objective studies start on the Pareto

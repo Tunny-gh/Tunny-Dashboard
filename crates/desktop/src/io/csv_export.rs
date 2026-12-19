@@ -90,12 +90,12 @@ pub fn build_chart_csv(
         ChartId::ImportanceChart => build_importance_csv(app_state, widgets),
         ChartId::PdpChart => build_pdp_csv(app_state, widgets),
         ChartId::PdpChart2D => build_pdp_2d_csv(app_state, widgets),
-        ChartId::ParallelCoordinates => build_trial_based_csv(app_state, None),
-        ChartId::ScatterMatrix => build_trial_based_csv(app_state, filter),
+        ChartId::ParallelCoordinates | ChartId::ScatterMatrix => {
+            build_trial_based_csv(app_state, filter)
+        }
         ChartId::ClusterScatter => build_cluster_csv(chart_id, app_state, widgets),
         ChartId::SensitivityHeatmap => build_sensitivity_csv(app_state, widgets),
-        ChartId::ParetoScatter2D => build_pareto_csv(app_state),
-        ChartId::ParetoScatter3D => build_pareto_csv(app_state),
+        ChartId::ParetoScatter2D | ChartId::ParetoScatter3D => build_pareto_csv(app_state, filter),
         ChartId::McdmScatterChart => mcdm_result_for_chart(chart_id, app_state, widgets)
             .and_then(|r| build_mcdm_scatter_csv(r, app_state)),
         ChartId::SliceChart => build_slice_csv(app_state, widgets),
@@ -189,7 +189,7 @@ pub fn has_csv_data(chart_id: &ChartId, app_state: &AppState, widgets: &WidgetSt
         ChartId::ParetoScatter2D | ChartId::ParetoScatter3D => app_state
             .current_study
             .as_ref()
-            .is_some_and(|s| !s.pareto_indices().is_empty()),
+            .is_some_and(|s| s.view.front.is_some() || !s.pareto_indices().is_empty()),
         ChartId::McdmScatterChart => {
             app_state.current_study.is_some()
                 && mcdm_result_for_chart(chart_id, app_state, widgets).is_some()

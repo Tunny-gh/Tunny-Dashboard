@@ -76,6 +76,27 @@ fn render_chart_inner(
         return;
     }
 
+    if matches!(
+        chart_id,
+        ChartId::ParallelCoordinates | ChartId::ParetoScatter2D | ChartId::ParetoScatter3D
+    ) {
+        let study = app_state.current_study.as_ref().unwrap();
+        if study.meta.objective_names.len() >= 2 {
+            ui.horizontal(|ui| {
+                let mut enabled = selection.pareto_only();
+                if ui.add_enabled(enabled || study.view.front.is_some(), egui::Checkbox::new(&mut enabled, "Pareto Only"))
+                    .on_hover_text("Intersect this selection with the current study's feasible Pareto front across all objectives")
+                    .changed() {
+                    selection.toggle_pareto(&study.view);
+                    ui.ctx().request_repaint();
+                }
+                if let Some(ids) = selection.filter() {
+                    ui.label(format!("{} selected", ids.len()));
+                }
+            });
+        }
+    }
+
     // pareto_2d/3d require &mut AppState, so handle them first
     if matches!(chart_id, ChartId::ParetoScatter2D) {
         // Split borrow with surrogate_opt: mutably borrow pareto_2d and surrogate_opt at
@@ -363,7 +384,11 @@ fn render_chart_inner(
             );
         }
         ChartId::ParallelCoordinates => {
-            let marks = selection.filters.get(&member).map(|filter| &filter.marks);
+            let marks = selection
+                .filters
+                .members
+                .get(&member)
+                .map(|filter| &filter.marks);
             widgets.parallel_coords.sync_brush(marks);
             widgets
                 .parallel_coords
@@ -611,7 +636,11 @@ fn render_chart_inner(
                 obj_names,
                 &cmap,
                 selection.filter(),
-                selection.filters.get(&member).map(|filter| &filter.marks),
+                selection
+                    .filters
+                    .members
+                    .get(&member)
+                    .map(|filter| &filter.marks),
             );
             if let Some(sel) = widgets.som_map.pending_selection.take() {
                 let marks = widgets.som_map.filter_marks();
