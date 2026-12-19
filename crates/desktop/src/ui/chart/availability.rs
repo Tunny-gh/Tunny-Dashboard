@@ -68,8 +68,7 @@ pub(crate) fn unavailable_reason(
         }
         OptimizationHistory | EdfPlot | ImportanceChart | SensitivityHeatmap | SliceChart
         | PdpChart | PdpChart2D | ResponseSurface3D | SurrogateCompare | SurrogateOpt
-        | Robustness | McdmRankChart | McdmScatterChart | McdmScatterChart3D | RankPlot2D
-        | RankPlot3D
+        | Robustness | McdmScatterChart | McdmScatterChart3D | RankPlot2D | RankPlot3D
             if objectives == 0 =>
         {
             Some("Requires at least 1 objective.")

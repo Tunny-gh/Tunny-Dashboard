@@ -227,8 +227,8 @@ themed_color!(
 );
 
 themed_color!(
-    /// MCDM group: light = red-400 / dark = red-300
-    GROUP_MCDM,
+    /// Selection and comparison group: light = red-400 / dark = red-300
+    GROUP_SELECTION_COMPARISON,
     Color32::from_rgb(248, 113, 113), // #F87171
     Color32::from_rgb(252, 165, 165)  // #FCA5A5
 );

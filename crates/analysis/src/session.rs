@@ -31,6 +31,7 @@ pub enum AnalysisKind {
     Linkage,
     Contour,
     Distribution,
+    Representatives,
 }
 
 /// Canonical calculation settings. Presentation-only settings do not belong here.
@@ -430,7 +431,7 @@ impl AnalysisSession {
         {
             return Err(Readiness::Waiting);
         }
-        if matches!(request.kind, AnalysisKind::Cluster | AnalysisKind::Mcdm) {
+        if selection.requires_front() {
             let front = dependencies.iter().find(|d| {
                 d.key().analysis.request.kind == AnalysisKind::Pareto
                     && d.key().analysis.inputs == stamps

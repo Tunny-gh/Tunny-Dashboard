@@ -52,6 +52,7 @@ pub use decision::mcdm_chart;
 pub use decision::mcdm_scatter_chart;
 pub use decision::mcdm_scatter_chart_3d;
 pub use decision::radar_comparison;
+pub(crate) use decision::representatives;
 
 // Statistics widgets (histogram, box plot, correlation matrix)
 mod stats;
@@ -68,7 +69,6 @@ pub use common::artifact_gallery;
 pub(crate) use common::region_selection;
 pub mod artifact_animation;
 pub use common::beta_notice_modal;
-pub use common::cluster_table;
 pub use common::csv_import_modal;
 pub use common::ghx_opt_modal;
 pub use common::license_modal;

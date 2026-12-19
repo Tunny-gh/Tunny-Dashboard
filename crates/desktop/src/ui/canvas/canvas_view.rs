@@ -304,7 +304,7 @@ pub fn show_canvas_view(
                             crate::io::csv_export::has_csv_data(chart_id, app_state, iw)
                         }
                         PanelItem::TrialTable => {
-                            crate::io::csv_export::has_trial_table_csv(app_state, iw)
+                            crate::io::csv_export::has_trial_table_csv(app_state)
                         }
                     };
                 let (bar, tb_action) = show_canvas_item_toolbar(

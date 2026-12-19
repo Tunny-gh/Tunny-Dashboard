@@ -392,6 +392,10 @@ impl MessageHandler {
                 widget_states.observed_contour.computing = false;
                 widget_states.observed_contour.error_message = None;
             }
+            AppMessage::RepresentativesDone(result) => {
+                widget_states.representatives.computing = false;
+                widget_states.representatives.result = Some(result);
+            }
             AppMessage::ObservedContourFailed(err) => {
                 widget_states.observed_contour.error_message = Some(err);
                 widget_states.observed_contour.computing = false;

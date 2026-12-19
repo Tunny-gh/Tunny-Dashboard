@@ -11,6 +11,9 @@ Optimization History can narrow the result by objective value and trial number.
 
 ## Decision
 
+[ADR-0047](0047-select-representative-trials.md) defines an explicit
+replacement action for Representative Selection.
+
 Each contributing widget supplies one current trial filter. A new region
 in a 2D plot replaces that widget's previous filter. The shared trial
 selection is the intersection of the current filters from the group's

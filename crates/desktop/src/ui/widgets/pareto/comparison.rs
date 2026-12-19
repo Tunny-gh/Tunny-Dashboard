@@ -224,9 +224,9 @@ mod tests {
                         } else {
                             widgets.pareto_2d.show(
                                 ui,
-                                &mut state,
-                                &Default::default(),
-                                None,
+                                &state,
+                                &mut Default::default(),
+                                crate::ui::widgets::pareto_2d::Overlay::Analysis(None),
                                 &mut Default::default(),
                             );
                         }

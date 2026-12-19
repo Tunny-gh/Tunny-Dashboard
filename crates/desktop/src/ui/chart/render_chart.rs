@@ -89,7 +89,7 @@ fn render_chart_inner(
             ui,
             app_state,
             selection,
-            surrogate_opt.multi_result.as_ref(),
+            crate::ui::widgets::pareto_2d::Overlay::Analysis(surrogate_opt.multi_result.as_ref()),
             region,
         );
         return;
@@ -405,16 +405,6 @@ fn render_chart_inner(
                 region,
             );
         }
-        ChartId::McdmRankChart => {
-            let key = widgets.mcdm_chart.controls.cache_key();
-            widgets.mcdm_chart.show(
-                ui,
-                &ctx.view,
-                obj_names,
-                key.ok().and_then(|key| app_state.mcdm_cache.get(&key)),
-                selection.filter(),
-            );
-        }
         ChartId::McdmScatterChart => {
             let key = widgets.scatter_chart.controls.cache_key();
             widgets.scatter_chart.show(
@@ -579,6 +569,11 @@ fn render_chart_inner(
                 directions,
                 &app_state.pinned_trials,
             );
+        }
+        ChartId::RepresentativeSelection => {
+            widgets
+                .representatives
+                .show(ui, app_state, selection, member, region);
         }
         ChartId::ComparisonTable => {
             widgets.comparison_table.show(

@@ -73,7 +73,6 @@ impl MessageHandler {
                 app_state.clear();
                 widget_states.cluster_scatter = Default::default();
                 widget_states.cluster_scatter_3d.clear_runtime_state();
-                widget_states.trial_table.cluster.clear_runtime_state();
                 widget_states.reset_infeasible_flags();
             }
             if changed {

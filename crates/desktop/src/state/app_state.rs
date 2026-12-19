@@ -42,9 +42,7 @@ pub struct AppState {
     /// The most recently computed MCDM handle. Kept as the coloring basis for the
     /// McdmScore color mode.
     pub mcdm_result: Option<SharedResult<McdmResult>>,
-    /// Selected analysis handles for MCDM, per settings key (method / weight mode / weights
-    /// / v), referenced and shared by each chart (Ranking / Scatter / Scatter3D /
-    /// Table) with their own settings.
+    /// Results shared by scatter plots and the gallery with identical settings.
     pub mcdm_cache: ResultSelections<McdmCacheKey, McdmResult>,
     pub convergence_history: Option<ConvergenceHistory>,
     /// User-specified HV reference point (in the original objective value units, per

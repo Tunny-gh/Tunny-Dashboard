@@ -274,7 +274,7 @@ pub fn format_user_attribute(value: Option<&serde_json::Value>) -> String {
     }
 }
 
-/// A base attribute column or an optional array element column in All Trials.
+/// A base attribute column or an optional array element column in Trial Table.
 pub struct UserAttributeDisplayColumn<'a> {
     pub key: &'a str,
     pub array_index: Option<usize>,

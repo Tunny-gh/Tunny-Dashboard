@@ -72,6 +72,9 @@ impl Models {
 #[derive(Clone, Debug)]
 pub enum Preparation {
     Table,
+    Representatives {
+        pareto: bool,
+    },
     Entropy,
     Mcdm,
     Cluster {
@@ -142,6 +145,12 @@ impl Preparation {
     pub(crate) fn condition(&self) -> Condition {
         Condition::Text(format!("{self:?}"))
     }
+    pub fn requires_front(&self) -> bool {
+        matches!(
+            self,
+            Self::Cluster { .. } | Self::Mcdm | Self::Representatives { pareto: true }
+        )
+    }
     pub(crate) fn matches(&self, kind: AnalysisKind) -> bool {
         match self {
             Self::Table => matches!(
@@ -153,6 +162,7 @@ impl Preparation {
                     | AnalysisKind::Optimize
                     | AnalysisKind::Suggest
             ),
+            Self::Representatives { .. } => kind == AnalysisKind::Representatives,
             Self::Entropy => kind == AnalysisKind::Entropy,
             Self::Mcdm => kind == AnalysisKind::Mcdm,
             Self::Cluster { .. } => kind == AnalysisKind::Cluster,
@@ -382,7 +392,7 @@ pub(crate) fn prepare(
     let df = &table.dataframe;
     let all = || (0..df.row_count()).collect::<Vec<_>>();
     match spec {
-        Preparation::Table => Ok(PreparedData::Table),
+        Preparation::Table | Preparation::Representatives { .. } => Ok(PreparedData::Table),
         Preparation::Entropy => {
             let data = objectives(table, all());
             if data.rows.is_empty() || data.names.is_empty() {

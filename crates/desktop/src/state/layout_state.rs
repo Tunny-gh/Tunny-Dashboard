@@ -18,7 +18,6 @@ pub enum ChartId {
     SensitivityHeatmap,
     ClusterScatter,
     ClusterScatter3D,
-    McdmRankChart,
     McdmScatterChart,
     McdmScatterChart3D,
     SliceChart,
@@ -33,6 +32,7 @@ pub enum ChartId {
     ArtifactAnimation,
     RadarComparison,
     ComparisonTable,
+    RepresentativeSelection,
     PcaBiplot,
     SomMap,
     Dendrogram,
@@ -64,7 +64,6 @@ impl ChartId {
             ChartId::SensitivityHeatmap,
             ChartId::ClusterScatter,
             ChartId::ClusterScatter3D,
-            ChartId::McdmRankChart,
             ChartId::McdmScatterChart,
             ChartId::McdmScatterChart3D,
             ChartId::SliceChart,
@@ -79,6 +78,7 @@ impl ChartId {
             ChartId::ArtifactAnimation,
             ChartId::RadarComparison,
             ChartId::ComparisonTable,
+            ChartId::RepresentativeSelection,
             ChartId::PcaBiplot,
             ChartId::SomMap,
             ChartId::Dendrogram,
@@ -108,7 +108,6 @@ impl ChartId {
             ChartId::SensitivityHeatmap => "Sensitivity Heatmap",
             ChartId::ClusterScatter => "Cluster Scatter 2D",
             ChartId::ClusterScatter3D => "Cluster Scatter 3D",
-            ChartId::McdmRankChart => "MCDM Ranking",
             ChartId::McdmScatterChart => "MCDM Scatter Chart 2D",
             ChartId::McdmScatterChart3D => "MCDM Scatter Chart 3D",
             ChartId::SliceChart => "Slice Chart",
@@ -123,6 +122,7 @@ impl ChartId {
             ChartId::ArtifactAnimation => "Artifact Animation",
             ChartId::RadarComparison => "Radar Comparison",
             ChartId::ComparisonTable => "Comparison Table",
+            ChartId::RepresentativeSelection => "Representative Selection",
             ChartId::PcaBiplot => "PCA Biplot",
             ChartId::SomMap => "SOM Map",
             ChartId::Dendrogram => "Dendrogram",
@@ -310,6 +310,7 @@ impl ChartId {
         matches!(
             self,
             Self::ParetoScatter2D
+                | Self::RepresentativeSelection
                 | Self::OptimizationHistory
                 | Self::ConstraintHistory
                 | Self::ClusterScatter

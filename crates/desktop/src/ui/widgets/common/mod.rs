@@ -3,7 +3,6 @@ pub mod artifact_gallery;
 pub mod axis_labels;
 pub mod beta_notice_modal;
 pub mod cluster_controls;
-pub mod cluster_table;
 pub mod csv_import_modal;
 pub mod ghx_opt_modal;
 pub mod heatmap;

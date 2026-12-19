@@ -1,8 +1,5 @@
 use super::*;
 use crate::state::app_state::{StudyContext, StudyMeta, StudyView};
-use crate::state::results::ClusterResult;
-use crate::theme::colormap::ColorMap;
-use crate::ui::widgets::common::cluster_table::ClusterTable;
 use egui::{epaint::Shape, Event, PointerButton, Pos2, RawInput, Rect};
 use std::sync::Arc;
 
@@ -189,86 +186,6 @@ fn journal_cards_display_local_numbers_and_keep_global_links_after_study_switch(
         app.toggle_pinned_trial(ids[1]).unwrap();
         assert!(app.pinned_trials.contains(&ids[1]));
         app.toggle_pinned_trial(ids[1]).unwrap();
-    }
-}
-
-#[test]
-fn cluster_render_keeps_numbers_through_filtering_and_global_click_and_pin_targets() {
-    let mut app = AppState {
-        current_study: Some(study(&journal(), 1)),
-        ..Default::default()
-    };
-    let mut table = ClusterTable::default();
-    app.cluster_cache.select(
-        table.cache_key(),
-        crate::state::analysis_job::fixture_result(ClusterResult {
-            labels: vec![-1, 0],
-            n_clusters: 1,
-        }),
-    );
-    let ctx = egui::Context::default();
-    let mut selection = TrialSelection::default();
-    let mut draw =
-        |ui: &mut egui::Ui| table.show(ui, &mut app, &ColorMap::viridis(), &mut selection);
-    frame(&ctx, vec![], &mut draw);
-    let labels = frame(&ctx, vec![], &mut draw);
-    label_rect(&labels, "Trial Number");
-    let number = labels.iter().rev().find(|(text, _)| text == "2").unwrap().1;
-    let pin = label_rect(&labels, "·");
-    click(&ctx, number.center(), &mut draw);
-    assert_eq!(selection.highlighted_trial, Some(5));
-    click(&ctx, pin.center(), |ui| {
-        table.show(ui, &mut app, &ColorMap::viridis(), &mut selection)
-    });
-    assert_eq!(app.pinned_trials, vec![5]);
-}
-
-#[test]
-fn trial_table_header_is_trial_number_in_every_mode() {
-    use crate::state::results::{McdmResult, TopsisResult};
-    use crate::ui::widgets::common::trial_table::{TrialTable, TrialTableMode};
-
-    let mut study = study(&journal(), 1);
-    study.meta.objective_names = study.view.objective_names().to_vec();
-    let mut app = AppState {
-        current_study: Some(study),
-        ..Default::default()
-    };
-    let mut table = TrialTable::default();
-    table.mcdm.controls.weights = vec![1.0];
-    app.cluster_cache.select(
-        table.cluster.cache_key(),
-        crate::state::analysis_job::fixture_result(ClusterResult {
-            labels: vec![0, 0],
-            n_clusters: 1,
-        }),
-    );
-    app.mcdm_cache.select(
-        table.mcdm.controls.cache_key().unwrap(),
-        crate::state::analysis_job::fixture_result(McdmResult::Topsis(TopsisResult {
-            scores: vec![0.25, 0.75],
-            ranked_indices: vec![1, 0],
-            duration_ms: 0.0,
-        })),
-    );
-    for mode in [
-        TrialTableMode::All,
-        TrialTableMode::Cluster,
-        TrialTableMode::Mcdm,
-    ] {
-        table.mode = mode;
-        let mut selection = TrialSelection::default();
-        let ctx = egui::Context::default();
-        frame(&ctx, vec![], |ui| table.show(ui, &mut app, &mut selection));
-        let labels = frame(&ctx, vec![], |ui| table.show(ui, &mut app, &mut selection));
-        let header = label_rect(&labels, "Trial Number");
-        assert!(
-            header.width() <= 110.0,
-            "Header exceeds initial column width in {mode:?}"
-        );
-        assert!(!labels
-            .iter()
-            .any(|(text, _)| text == "Trial" || text == "Trial ID"));
     }
 }
 

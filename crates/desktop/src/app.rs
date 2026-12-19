@@ -98,21 +98,14 @@ impl ComputeSyncKind {
                         .adopt_runtime_state(&global.cluster_scatter);
                     w.cluster_scatter_3d
                         .adopt_runtime_state(&global.cluster_scatter_3d);
-                    w.trial_table
-                        .cluster
-                        .adopt_runtime_state(&global.trial_table.cluster);
                     w.artifact_gallery
                         .adopt_cluster_runtime(&global.artifact_gallery);
                 }
                 Self::Importance => w.importance.adopt_compute_state(&global.importance),
                 Self::Mcdm => {
-                    w.mcdm_chart.adopt_compute_state(&global.mcdm_chart);
                     w.scatter_chart.adopt_compute_state(&global.scatter_chart);
                     w.mcdm_scatter_3d
                         .adopt_compute_state(&global.mcdm_scatter_3d);
-                    w.trial_table
-                        .mcdm
-                        .adopt_compute_state(&global.trial_table.mcdm);
                     w.artifact_gallery
                         .mcdm
                         .adopt_compute_state(&global.artifact_gallery.mcdm);
@@ -1023,15 +1016,10 @@ impl TunnyApp {
                     cluster.insert(widgets.cluster_scatter_3d.cache_key());
                     None
                 }
-                PanelItem::TrialTable => {
-                    cluster.insert(widgets.trial_table.cluster.cache_key());
-                    Some(&widgets.trial_table.mcdm.controls)
-                }
                 PanelItem::Chart(ChartId::ArtifactGallery) => {
                     cluster.insert(widgets.artifact_gallery.cluster_cache_key());
                     Some(&widgets.artifact_gallery.mcdm)
                 }
-                PanelItem::Chart(ChartId::McdmRankChart) => Some(&widgets.mcdm_chart.controls),
                 PanelItem::Chart(ChartId::McdmScatterChart) => {
                     Some(&widgets.scatter_chart.controls)
                 }

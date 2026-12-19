@@ -20,8 +20,9 @@ series in Optimization History and EDF during selection. Pareto comparison
 continues to show each Study's full front.
 
 Filter table rows, gallery cards, ranking entries, and Animation frames before
-applying display limits, pagination, or frame skip. All Trials and PDP observed
-overlays include pinned trials. Animation prefix analysis uses the full Study
+applying display limits, pagination, or frame skip. PDP observed overlays
+include pinned trials. [ADR-0047](0047-select-representative-trials.md)
+removes the earlier pin exception for Trial Table rows and CSV. Animation prefix analysis uses the full Study
 history at the selected frame's trial number, as in ADR-0018.
 
 Use the selected observations for distribution and correlation statistics,
