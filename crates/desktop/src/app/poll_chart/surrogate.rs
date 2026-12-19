@@ -1,10 +1,10 @@
 use std::sync::mpsc;
 
-use crate::state::analysis_job::spawn as spawn_analysis;
-use crate::state::analysis_job::spawn_with_models as spawn_model;
-use crate::state::analysis_job::DeliverySlot as AnalysisKind;
+use crate::app::analysis_job::spawn as spawn_analysis;
+use crate::app::analysis_job::spawn_with_models as spawn_model;
 use crate::state::app_state::AppState;
 use crate::state::messages::AppMessage;
+use crate::state::messages::DeliverySlot as AnalysisKind;
 use crate::ui::widget_states::WidgetStates;
 use tdashboard_analysis::preparation::{FitObjectives, Models, Preparation};
 
@@ -176,7 +176,7 @@ fn surrogate_stage_optimize(
     };
     // The optimization stage requires a trained model.
     let Some(trained) = widgets.surrogate_opt.trained.clone() else {
-        crate::state::analysis_job::supersede(app_state, AnalysisKind::Optimize);
+        crate::app::analysis_job::supersede(app_state, AnalysisKind::Optimize);
         widgets.surrogate_opt.optimizing = false;
         widgets.surrogate_opt.error_message =
             Some("No trained model available. Run Fit & Validate first.".to_string());
@@ -248,7 +248,7 @@ fn surrogate_stage_multi_optimize(
     }
     // Multi-objective optimization stage: requires a set of trained surrogates.
     let Some(multi_trained) = widgets.surrogate_opt.multi_trained.clone() else {
-        crate::state::analysis_job::supersede(app_state, AnalysisKind::MultiOptimize);
+        crate::app::analysis_job::supersede(app_state, AnalysisKind::MultiOptimize);
         widgets.surrogate_opt.optimizing = false;
         widgets.surrogate_opt.error_message =
             Some("No trained multi-objective model. Run Fit & Validate first.".to_string());
@@ -310,7 +310,7 @@ fn surrogate_stage_suggest(
     };
     // Candidate-suggestion stage: requires a trained GP surrogate.
     let Some(trained) = widgets.surrogate_opt.trained.clone() else {
-        crate::state::analysis_job::supersede(app_state, AnalysisKind::Suggest);
+        crate::app::analysis_job::supersede(app_state, AnalysisKind::Suggest);
         widgets.surrogate_opt.suggesting = false;
         widgets.surrogate_opt.error_message =
             Some("No trained model available. Run Fit & Validate first.".to_string());
@@ -364,7 +364,7 @@ fn surrogate_stage_multi_suggest(
     };
     // Multi-objective candidate-suggestion stage (EHVI): requires a set of trained GP surrogates.
     let Some(multi_trained) = widgets.surrogate_opt.multi_trained.clone() else {
-        crate::state::analysis_job::supersede(app_state, AnalysisKind::MultiSuggest);
+        crate::app::analysis_job::supersede(app_state, AnalysisKind::MultiSuggest);
         widgets.surrogate_opt.multi_suggesting = false;
         widgets.surrogate_opt.error_message =
             Some("No trained multi-objective model. Run Fit & Validate first.".to_string());

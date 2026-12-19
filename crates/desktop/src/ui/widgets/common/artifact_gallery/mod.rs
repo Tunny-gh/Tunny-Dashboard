@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
 use crate::io::artifacts::ArtifactEntry;
+use crate::state::cluster::{
+    ClusterCacheKey, ClusterComputeRequest, ClusterSpace, KMeansInitStrategy, KSelectionMode,
+};
 use crate::state::{app_state::AppState, filter::TrialSelection};
 use crate::theme::colormap_name::colormap_from_name;
 use crate::theme::ERROR_COLOR;
-use crate::ui::widgets::cluster_scatter::{
-    ClusterCacheKey, ClusterComputeRequest, ClusterSpace, KMeansInitStrategy, KSelectionMode,
-};
 use crate::ui::widgets::common::cluster_controls::ClusterControls;
 use crate::ui::widgets::mcdm_chart::McdmControls;
 use crate::ui::widgets::trial_detail_modal::{TrialDetailModal, TrialDetailTarget};

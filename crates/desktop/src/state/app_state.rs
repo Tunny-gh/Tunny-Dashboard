@@ -1,9 +1,8 @@
 pub use super::results::*;
 pub use super::types::*;
 
-use crate::ui::widgets::cluster_scatter::ClusterCacheKey;
-use crate::ui::widgets::mcdm_chart::McdmCacheKey;
-use crate::ui::widgets::report_modal::ReportDialogState;
+use crate::state::cluster::ClusterCacheKey;
+use crate::state::mcdm::McdmCacheKey;
 use std::collections::HashMap;
 use tdashboard_analysis::indicators::MoIndicator;
 use tdashboard_analysis::shared::{ResultSelections, SharedResult};
@@ -102,37 +101,6 @@ pub struct AppState {
     /// setting; not reset by clear())
     pub convergence_indicator: MoIndicator,
 
-    // ── CSV import confirmation dialog ──────────────────────────────
-    /// Edit state for the direction/range confirmation dialog shown right after
-    /// loading a flat CSV.
-    /// The dialog is shown while `Some`, and the Study is not activated until confirmed.
-    pub csv_import_settings: Option<CsvImportSettings>,
-
-    // ── File > New confirmation ──────────────────────────────────────
-    /// Whether the confirmation asking to discard the open file and the canvas
-    /// layout is shown. Only raised when there is something to discard; a `New`
-    /// with nothing to lose resets immediately.
-    pub new_confirm_open: bool,
-
-    // ── RDB (PostgreSQL/MySQL) connection URL dialog ─────────────────
-    /// The text currently being entered in the "Open URL…" dialog. `None` means
-    /// hidden, `Some` means shown (the in-progress input string itself, including
-    /// an empty string).
-    pub db_url_dialog: Option<String>,
-
-    // ── R4: self-contained report output (HTML/Markdown/JSON) ──────
-    /// Edit state for the "Report…" dialog. `None` means hidden.
-    pub report_dialog: Option<ReportDialogState>,
-
-    // ── .ghx D&D -> run optimization ────────────────────────────────
-    /// Edit state for the optimization settings dialog opened via .ghx D&D / Open.
-    /// `None` means hidden.
-    pub gh_opt_dialog: Option<GhOptDialogState>,
-    /// Setup dialog for a generic process-integration optimization (Some = shown).
-    pub process_opt_dialog: Option<ProcessOptDialogState>,
-    /// GUI editor for authoring/editing a process-integration definition
-    /// (Some = shown). Independent of the run setup dialog above.
-    pub process_def_builder: Option<ProcessDefBuilderState>,
     /// State of the currently running (or most recently finished) .ghx optimization.
     /// `None` means hidden.
     /// Not cleared by `clear()` on `open_path`'s study switch. This is so the
@@ -180,13 +148,6 @@ impl AppState {
             comparison_base_study: None,
             dark_mode: false,
             convergence_indicator: MoIndicator::Hypervolume,
-            csv_import_settings: None,
-            new_confirm_open: false,
-            db_url_dialog: None,
-            report_dialog: None,
-            gh_opt_dialog: None,
-            process_opt_dialog: None,
-            process_def_builder: None,
             gh_opt_run: None,
             gh_compute_prefs: GhComputePrefs::default(),
         }
@@ -363,7 +324,7 @@ mod tests {
         );
         state.importance_cache.select(
             (0u8, 0, false),
-            crate::state::analysis_job::fixture_result(SensitivityResult {
+            crate::app::analysis_job::fixture_result(SensitivityResult {
                 param_names: vec!["x".to_string()],
                 spearman: vec![vec![0.9]],
                 ..Default::default()
@@ -465,7 +426,6 @@ mod tests {
     #[test]
     fn reset_to_empty_drops_the_open_file_and_its_derived_state() {
         let mut state = make_populated_state();
-        state.new_confirm_open = true;
 
         state.reset_to_empty();
 
@@ -478,7 +438,6 @@ mod tests {
         assert!(state.comparison_colors.is_empty());
         assert!(state.comparison_base_study.is_none());
         assert!(state.pinned_trials.is_empty());
-        assert!(!state.new_confirm_open);
     }
 
     #[test]

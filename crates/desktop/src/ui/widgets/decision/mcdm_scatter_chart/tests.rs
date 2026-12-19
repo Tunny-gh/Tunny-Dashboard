@@ -94,7 +94,7 @@ fn test_cache_not_stale_same_key() {
     use crate::state::types::ColormapName;
     let cmap_name = ColormapName::Viridis;
     let mut chart = McdmScatterChart::default();
-    let result = crate::state::analysis_job::fixture_result(McdmResult::Topsis(make_topsis(100)));
+    let result = crate::app::analysis_job::fixture_result(McdmResult::Topsis(make_topsis(100)));
     assert!(chart.is_cache_stale(100, &result, &cmap_name, 10));
     chart.cache_key = Some(chart.make_cache_key(100, &result, &cmap_name, 10));
     assert!(!chart.is_cache_stale(100, &result, &cmap_name, 10));
@@ -221,7 +221,7 @@ fn accepted_non_primary_scores_refresh_2d_scatter_cache() {
                     r.phi_minus = values.clone();
                     McdmResult::PrometheeII(r)
                 };
-                crate::state::analysis_job::fixture_result(result)
+                crate::app::analysis_job::fixture_result(result)
             })
             .collect();
         assert_eq!(results[0].primary_scores(), results[1].primary_scores());

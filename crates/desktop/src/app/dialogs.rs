@@ -4,11 +4,11 @@ impl TunnyApp {
     /// Renders the "Report…" modal, and on Export confirmation collects a snapshot of
     /// the study and delegates report generation to a background thread (called every
     /// frame from here after `ToolbarAction::OpenReportDialog` starts
-    /// `app_state.report_dialog`).
+    /// `dialogs.report_dialog`).
     pub(super) fn show_report_dialog(&mut self, ctx: &egui::Context) {
         use crate::ui::widgets::report_modal::{self, ReportModalAction};
 
-        let Some(mut dialog) = self.app_state.report_dialog.take() else {
+        let Some(mut dialog) = self.dialogs.report_dialog.take() else {
             return;
         };
         let study_name = self
@@ -44,7 +44,7 @@ impl TunnyApp {
                                 let input = ctx_study.view.input();
                                 let Some(input) = input else {
                                     dialog.error = Some("No acquired Study input".into());
-                                    self.app_state.report_dialog = Some(dialog);
+                                    self.dialogs.report_dialog = Some(dialog);
                                     return;
                                 };
                                 let Some(journal) = self.app_state.journal_studies.as_ref() else {
@@ -69,10 +69,10 @@ impl TunnyApp {
                         }
                     }
                 }
-                self.app_state.report_dialog = Some(dialog);
+                self.dialogs.report_dialog = Some(dialog);
             }
             _ => {
-                self.app_state.report_dialog = Some(dialog);
+                self.dialogs.report_dialog = Some(dialog);
             }
         }
     }
@@ -83,14 +83,12 @@ impl TunnyApp {
     pub(super) fn show_new_confirm_dialog(&mut self, ctx: &egui::Context) {
         use crate::ui::widgets::new_confirm_modal::{self, NewConfirmAction};
 
-        if !self.app_state.new_confirm_open {
+        if !self.dialogs.new_confirm_open {
             return;
         }
         match new_confirm_modal::show(ctx) {
-            // `reset_to_empty` also lowers the flag (it rebuilds AppState), so the
-            // dialog closes along with the reset.
             Some(NewConfirmAction::Confirm) => self.reset_to_empty(),
-            Some(NewConfirmAction::Cancel) => self.app_state.new_confirm_open = false,
+            Some(NewConfirmAction::Cancel) => self.dialogs.new_confirm_open = false,
             // Not decided yet — keep showing it on the next frame.
             None => {}
         }
@@ -101,7 +99,7 @@ impl TunnyApp {
     pub(super) fn show_db_url_dialog(&mut self, ctx: &egui::Context) {
         use crate::ui::widgets::rdb_url_modal::{self, RdbUrlDialogAction};
 
-        let Some(mut input) = self.app_state.db_url_dialog.take() else {
+        let Some(mut input) = self.dialogs.db_url_dialog.take() else {
             return;
         };
         match rdb_url_modal::show(ctx, &mut input) {
@@ -113,7 +111,7 @@ impl TunnyApp {
             }
             None => {
                 // Not confirmed yet. Keep showing it on the next frame.
-                self.app_state.db_url_dialog = Some(input);
+                self.dialogs.db_url_dialog = Some(input);
             }
         }
     }
@@ -123,7 +121,7 @@ impl TunnyApp {
     pub(super) fn show_csv_import_dialog(&mut self, ctx: &egui::Context) {
         use crate::ui::widgets::csv_import_modal::{self, CsvImportAction};
 
-        let Some(mut settings) = self.app_state.csv_import_settings.take() else {
+        let Some(mut settings) = self.dialogs.csv_import_settings.take() else {
             return;
         };
         match csv_import_modal::show(ctx, &mut settings) {
@@ -152,7 +150,7 @@ impl TunnyApp {
             }
             None => {
                 // Not confirmed yet. Keep showing it on the next frame.
-                self.app_state.csv_import_settings = Some(settings);
+                self.dialogs.csv_import_settings = Some(settings);
             }
         }
     }
@@ -200,7 +198,7 @@ impl TunnyApp {
     pub(super) fn show_ghx_opt_dialog(&mut self, ctx: &egui::Context) {
         use crate::ui::widgets::ghx_opt_modal::{self, GhxOptAction};
 
-        let Some(mut dialog) = self.app_state.gh_opt_dialog.take() else {
+        let Some(mut dialog) = self.dialogs.gh_opt_dialog.take() else {
             return;
         };
         match ghx_opt_modal::show(ctx, &mut dialog) {
@@ -214,7 +212,7 @@ impl TunnyApp {
             }
             None => {
                 // Not confirmed yet. Keep showing it on the next frame.
-                self.app_state.gh_opt_dialog = Some(dialog);
+                self.dialogs.gh_opt_dialog = Some(dialog);
             }
         }
     }
@@ -226,13 +224,13 @@ impl TunnyApp {
     pub(super) fn show_process_def_builder(&mut self, ctx: &egui::Context) {
         use crate::ui::widgets::process_def_modal::{self, ProcessDefBuilderAction};
 
-        let Some(mut builder) = self.app_state.process_def_builder.take() else {
+        let Some(mut builder) = self.dialogs.process_def_builder.take() else {
             return;
         };
         match process_def_modal::show(ctx, &mut builder) {
             Some(ProcessDefBuilderAction::Save) => {
                 self.save_process_definition(&mut builder);
-                self.app_state.process_def_builder = Some(builder);
+                self.dialogs.process_def_builder = Some(builder);
             }
             Some(ProcessDefBuilderAction::Optimize) => {
                 // Validate, then hand the definition to the run setup modal.
@@ -240,13 +238,13 @@ impl TunnyApp {
                 if let Err(e) = def.validate() {
                     builder.error = Some(e);
                     builder.status = None;
-                    self.app_state.process_def_builder = Some(builder);
+                    self.dialogs.process_def_builder = Some(builder);
                 } else {
                     let path = builder
                         .source_path
                         .clone()
                         .unwrap_or_else(|| std::path::PathBuf::from("tool_definition.json"));
-                    self.app_state.process_opt_dialog = Some(
+                    self.dialogs.process_opt_dialog = Some(
                         crate::state::app_state::ProcessOptDialogState::new(def, &path),
                     );
                     // Drop the builder to close it.
@@ -254,13 +252,13 @@ impl TunnyApp {
             }
             Some(ProcessDefBuilderAction::Load) => {
                 self.load_into_process_builder(&mut builder);
-                self.app_state.process_def_builder = Some(builder);
+                self.dialogs.process_def_builder = Some(builder);
             }
             Some(ProcessDefBuilderAction::Cancel) => {
                 // Drop the builder to close it.
             }
             None => {
-                self.app_state.process_def_builder = Some(builder);
+                self.dialogs.process_def_builder = Some(builder);
             }
         }
     }
@@ -271,7 +269,7 @@ impl TunnyApp {
     pub(super) fn show_process_opt_dialog(&mut self, ctx: &egui::Context) {
         use crate::ui::widgets::process_opt_modal::{self, ProcessOptAction};
 
-        let Some(mut dialog) = self.app_state.process_opt_dialog.take() else {
+        let Some(mut dialog) = self.dialogs.process_opt_dialog.take() else {
             return;
         };
         match process_opt_modal::show(ctx, &mut dialog) {
@@ -284,7 +282,7 @@ impl TunnyApp {
             }
             None => {
                 // Not confirmed yet. Keep showing it on the next frame.
-                self.app_state.process_opt_dialog = Some(dialog);
+                self.dialogs.process_opt_dialog = Some(dialog);
             }
         }
     }

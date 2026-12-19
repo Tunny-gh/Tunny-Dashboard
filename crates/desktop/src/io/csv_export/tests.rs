@@ -249,7 +249,7 @@ fn importance_csv_has_expected_columns() {
     // Spearman is cache_id=0
     state.importance_cache.select(
         (0u8, 0, false),
-        crate::state::analysis_job::fixture_result(result),
+        crate::app::analysis_job::fixture_result(result),
     );
     widgets.importance.computing = true;
     assert!(build_importance_csv(&state, &widgets).is_none());
@@ -278,7 +278,7 @@ fn all_importance_csv_exports_successful_finite_scores_only_and_preserves_indivi
     for (i, scores) in [(0, vec![0.9, 0.0]), (1, vec![0.3, f64::NAN])] {
         state.importance_cache.select(
             (0, i, false),
-            crate::state::analysis_job::fixture_result(SensitivityResult {
+            crate::app::analysis_job::fixture_result(SensitivityResult {
                 param_names: vec!["x".into(), "y".into()],
                 unsupported_categorical: vec!["cat".into()],
                 spearman: scores.into_iter().map(|score| vec![score]).collect(),
@@ -341,7 +341,7 @@ fn categorical_csv_outputs_are_explicit_for_mixed_and_all_categorical_inputs() {
             let names = if mixed { vec!["x".into()] } else { vec![] };
             state.importance_cache.select(
                 (metric.cache_id(), 1, false),
-                crate::state::analysis_job::fixture_result(SensitivityResult {
+                crate::app::analysis_job::fixture_result(SensitivityResult {
                     param_names: names.clone(),
                     unsupported_categorical: vec!["cat".into()],
                     spearman: if mixed { vec![vec![0.9]] } else { vec![] },
@@ -358,7 +358,7 @@ fn categorical_csv_outputs_are_explicit_for_mixed_and_all_categorical_inputs() {
             );
             state.sensitivity_heatmap_cache.select(
                 (metric.cache_id(), false),
-                crate::state::analysis_job::fixture_result(HeatmapMatrix {
+                crate::app::analysis_job::fixture_result(HeatmapMatrix {
                     param_names: names,
                     unsupported_categorical: vec!["cat".into()],
                     objective_names: vec!["obj".into()],
@@ -389,7 +389,7 @@ fn unsupported_names_do_not_bypass_heatmap_dimension_validation() {
     let widgets = WidgetStates::default();
     state.sensitivity_heatmap_cache.select(
         (0, false),
-        crate::state::analysis_job::fixture_result(HeatmapMatrix {
+        crate::app::analysis_job::fixture_result(HeatmapMatrix {
             param_names: vec!["x".into()],
             unsupported_categorical: vec!["cat".into()],
             objective_names: vec!["obj".into()],
@@ -412,7 +412,7 @@ fn sensitivity_csv_has_objective_columns_in_header() {
     let mut state = AppState::default();
     state.sensitivity_heatmap_cache.select(
         (widgets.sensitivity_heatmap.metric.cache_id(), false),
-        crate::state::analysis_job::fixture_result(HeatmapMatrix {
+        crate::app::analysis_job::fixture_result(HeatmapMatrix {
             param_names: vec!["x".into(), "y".into()],
             unsupported_categorical: vec![],
             objective_names: vec!["f1".into(), "f2".into()],
@@ -471,7 +471,7 @@ fn cluster_csv_includes_cluster_id_column() {
     let key = widgets.cluster_scatter.cache_key();
     state.cluster_cache.select(
         key,
-        crate::state::analysis_job::fixture_result(ClusterResult {
+        crate::app::analysis_job::fixture_result(ClusterResult {
             labels: vec![0, 1],
             n_clusters: 2,
         }),
@@ -618,7 +618,7 @@ fn negative_mcdm_settings_cannot_export_a_cached_uniform_ranking() {
     let key = widgets.scatter_chart.controls.cache_key().unwrap();
     state.mcdm_cache.select(
         key,
-        crate::state::analysis_job::fixture_result(make_topsis_mcdm(0)),
+        crate::app::analysis_job::fixture_result(make_topsis_mcdm(0)),
     );
     assert!(mcdm_result_for_chart(&ChartId::McdmScatterChart, &state, &widgets).is_some());
     for weights in [vec![-1.0, -1.0], vec![f64::NAN, -1.0]] {

@@ -1,7 +1,6 @@
+use crate::state::cluster::{ClusterCacheKey, ClusterComputeRequest, KSelectionMode};
 use crate::state::messages::{AppMessage, ClusterChartSource};
-use crate::ui::widgets::cluster_scatter::{
-    ClusterCacheKey, ClusterComputeRequest, ClusterMatrix, KSelectionMode,
-};
+use tdashboard_analysis::preparation::FeatureData;
 
 pub(super) fn cluster_conditions(
     req: &ClusterComputeRequest,
@@ -20,13 +19,13 @@ pub(super) fn cluster_conditions(
 pub(super) fn run_cluster_compute(
     source: ClusterChartSource,
     req: ClusterComputeRequest,
-    matrix: ClusterMatrix,
+    data: &FeatureData,
 ) -> AppMessage {
     let key = ClusterCacheKey::from_request(&req);
-    let trial_count = matrix.n_rows; // Number of Pareto-front solutions (rows passed to k-means)
-    let n_cols = matrix.n_cols;
+    let trial_count = data.rows.len(); // Number of Pareto-front solutions (rows passed to k-means)
+    let n_cols = data.names.len();
 
-    if !matrix.is_valid_for_clustering() {
+    if trial_count < 2 || n_cols == 0 {
         return cluster_failed(
             source,
             "At least 2 trials and one feature are required.",
@@ -37,11 +36,12 @@ pub(super) fn run_cluster_compute(
         );
     }
 
+    let flat_data: Vec<_> = data.matrix.iter().flatten().copied().collect();
     let init_strategy: tdashboard_analysis::clustering::InitStrategy = req.init_strategy.into();
     let selected_k = match req.k_mode {
         KSelectionMode::ElbowDefault => {
             let elbow = tdashboard_analysis::clustering::estimate_k_elbow(
-                &matrix.flat_data,
+                &flat_data,
                 n_cols,
                 trial_count.min(req.elbow_max_k.clamp(2, 50)),
             );
@@ -61,12 +61,8 @@ pub(super) fn run_cluster_compute(
         );
     }
 
-    let result = tdashboard_analysis::clustering::run_kmeans(
-        selected_k,
-        &matrix.flat_data,
-        n_cols,
-        init_strategy,
-    );
+    let result =
+        tdashboard_analysis::clustering::run_kmeans(selected_k, &flat_data, n_cols, init_strategy);
     if result.labels.len() != trial_count {
         return cluster_failed(
             source,
@@ -80,8 +76,8 @@ pub(super) fn run_cluster_compute(
     }
 
     // Expand Pareto-front labels to cover all trials (solutions not included get -1)
-    let mut full_labels = vec![-1i32; matrix.total_trials];
-    for (matrix_row, &trial_idx) in matrix.target_indices.iter().enumerate() {
+    let mut full_labels = vec![-1i32; data.total_rows];
+    for (matrix_row, &trial_idx) in data.rows.iter().enumerate() {
         if let Some(&label) = result.labels.get(matrix_row) {
             full_labels[trial_idx] = label as i32;
         }

@@ -19,18 +19,17 @@ impl TunnyApp {
     /// and asks for confirmation otherwise.
     pub(super) fn request_new(&mut self) {
         if has_discardable_state(&self.app_state, &self.layout) {
-            self.app_state.new_confirm_open = true;
+            self.dialogs.new_confirm_open = true;
         } else {
             self.reset_to_empty();
         }
     }
 
-    /// Returns to the startup state. [`AppState::reset_to_empty`] covers the data and
-    /// view state; the rest of the session — the canvas layout and every widget's
-    /// settings — lives on the app itself and is dropped here.
+    /// Clears window and canvas state alongside the session reset in [`AppState::reset_to_empty`].
     pub(super) fn reset_to_empty(&mut self) {
         self.latest_artifact_scan_id += 1;
         self.app_state.reset_to_empty();
+        self.dialogs = DialogStates::default();
         self.layout = LayoutState::default();
         self.widget_states = WidgetStates::default();
         self.canvas_widgets.clear();
@@ -123,7 +122,7 @@ impl TunnyApp {
         match std::fs::read_to_string(&path) {
             Ok(text) => match tdashboard_optimization_runner::gh::extract_problem(&text) {
                 Ok(problem) => {
-                    self.app_state.gh_opt_dialog =
+                    self.dialogs.gh_opt_dialog =
                         Some(crate::state::app_state::GhOptDialogState::new(
                             path,
                             text,
@@ -146,7 +145,7 @@ impl TunnyApp {
                     Ok(def) => {
                         let dialog =
                             crate::state::app_state::ProcessOptDialogState::new(def, &path);
-                        self.app_state.process_opt_dialog = Some(dialog);
+                        self.dialogs.process_opt_dialog = Some(dialog);
                     }
                     Err(e) => self.load_error = Some(format!("{}: {e}", path.display())),
                 }

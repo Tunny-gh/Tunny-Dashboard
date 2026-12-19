@@ -1,7 +1,8 @@
-use super::compute::normalize_weights;
 use super::controls::McdmTopN;
 use super::*;
+use crate::state::mcdm::{McdmCacheKey, McdmComputeRequest};
 use crate::state::results::{McdmMethod, WeightMode};
+use tdashboard_analysis::mcdm::normalize_weights;
 
 #[test]
 fn mcdm_top_n_values() {

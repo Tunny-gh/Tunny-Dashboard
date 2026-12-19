@@ -1,8 +1,9 @@
-use crate::state::analysis_job::{spawn as spawn_analysis, DeliverySlot as AnalysisKind};
+use crate::app::analysis_job::spawn as spawn_analysis;
 use crate::state::app_state::AppState;
 #[cfg(test)]
 use crate::state::app_state::Direction;
 use crate::state::layout_state::ChartId;
+use crate::state::messages::DeliverySlot as AnalysisKind;
 use crate::state::messages::{AppMessage, ClusterChartSource, McdmChartSource};
 use crate::ui::widget_states::WidgetStates;
 use std::sync::mpsc;
@@ -15,7 +16,6 @@ mod surrogate;
 #[cfg(test)]
 mod tests;
 use cluster::*;
-pub(crate) use compute::numeric_param_names;
 use compute::*;
 use mcdm::*;
 use surrogate::*;
@@ -42,7 +42,7 @@ pub(crate) fn poll_chart_work(
             poll_mcdm_charts(app_state, widgets, chart_id, tx)
         }
         ChartId::RepresentativeSelection2D | ChartId::RepresentativeSelection3D => {
-            widgets.representatives.poll(app_state, tx)
+            poll_representatives(app_state, widgets, tx)
         }
         ChartId::ArtifactGallery => poll_artifact_gallery(app_state, widgets, tx),
         ChartId::ObservedContour => poll_observed_contour(app_state, widgets, tx),
@@ -52,6 +52,55 @@ pub(crate) fn poll_chart_work(
         ChartId::SurrogateCompare => poll_surrogate_compare(app_state, widgets, tx),
         _ => {}
     }
+}
+
+fn poll_representatives(
+    app_state: &AppState,
+    widgets: &mut WidgetStates,
+    tx: &mpsc::SyncSender<AppMessage>,
+) {
+    use tdashboard_analysis::pareto::ParetoResult;
+    use tdashboard_analysis::representatives::{self, Population};
+
+    let Some(snapshot) = widgets.representatives.take_request() else {
+        return;
+    };
+    let settings = snapshot.settings;
+    let pins = snapshot.pins.clone();
+    let selected = snapshot.selected.clone();
+    let subset = selected.as_ref().map(|ids| {
+        let mut ids: Vec<_> = ids.iter().copied().map(u64::from).collect();
+        ids.sort_unstable();
+        ids
+    });
+    widgets.representatives.computing = true;
+    spawn_analysis(
+        app_state,
+        tx.clone(),
+        AnalysisKind::Representatives,
+        (
+            format!("{settings:?}"),
+            pins.iter().copied().map(u64::from).collect::<Vec<_>>(),
+            subset,
+        ),
+        Preparation::Representatives {
+            pareto: settings.population == Population::Pareto,
+        },
+        move |prepared| {
+            let front = prepared
+                .dependencies()
+                .first()
+                .and_then(|d| d.payload::<ParetoResult>())
+                .and_then(Result::ok);
+            AppMessage::RepresentativesDone(representatives::select(
+                &prepared.tables()[0].dataframe,
+                settings,
+                front.as_ref().map(|p| p.pareto_indices.as_slice()),
+                selected.as_deref(),
+                &pins,
+            ))
+        },
+    );
 }
 
 fn poll_convergence_indicators(
@@ -170,7 +219,7 @@ fn poll_importance_chart(
             .contains_key(&(metric.cache_id(), obj_idx, feasible_only))
     };
     if cached {
-        crate::state::analysis_job::supersede(app_state, AnalysisKind::Importance);
+        crate::app::analysis_job::supersede(app_state, AnalysisKind::Importance);
         widgets.importance.finish_objective(None);
         return;
     }
@@ -241,7 +290,7 @@ fn poll_sensitivity_heatmap(
         .sensitivity_heatmap_cache
         .contains_key(&(metric.cache_id(), feasible_only))
     {
-        crate::state::analysis_job::supersede(app_state, AnalysisKind::Heatmap);
+        crate::app::analysis_job::supersede(app_state, AnalysisKind::Heatmap);
         widgets.sensitivity_heatmap.computing = false;
         return;
     }
@@ -276,7 +325,7 @@ fn poll_pdp_chart(
         req.feasible_only,
     );
     if let Some(cached) = widgets.pdp_chart.cache.get(&key) {
-        crate::state::analysis_job::supersede(app_state, AnalysisKind::Pdp1d);
+        crate::app::analysis_job::supersede(app_state, AnalysisKind::Pdp1d);
         widgets.pdp_chart.result = Some(cached.clone());
         widgets.pdp_chart.computing = false;
         return;
@@ -363,11 +412,11 @@ fn poll_pdp_chart_2d(
 
 fn dispatch_cluster(
     app_state: &AppState,
-    req: crate::ui::widgets::cluster_scatter::ClusterComputeRequest,
+    req: crate::state::cluster::ClusterComputeRequest,
     source: ClusterChartSource,
     tx: &mpsc::SyncSender<AppMessage>,
 ) {
-    use crate::ui::widgets::cluster_scatter::{ClusterMatrix, ClusterSpace, KSelectionMode};
+    use crate::state::cluster::{ClusterSpace, KSelectionMode};
     let space = match req.target_space {
         ClusterSpace::Variable => FeatureSpace::Parameters,
         ClusterSpace::Objective => FeatureSpace::Objectives,
@@ -380,20 +429,7 @@ fn dispatch_cluster(
         AnalysisKind::Cluster(source),
         cluster_conditions(&req),
         Preparation::Cluster { space, manual_k },
-        move |p| {
-            let data = p.data().features();
-            run_cluster_compute(
-                source,
-                req,
-                ClusterMatrix {
-                    flat_data: data.matrix.iter().flatten().copied().collect(),
-                    n_rows: data.rows.len(),
-                    n_cols: data.names.len(),
-                    total_trials: data.total_rows,
-                    target_indices: data.rows.clone(),
-                },
-            )
-        },
+        move |p| run_cluster_compute(source, req, p.data().features()),
     );
 }
 fn poll_cluster_scatter(

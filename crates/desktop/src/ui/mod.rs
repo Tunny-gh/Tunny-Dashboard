@@ -12,10 +12,10 @@ pub use canvas::main_canvas;
 // Chart pipeline
 mod chart;
 pub use chart::chart_registry;
-pub use chart::poll_chart;
 pub use chart::render_chart;
 
 // Shared
+pub mod dialog_states;
 pub mod help;
 pub mod layout;
 mod widget_outline;

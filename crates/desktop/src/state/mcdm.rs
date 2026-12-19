@@ -1,4 +1,5 @@
 use crate::state::results::{McdmMethod, WeightMode};
+use tdashboard_analysis::mcdm::normalize_weights;
 
 /// MCDM compute request payload
 pub struct McdmComputeRequest {
@@ -68,9 +69,4 @@ impl McdmCacheKey {
     pub fn from_request(req: &McdmComputeRequest, weight_mode: WeightMode) -> Result<Self, String> {
         Self::from_settings(req.method, weight_mode, &req.weights, req.v)
     }
-}
-
-/// Returns normalized weights (delegates to `tdashboard_analysis::mcdm::normalize_weights`).
-pub fn normalize_weights(weights: &[f64]) -> Result<Vec<f64>, String> {
-    tdashboard_analysis::mcdm::normalize_weights(weights)
 }
