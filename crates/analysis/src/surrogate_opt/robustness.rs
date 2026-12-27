@@ -251,7 +251,7 @@ pub fn robustness_analysis(
         median: crate::statistics::quantile(&sorted, 0.5),
         p95: crate::statistics::quantile(&sorted, 0.95),
         samples,
-        feasibility_rate: has_constraints.then(|| feas_sum / n),
+        feasibility_rate: has_constraints.then_some(feas_sum / n),
         clipped_fraction: clipped_count as f64 / n,
         success_rate,
         sigma_level,

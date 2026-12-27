@@ -40,156 +40,6 @@ pub(super) fn selected_count(count: usize, skip: usize) -> usize {
     1 + (count - 1) / stride + usize::from(!(count - 1).is_multiple_of(stride))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::super::data::{Frame, Prefix};
-    use super::*;
-
-    fn input(events: Vec<egui::Event>) -> egui::RawInput {
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1000.0, 800.0),
-            )),
-            events,
-            ..Default::default()
-        }
-    }
-    fn fixture(ctx: &egui::Context, controller: &mut ExportController, path: std::path::PathBuf) {
-        let study = super::super::tests::study(
-            &[(70, 0, vec![1.0], vec![])],
-            vec![crate::state::types::Direction::Minimize],
-            false,
-        );
-        let data = Arc::new(Data::new(
-            study,
-            vec![Frame {
-                row: 0,
-                number: 0,
-                entry: crate::io::artifacts::ArtifactEntry {
-                    path: "unused.png".into(),
-                    filename: "unused.png".into(),
-                    mimetype: "image/png".into(),
-                },
-            }],
-        ));
-        let mut request = Some(Request {
-            data: data.clone(),
-            presentation: Presentation::default(),
-            size: egui::vec2(400.0, 300.0),
-            display_duration_ms: 330,
-            selected: vec![0],
-            scope: (0, 0, 0),
-            looping: true,
-            path,
-            visuals: egui::Visuals::light(),
-        });
-        let _ = ctx.run_ui(input(vec![]), |ui| {
-            if let Some(request) = request.take() {
-                controller.start(ui.ctx(), 11, request, 1.0);
-            }
-        });
-        controller.session.as_mut().unwrap().ready = Some(ReadyFrame {
-            index: 0,
-            texture: Arc::new(ctx.load_texture(
-                "fixture",
-                egui::ColorImage::filled([2, 2], egui::Color32::BLUE),
-                egui::TextureOptions::LINEAR,
-            )),
-            prefix: Arc::new(Prefix::new(&data, 0)),
-        });
-        for _ in 0..4 {
-            let _ = ctx.run_ui(input(vec![]), |ui| controller.show(ui.ctx()));
-            if controller.session.as_ref().unwrap().pending.is_some() {
-                break;
-            }
-        }
-        assert!(controller.session.as_ref().unwrap().pending.is_some());
-    }
-    fn finish(ctx: &egui::Context, controller: &mut ExportController) -> Result<bool, String> {
-        let start = Instant::now();
-        loop {
-            let _ = ctx.run_ui(input(vec![]), |ui| {
-                controller.logic(ui.ctx());
-                controller.show(ui.ctx());
-            });
-            if let Some((owner, result)) = controller.take_completed() {
-                assert_eq!(owner, 11);
-                return result;
-            }
-            assert!(start.elapsed() < Duration::from_secs(5));
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
-
-    #[test]
-    fn screenshot_requires_matching_export_and_frame_acknowledgment() {
-        let ctx = egui::Context::default();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("out.gif");
-        let mut controller = ExportController::default();
-        fixture(&ctx, &mut controller, path.clone());
-        let token = controller.session.as_ref().unwrap().pending.unwrap().0;
-        let image = Arc::new(egui::ColorImage::filled([1000, 800], egui::Color32::BLUE));
-        let wrong = CaptureToken {
-            export: token.export,
-            frame: token.frame + 1,
-        };
-        let _ = ctx.run_ui(
-            input(vec![egui::Event::Screenshot {
-                viewport_id: egui::ViewportId::ROOT,
-                user_data: egui::UserData::new(wrong),
-                image: image.clone(),
-            }]),
-            |ui| controller.logic(ui.ctx()),
-        );
-        assert_eq!(
-            controller.session.as_ref().unwrap().pending.unwrap().0,
-            token
-        );
-        assert!(!path.exists());
-        let _ = ctx.run_ui(
-            input(vec![egui::Event::Screenshot {
-                viewport_id: egui::ViewportId::ROOT,
-                user_data: egui::UserData::new(token),
-                image,
-            }]),
-            |ui| controller.logic(ui.ctx()),
-        );
-        assert!(finish(&ctx, &mut controller).unwrap());
-        let image = image::open(&path).unwrap().into_rgba8();
-        assert_eq!(image.dimensions(), (400, 300));
-        assert_eq!(image.get_pixel(10, 10).0, [0, 0, 255, 255]);
-    }
-
-    #[test]
-    fn cancel_and_capture_timeout_clear_session_without_publishing() {
-        for timeout in [false, true] {
-            let ctx = egui::Context::default();
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("out.gif");
-            std::fs::write(&path, b"previous").unwrap();
-            let mut controller = ExportController::default();
-            fixture(&ctx, &mut controller, path.clone());
-            let session = controller.session.as_mut().unwrap();
-            if timeout {
-                session.pending.as_mut().unwrap().1 = Instant::now() - Duration::from_secs(11);
-            } else {
-                session.cancel.store(true, Ordering::Release);
-            }
-            let result = finish(&ctx, &mut controller);
-            if timeout {
-                assert!(result.unwrap_err().contains("timed out"));
-            } else {
-                assert!(!result.unwrap());
-            }
-            assert!(!controller.active());
-            assert_eq!(std::fs::read(&path).unwrap(), b"previous");
-            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CaptureToken {
     export: u64,
@@ -636,5 +486,155 @@ impl ExportController {
             }
         }
         ctx.request_repaint_after(Duration::from_millis(20));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::data::{Frame, Prefix};
+    use super::*;
+
+    fn input(events: Vec<egui::Event>) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 800.0),
+            )),
+            events,
+            ..Default::default()
+        }
+    }
+    fn fixture(ctx: &egui::Context, controller: &mut ExportController, path: std::path::PathBuf) {
+        let study = super::super::tests::study(
+            &[(70, 0, vec![1.0], vec![])],
+            vec![crate::state::types::Direction::Minimize],
+            false,
+        );
+        let data = Arc::new(Data::new(
+            study,
+            vec![Frame {
+                row: 0,
+                number: 0,
+                entry: crate::io::artifacts::ArtifactEntry {
+                    path: "unused.png".into(),
+                    filename: "unused.png".into(),
+                    mimetype: "image/png".into(),
+                },
+            }],
+        ));
+        let mut request = Some(Request {
+            data: data.clone(),
+            presentation: Presentation::default(),
+            size: egui::vec2(400.0, 300.0),
+            display_duration_ms: 330,
+            selected: vec![0],
+            scope: (0, 0, 0),
+            looping: true,
+            path,
+            visuals: egui::Visuals::light(),
+        });
+        let _ = ctx.run_ui(input(vec![]), |ui| {
+            if let Some(request) = request.take() {
+                controller.start(ui.ctx(), 11, request, 1.0);
+            }
+        });
+        controller.session.as_mut().unwrap().ready = Some(ReadyFrame {
+            index: 0,
+            texture: Arc::new(ctx.load_texture(
+                "fixture",
+                egui::ColorImage::filled([2, 2], egui::Color32::BLUE),
+                egui::TextureOptions::LINEAR,
+            )),
+            prefix: Arc::new(Prefix::new(&data, 0)),
+        });
+        for _ in 0..4 {
+            let _ = ctx.run_ui(input(vec![]), |ui| controller.show(ui.ctx()));
+            if controller.session.as_ref().unwrap().pending.is_some() {
+                break;
+            }
+        }
+        assert!(controller.session.as_ref().unwrap().pending.is_some());
+    }
+    fn finish(ctx: &egui::Context, controller: &mut ExportController) -> Result<bool, String> {
+        let start = Instant::now();
+        loop {
+            let _ = ctx.run_ui(input(vec![]), |ui| {
+                controller.logic(ui.ctx());
+                controller.show(ui.ctx());
+            });
+            if let Some((owner, result)) = controller.take_completed() {
+                assert_eq!(owner, 11);
+                return result;
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn screenshot_requires_matching_export_and_frame_acknowledgment() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.gif");
+        let mut controller = ExportController::default();
+        fixture(&ctx, &mut controller, path.clone());
+        let token = controller.session.as_ref().unwrap().pending.unwrap().0;
+        let image = Arc::new(egui::ColorImage::filled([1000, 800], egui::Color32::BLUE));
+        let wrong = CaptureToken {
+            export: token.export,
+            frame: token.frame + 1,
+        };
+        let _ = ctx.run_ui(
+            input(vec![egui::Event::Screenshot {
+                viewport_id: egui::ViewportId::ROOT,
+                user_data: egui::UserData::new(wrong),
+                image: image.clone(),
+            }]),
+            |ui| controller.logic(ui.ctx()),
+        );
+        assert_eq!(
+            controller.session.as_ref().unwrap().pending.unwrap().0,
+            token
+        );
+        assert!(!path.exists());
+        let _ = ctx.run_ui(
+            input(vec![egui::Event::Screenshot {
+                viewport_id: egui::ViewportId::ROOT,
+                user_data: egui::UserData::new(token),
+                image,
+            }]),
+            |ui| controller.logic(ui.ctx()),
+        );
+        assert!(finish(&ctx, &mut controller).unwrap());
+        let image = image::open(&path).unwrap().into_rgba8();
+        assert_eq!(image.dimensions(), (400, 300));
+        assert_eq!(image.get_pixel(10, 10).0, [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn cancel_and_capture_timeout_clear_session_without_publishing() {
+        for timeout in [false, true] {
+            let ctx = egui::Context::default();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("out.gif");
+            std::fs::write(&path, b"previous").unwrap();
+            let mut controller = ExportController::default();
+            fixture(&ctx, &mut controller, path.clone());
+            let session = controller.session.as_mut().unwrap();
+            if timeout {
+                session.pending.as_mut().unwrap().1 = Instant::now() - Duration::from_secs(11);
+            } else {
+                session.cancel.store(true, Ordering::Release);
+            }
+            let result = finish(&ctx, &mut controller);
+            if timeout {
+                assert!(result.unwrap_err().contains("timed out"));
+            } else {
+                assert!(!result.unwrap());
+            }
+            assert!(!controller.active());
+            assert_eq!(std::fs::read(&path).unwrap(), b"previous");
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 }
