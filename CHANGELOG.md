@@ -11,6 +11,8 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ## [Unreleased]
 
+## [0.3.0]
+
 ### Added
 
 - **Pareto Only** in Parallel Coordinates and Pareto Scatter 2D/3D intersects
@@ -468,6 +470,7 @@ and `Security` as needed — omit headings that have nothing under them.
 - Reversed the Rank Plot colormap display so Best (rank 0) uses the high end and
   Worst (rank 1) uses the low end, matching the color-bar labels.
 
-[Unreleased]: https://github.com/Tunny-gh/Tunny-Dashboard/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Tunny-gh/Tunny-Dashboard/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Tunny-gh/Tunny-Dashboard/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/Tunny-gh/Tunny-Dashboard/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/Tunny-gh/Tunny-Dashboard/compare/v0.1.1...v0.1.2
