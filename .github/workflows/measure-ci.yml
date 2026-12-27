@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [level1, graphics, matrix, gp]
+        profile: [current, graphicsOnly, graphicsOnlyRepeat]
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -35,19 +35,9 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $env:GITHUB_WORKSPACE 'libs')
           Get-CimInstance Win32_Processor | Format-Table Name, NumberOfLogicalProcessors
           rustc --version
-          $level = if ($env:PROFILE -in 'level1','graphics') { 1 } else { 0 }
-          Add-Content Cargo.toml -Value "`n[profile.ci-test.package.`"*`"]`nopt-level = $level"
-          if ($env:PROFILE -eq 'graphics') {
+          if ($env:PROFILE -ne 'current') {
             foreach ($crate in 'naga','wgpu-core','wgpu-hal','vello_cpu','egui','eframe') {
               Add-Content Cargo.toml -Value "`n[profile.ci-test.package.$crate]`nopt-level = 0"
-            }
-          }
-          if ($env:PROFILE -in 'matrix','gp') {
-            $crates = @('egobox-moe','egobox-gp','ndarray','matrixmultiply')
-            if ($env:PROFILE -eq 'matrix') { $crates += 'faer','linfa-clustering' }
-            foreach ($crate in $crates) {
-              $opt = if ($env:PROFILE -eq 'gp' -and $crate -ne 'egobox-moe') { 2 } else { 1 }
-              Add-Content Cargo.toml -Value "`n[profile.ci-test.package.$crate]`nopt-level = $opt"
             }
           }
           git diff -- Cargo.toml
