@@ -97,7 +97,11 @@ cargo build --workspace --release
 Builds an optimized release binary. The executable will be at:
 
 - Windows: `target/release/TunnyDashboard.exe`
-- Linux/macOS: `target/release/TunnyDashboard`
+- macOS (Apple Silicon): `target/release/TunnyDashboard`
+
+Windows x64 and macOS arm64 are the supported desktop targets. Linux is
+used for CI tooling. Native AccessKit integration is enabled only on the
+supported targets.
 
 ### Build Specific Workspace Members
 
@@ -143,7 +147,21 @@ Rust library `tunny_dashboard`; package selectors and executable names are uncha
 
 ## Development Commands
 
-CI is defined in [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Commands marked **CI** are run by CI with the exact flags shown below; unmarked commands are local-only conveniences.
+The [Rust workflow](.github/workflows/ci.yml) runs on pull requests to
+`main` and pushes to `main`. It skips changes limited to root Markdown files,
+`docs/`, the PR template, Dependabot configuration, or the audit workflow.
+The [security audit](.github/workflows/audit.yml) runs on PRs and pushes
+to `main`, including audit tool updates.
+
+Eligible PRs always run Clippy and the Windows workspace tests. Merging
+cancels any unfinished Rust and audit runs for that PR. On the separate
+push to `main`, an exact Cargo cache hit on Linux skips Clippy and an exact
+hit on Windows skips the build and tests. Each platform still runs its
+checks on a partial hit or miss. Formatting and the audit are independent
+of cache hits. Wait for PR checks before merging to verify source changes.
+
+Commands marked **CI** use the exact flags shown below. Unmarked commands
+are local conveniences.
 
 ### Run Tests
 
@@ -155,6 +173,9 @@ cargo test --workspace --locked --profile ci-test --timings
 
 The `cargo-timings-windows` artifact shows the time spent compiling each build
 unit. Pull requests can restore Cargo caches saved by CI runs on `main`.
+The `ci-test` profile omits debug symbols and incremental build data. It keeps
+numerical code optimized and compiles the desktop crate at optimization level
+0. Use the default development profile for local debugging.
 
 Local only (quicker feedback, uses the default dev profile):
 
@@ -200,8 +221,16 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 **CI** (see the `audit` job; requires `cargo-audit` to be installed locally):
 
 ```bash
-cargo audit
+pwsh -NoProfile -File .github/scripts/audit.ps1
 ```
+
+The audit checks each release target and the Linux/BSD dependency trees
+separately. It fails if any of them includes `zbus`. Cargo records the Unix
+adapter of `accesskit_winit` in the cross-platform lockfile even when no
+individual build selects it. Plain `cargo audit` therefore still reports
+[RUSTSEC-2026-0724](https://github.com/RustSec/advisory-db/blob/main/crates/zbus/RUSTSEC-2026-0724.md).
+The script excludes only that advisory after checking the trees. Remove
+the exception when the locked adapter uses a patched `zbus` or drops it.
 
 ### Run the Application
 
@@ -240,8 +269,10 @@ Remove-Item Env:\TUNNY_NATIVE_CAPTURE_CHECK
 Optional `TUNNY_NATIVE_CAPTURE_FRAMES` (default 3) and
 `TUNNY_NATIVE_CAPTURE_SCALE` (default 1) exercise longer sequences and canvas
 scaling. `TUNNY_NATIVE_CAPTURE_OUTPUT` keeps the generated GIF at a chosen path;
-otherwise the test uses a temporary directory. Without the opt-in variable, the
-native check is skipped so the normal workspace test command works headlessly.
+otherwise the test uses a temporary directory. The workspace test command
+excludes this interactive harness. Select it explicitly with `--test
+artifact_animation_native` as shown above. Without the opt-in variable the
+explicit command builds the harness and skips the native check.
 
 `TUNNY_NATIVE_CAPTURE_SKIP` (default 0) checks shared preview/GIF sampling,
 including an appended final frame. The harness first plays the selected live

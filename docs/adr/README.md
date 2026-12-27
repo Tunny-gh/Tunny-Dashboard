@@ -117,3 +117,5 @@ order:
 | 0047 | [Select representative trials around fixed pins](0047-select-representative-trials.md) | Accepted | 2026-12-18 |
 | 0048 | [Filter by the Study Pareto front](0048-filter-by-study-pareto-front.md) | Accepted | 2026-12-19 |
 | 0049 | [Local artifact previews](0049-local-artifact-previews.md) | Accepted | 2026-12-19 |
+| 0050 | [Reduce repeated desktop builds in CI](0050-reduce-repeated-desktop-builds-in-ci.md) | Proposed | 2026-12-27 |
+| 0051 | [Keep zbus out of desktop builds](0051-keep-zbus-out-of-desktop-builds.md) | Proposed | 2026-12-27 |
