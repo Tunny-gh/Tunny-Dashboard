@@ -4,9 +4,16 @@ on:
   pull_request:
     branches:
       - main
+    paths-ignore: &non-build-files
+      - '*.md'
+      - 'docs/**'
+      - '.github/pull_request_template.md'
+      - '.github/dependabot.yml'
+      - '.github/workflows/audit.yml'
   push:
     branches:
       - main
+    paths-ignore: *non-build-files
 
 # Cancel superseded runs for the same ref (e.g. new pushes to a PR branch).
 concurrency:
@@ -45,22 +52,6 @@ jobs:
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-  audit:
-    name: Security Audit
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Install cargo-audit
-        uses: taiki-e/install-action@v2.91.7
-        with:
-          tool: cargo-audit
-
-      - name: Audit dependencies
-        run: cargo audit
 
   build-test:
     name: Build & Test (windows-latest)
@@ -104,14 +95,6 @@ jobs:
         shell: pwsh
         run: Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $env:GITHUB_WORKSPACE 'libs')
 
-      # `cargo test` compiles every target (incl. the binary), so this both
-      # verifies the build and runs the tests in a single pass — no redundant
-      # cross-profile recompile of the heavy dependency graph.
-      # Uses the `ci-test` profile (see root Cargo.toml): it's `dev` plus
-      # opt-level=1 for our own crates, which cuts the surrogate-opt test
-      # suite (real GP fits / CV loops) from ~270s to ~20s. Kept as a
-      # separate profile (rather than raising profile.dev) so local
-      # `cargo build`/`cargo test` incremental compiles stay fast.
       - name: Build & Test
         run: cargo test --workspace --locked --profile ci-test --timings
 

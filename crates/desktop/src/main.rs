@@ -1,17 +1,10 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod app;
-mod cli;
-mod io;
-mod licenses;
-mod state;
-#[cfg(test)]
-#[path = "../tests/common/mod.rs"]
-mod test_support;
-mod theme;
-mod ui;
-
-use cli::CliAction;
+use tunny_dashboard::{
+    app,
+    cli::{self, CliAction},
+    io,
+};
 
 fn load_app_icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/TunnyIcon.png"))

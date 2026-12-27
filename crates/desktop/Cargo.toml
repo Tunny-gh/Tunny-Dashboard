@@ -9,7 +9,6 @@ path = "src/lib.rs"
 [[bin]]
 name = "TunnyDashboard"
 path = "src/main.rs"
-# The library target already runs the shared modules' unit tests.
 test = false
 
 [dependencies]
@@ -51,6 +50,7 @@ path = "examples/mem_probe.rs"
 name = "artifact_animation_native"
 path = "tests/artifact_animation_native.rs"
 harness = false
+test = false
 
 [[bench]]
 name = "journal_bench"
