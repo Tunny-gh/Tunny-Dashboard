@@ -166,6 +166,9 @@ and `Security` as needed — omit headings that have nothing under them.
 
 ### Security
 
+- Remove `zbus` from Linux and BSD desktop builds by updating the file
+  dialog backend and disabling native AccessKit integration on those
+  unsupported platforms. Windows and macOS retain native accessibility.
 - Update the bundled SQLite, zlib, and URL parsing dependencies to patched
   releases. Update the Gaussian process dependencies to remove the unused ZIP
   dependency.

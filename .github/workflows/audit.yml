@@ -30,4 +30,4 @@ jobs:
           tool: cargo-audit
 
       - name: Audit dependencies
-        run: cargo audit
+        run: pwsh -NoProfile -File .github/scripts/audit.ps1
