@@ -1,0 +1,64 @@
+name: Measure dependency profiles
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.head_ref == 'codex/measure-ci-dependency-profiles'
+    name: Dependencies ${{ matrix.profile }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [current, level1, level0, numerical]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache/restore@v6
+        with:
+          path: libs
+          key: lgbm-v2-windows-latest-v4.6.0-${{ hashFiles('libs/lib_lightgbm.def') }}
+          fail-on-cache-miss: true
+
+      - name: Configure runner
+        shell: pwsh
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $env:GITHUB_WORKSPACE 'libs')
+          Get-CimInstance Win32_Processor | Format-Table Name, NumberOfLogicalProcessors
+          rustc --version
+          if ($env:PROFILE -ne 'current') {
+            $level = if ($env:PROFILE -eq 'level1') { 1 } else { 0 }
+            Add-Content Cargo.toml -Value "`n[profile.ci-test.package.`"*`"]`nopt-level = $level"
+          }
+          if ($env:PROFILE -eq 'numerical') {
+            foreach ($crate in 'egobox-moe','egobox-gp','faer','ndarray','linfa-clustering') {
+              Add-Content Cargo.toml -Value "`n[profile.ci-test.package.$crate]`nopt-level = 1"
+            }
+          }
+          git diff -- Cargo.toml
+
+      - name: Cold workspace
+        run: cargo test --workspace --locked --profile ci-test --timings
+
+      - name: Remove only workspace packages on the disposable runner
+        run: cargo clean --profile ci-test --locked -p tdashboard-study -p tdashboard-io -p tdashboard-analysis -p tdashboard-optimization-runner -p tdashboard-mcp -p tunny-dashboard
+
+      - name: Reuse compiled dependencies
+        run: cargo test --workspace --locked --profile ci-test --timings
+
+      - name: Upload timings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: timings-${{ matrix.profile }}
+          path: target/cargo-timings/cargo-timing-*.html
+          retention-days: 7
