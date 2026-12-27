@@ -97,7 +97,11 @@ cargo build --workspace --release
 Builds an optimized release binary. The executable will be at:
 
 - Windows: `target/release/TunnyDashboard.exe`
-- Linux/macOS: `target/release/TunnyDashboard`
+- macOS (Apple Silicon): `target/release/TunnyDashboard`
+
+Windows x64 and macOS arm64 are the supported desktop targets. Linux is
+used for CI tooling. Native AccessKit integration is enabled only on the
+supported targets.
 
 ### Build Specific Workspace Members
 
@@ -217,8 +221,16 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 **CI** (see the `audit` job; requires `cargo-audit` to be installed locally):
 
 ```bash
-cargo audit
+pwsh -NoProfile -File .github/scripts/audit.ps1
 ```
+
+The audit checks each release target and the Linux/BSD dependency trees
+separately. It fails if any of them includes `zbus`. Cargo records the Unix
+adapter of `accesskit_winit` in the cross-platform lockfile even when no
+individual build selects it. Plain `cargo audit` therefore still reports
+[RUSTSEC-2026-0724](https://github.com/RustSec/advisory-db/blob/main/crates/zbus/RUSTSEC-2026-0724.md).
+The script excludes only that advisory after checking the trees. Remove
+the exception when the locked adapter uses a patched `zbus` or drops it.
 
 ### Run the Application
 
