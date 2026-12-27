@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
     branches:
       - main
     paths-ignore: &non-build-files
@@ -15,9 +16,9 @@ on:
       - main
     paths-ignore: *non-build-files
 
-# Cancel superseded runs for the same ref (e.g. new pushes to a PR branch).
+# A merged PR has the base ref, so use its number to cancel only its own runs.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event.action != 'closed' || github.event.pull_request.merged) && github.event.number || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -28,6 +29,7 @@ env:
 jobs:
   lint:
     name: Format & Clippy
+    if: &run-checks github.event.action != 'closed'
     # clippy is check-only (no final link), so it runs on Linux without the
     # native LightGBM library.
     runs-on: ubuntu-latest
@@ -42,6 +44,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache Cargo build artifacts
+        id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
           # Caches saved on main are available to every PR targeting it.
@@ -51,10 +54,12 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy
+        if: &needs-build github.event_name == 'pull_request' || steps.rust-cache.outputs.cache-hit != 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   build-test:
     name: Build & Test (windows-latest)
+    if: *run-checks
     runs-on: windows-latest
 
     steps:
@@ -65,11 +70,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Cargo build artifacts
+        id: rust-cache
         uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Cache LightGBM native library
+        if: *needs-build
         id: lgbm-cache
         uses: actions/cache@v6
         with:
@@ -78,11 +85,11 @@ jobs:
 
       # --- Windows: download the DLL and generate the MSVC import library ---
       - name: Setup MSVC environment (Windows)
-        if: steps.lgbm-cache.outputs.cache-hit != 'true'
+        if: &needs-lightgbm steps.lgbm-cache.outcome == 'success' && steps.lgbm-cache.outputs.cache-hit != 'true'
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Provision LightGBM (Windows)
-        if: steps.lgbm-cache.outputs.cache-hit != 'true'
+        if: *needs-lightgbm
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force libs | Out-Null
@@ -92,14 +99,17 @@ jobs:
           lib /def:libs/lib_lightgbm.def /machine:x64 /out:libs/lib_lightgbm.lib
 
       - name: Add LightGBM to the test PATH (Windows)
+        if: *needs-build
         shell: pwsh
         run: Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $env:GITHUB_WORKSPACE 'libs')
 
       - name: Build & Test
+        id: tests
+        if: *needs-build
         run: cargo test --workspace --locked --profile ci-test --timings
 
       - name: Upload Cargo build timings
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7
         with:
           name: cargo-timings-windows

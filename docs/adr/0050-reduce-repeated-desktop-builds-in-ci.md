@@ -29,14 +29,22 @@ profile because CI uses disposable runners and caches dependencies.
 Run the dependency audit independently on every PR to main and every push
 to main. Skip the Rust workflow for documentation and selected repository
 metadata changes, including updates confined to the audit workflow. Keep
-the [main cache policy](0029-share-ci-dependency-caches-through-main.md)
-and the full Windows workspace suite for code and build changes.
+the [main cache policy](0029-share-ci-dependency-caches-through-main.md).
+Run all checks on eligible PRs. On a push to main, skip Clippy on an
+exact Linux Cargo cache hit and skip the Windows build and tests on an
+exact Windows Cargo cache hit. Partial matches still rebuild. Formatting
+and the audit do not depend on these caches.
+
+Group each workflow's PR runs by PR number, including the close event
+after a merge. This cancels unfinished PR work even though the merge
+event uses the base ref. Keep main pushes and unmerged closes separate.
+Close events start no jobs.
 
 ## Alternatives
 
 Removing numerical tests saves little of the elapsed time and loses coverage.
-Running tests only on PRs stops refreshing shared caches after dependency
-changes. Choosing jobs from the PR author or title could skip a build when
+Removing main builds entirely would stop refreshing shared caches after
+dependency changes. Choosing jobs from the PR author or title could skip a build when
 someone adds code to a dependency update.
 
 ## Consequences
@@ -44,5 +52,7 @@ someone adds code to a dependency update.
 Use the development profile for detailed debugging. Run the native capture
 check explicitly on an interactive desktop to verify linking and rendering.
 Changes to the audit action alone no longer compile the application.
+Cargo cache keys can match across source changes. Merging early may leave
+those changes untested when the main build is skipped.
 Revisit the path exclusions if build inputs move into excluded locations or
 branch rules start requiring the skipped workflow's checks.

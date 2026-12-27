@@ -146,9 +146,18 @@ Rust library `tunny_dashboard`; package selectors and executable names are uncha
 The [Rust workflow](.github/workflows/ci.yml) runs on pull requests to
 `main` and pushes to `main`. It skips changes limited to root Markdown files,
 `docs/`, the PR template, Dependabot configuration, or the audit workflow.
-The [security audit](.github/workflows/audit.yml) runs on every such PR and
-push, including audit tool updates. Commands marked **CI** use the exact
-flags shown below. Unmarked commands are local conveniences.
+The [security audit](.github/workflows/audit.yml) runs on PRs and pushes
+to `main`, including audit tool updates.
+
+Eligible PRs always run Clippy and the Windows workspace tests. Merging
+cancels any unfinished Rust and audit runs for that PR. On the separate
+push to `main`, an exact Cargo cache hit on Linux skips Clippy and an exact
+hit on Windows skips the build and tests. Each platform still runs its
+checks on a partial hit or miss. Formatting and the audit are independent
+of cache hits. Wait for PR checks before merging to verify source changes.
+
+Commands marked **CI** use the exact flags shown below. Unmarked commands
+are local conveniences.
 
 ### Run Tests
 
